@@ -483,4 +483,27 @@ describe('manage_goal 工具', () => {
 		expect(criteria).not.toBe(objective);
 		expect(criteria).toContain(objective);
 	});
+
+	it('prefers passed sessionId over the singleton getter', async () => {
+		// 并发 run 下工具必须锚定自己那一 run 的会话,而不是最后一次 ask 的会话。
+		const tool = createManageGoalTool(
+			store,
+			fakeDef,
+			() => 'stale-session',
+			autoConfirmPrompts(),
+			() => 10,
+			() => '可以,就按这个标准',
+		);
+		await tool.execute(
+			{
+				action: 'create',
+				objective: '审查妖市',
+				criteriaText: '写出完整审查报告并落盘',
+			},
+			{ sessionId: 'run-session' },
+		);
+		const goals = await store.list();
+		expect(goals).toHaveLength(1);
+		expect(goals[0]!.activeSessionId).toBe('run-session');
+	});
 });

@@ -439,6 +439,8 @@ export default class RatelVaultPlugin extends Plugin {
 	private currentChatSessionId: string | null = null;
 	/** 当前 ask 轮用户原文 — manage_goal 斜杠同回合硬拒 */
 	lastAskUserText?: string;
+	/** 按会话存的用户原文 — 并发 run 下 manage_goal 按自己 run 的会话取,单例仅兜底 */
+	private lastAskUserTextBySession = new Map<string, string>();
 	private pendingTerminalGoalId: string | null = null;
 	private pendingTerminalKind: 'completed' | 'cancelled' | null = null;
 	private pendingTerminalAllowWriteNote = false;
@@ -812,7 +814,7 @@ export default class RatelVaultPlugin extends Plugin {
 				() => this.currentChatSessionId ?? '',
 				manageGoalPrompts,
 				() => this.settings.goalMaxRounds,
-				() => this.lastAskUserText ?? '',
+				(sid?: string) => (sid ? this.lastAskUserTextBySession.get(sid) : undefined) ?? this.lastAskUserText ?? '',
 			),
 		);
 
@@ -1893,6 +1895,7 @@ export default class RatelVaultPlugin extends Plugin {
 	): AsyncIterable<AgentEvent> {
 		this.currentChatSessionId = sessionId;
 		this.lastAskUserText = message;
+		this.lastAskUserTextBySession.set(sessionId, message);
 		const collectedEvents: AgentEvent[] = [];
 		// 关键路径:注入 overrides + tools + skills getter,让 ContextManager 调 Composer 拼系统提示词。
 		const ctx = shouldReusePreloadedContext(opts?.preloadedContext, sessionId)

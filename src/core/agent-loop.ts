@@ -443,7 +443,7 @@ export async function* agentLoop(
 				let toolFailed = false;
 				try {
 					result = await withToolDeadline(
-						tools.execute(tc),
+						tools.execute(tc, { sessionId: req.sessionId }),
 						TOOL_DEADLINE_MS,
 						signal,
 						tNow('loop.toolTimeout'),

@@ -8,15 +8,23 @@
 import type { ToolDefinition, ToolCall } from '../ports/llm';
 
 /**
+ * 工具执行上下文 — 按 run 透传的可选会话,避免并发 run 下工具锚定到错误的单例会话。
+ */
+export interface ToolContext {
+	sessionId?: string;
+}
+
+/**
  * 工具定义:LLM 看到的 schema(`definition`) + 实际执行逻辑(`execute`)。
  *
  * 设计要点:
  * - `readOnly` 默认 `false`,标记为 `true` 的工具在 agent loop 中不会触发 pre/post write hook。
  * - `execute.args` 接收泛型 Record,具体 schema 由 `definition.parameters` 描述(LLM 侧校验)。
+ * - `execute.ctx` 携带可选 run 会话,不需要会话的工具可忽略。
  */
 export interface Tool {
 	definition: ToolDefinition;
-	execute(args: Record<string, unknown>): Promise<unknown>;
+	execute(args: Record<string, unknown>, ctx?: ToolContext): Promise<unknown>;
 	/**
 	 * 若为 `true`,此工具只读不写 — agent loop 不会为它触发写钩子(避免搜索/读取等无害操作触发治理)。
 	 */
@@ -100,13 +108,14 @@ export class ToolRegistry {
 	 * 根据 toolCall.name 找到对应工具并执行。
 	 *
 	 * @param toolCall - 工具调用,含 id/name/args。
+	 * @param opts - 可选执行上下文(如 run 会话 id),透传给工具 handler。
 	 * @returns 工具返回值(任意类型,由 tool 自定义)。
 	 * @throws 工具名未注册时抛 `Tool not found: <name>`。
 	 */
-	async execute(toolCall: ToolCall): Promise<unknown> {
+	async execute(toolCall: ToolCall, opts?: { sessionId?: string }): Promise<unknown> {
 		const tool = this.tools.get(toolCall.name);
 		if (!tool) throw new Error(`Tool not found: ${toolCall.name}`);
-		return tool.execute(toolCall.args);
+		return tool.execute(toolCall.args, { sessionId: opts?.sessionId });
 	}
 
 	/**

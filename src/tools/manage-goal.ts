@@ -5,7 +5,7 @@
  * @depends core/goal-store, core/goal-grant, i18n, ui/goal/GoalTerminalChoiceModal
  */
 
-import type { Tool } from '../core/tool-registry';
+import type { Tool, ToolContext } from '../core/tool-registry';
 import type { ToolDefinition } from '../ports/llm';
 import {
 	GoalStore,
@@ -92,10 +92,10 @@ export interface ManageGoalPrompts {
  *
  * @param goalStore - Goal 存储
  * @param definition - LLM schema
- * @param getSessionId - 当前 chat 会话 id(getter,避免 onload 注册时拍死)
+ * @param getSessionId - 当前 chat 会话 id(getter,避免 onload 注册时拍死;并发 run 下仅作兜底)
  * @param prompts - Modal 回调(单测注入 stub;create 不再调用 promptCreate)
  * @param defaultMaxRounds - 默认回合上限(来自 settings.goalMaxRounds)
- * @param getLastUserText - 本轮用户原文;斜杠同回合硬拒 create
+ * @param getLastUserText - 本轮用户原文;斜杠同回合硬拒 create(可选按 run 会话取)
  */
 export function createManageGoalTool(
 	goalStore: GoalStore,
@@ -103,13 +103,14 @@ export function createManageGoalTool(
 	getSessionId: () => string,
 	prompts: ManageGoalPrompts,
 	defaultMaxRounds: () => number,
-	getLastUserText?: () => string,
+	getLastUserText?: (sessionId?: string) => string,
 ): Tool {
 	return {
 		definition,
 		readOnly: false,
-		async execute(args: Record<string, unknown>) {
-			const sessionId = getSessionId();
+		async execute(args: Record<string, unknown>, ctx?: ToolContext) {
+			// 并发 run 下优先锚定自己这 run 的会话,getter 仅兜底。
+			const sessionId = ctx?.sessionId ?? getSessionId();
 			const action = parseAction(args.action);
 			switch (action) {
 				case 'create':
@@ -226,7 +227,7 @@ async function handleCreate(
 	args: Record<string, unknown>,
 	prompts: ManageGoalPrompts,
 	defaultMaxRounds: () => number,
-	getLastUserText?: () => string,
+	getLastUserText?: (sessionId?: string) => string,
 ): Promise<string> {
 	const objective = typeof args.objective === 'string' ? args.objective.trim() : '';
 	if (!objective) {
@@ -246,7 +247,7 @@ async function handleCreate(
 		return tNow('goal.tool.createBlocked', { current: incomplete.objective });
 	}
 
-	const lastUser = getLastUserText?.() ?? '';
+	const lastUser = getLastUserText?.(sessionId) ?? '';
 	if (isSlashGoalCreateTurn(lastUser)) {
 		return tNow('goal.tool.createNeedConfirm');
 	}
