@@ -514,6 +514,18 @@ export interface ChatStrings {
   'chat.session.emptyTitle': string;
   'chat.session.loadFailed': string;
   'chat.session.noteMissing': string;
+  'chat.session.bgCount': string;
+  'chat.session.bgTitleSuffix': string;
+  'chat.session.sectionActive': string;
+  'chat.session.sectionHistory': string;
+  'chat.session.badgeRunning': string;
+  'chat.session.badgeOverloaded': string;
+  'chat.session.badgeQueued': string;
+  'chat.session.waitingStatic': string;
+  'chat.session.queueStateRound': string;
+  'chat.session.queueStateSlot': string;
+  'chat.session.bgDone': string;
+  'chat.session.bgFailed': string;
   'chat.attachments.deleteAria': string;
   'chat.attachments.invalidType': string;
   'chat.attachments.tooLarge': string;

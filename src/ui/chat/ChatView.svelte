@@ -32,6 +32,7 @@
 		thumbRatio,
 	} from './nav/chat-nav-rail';
 	import SessionMenu from './session/SessionMenu.svelte';
+	import QueuePanel from './QueuePanel.svelte';
 	import ChatProfileMenu from './ChatProfileMenu.svelte';
 	import { activateChatProfile } from './activate-chat-profile';
 	import { openRatelVaultSettingsTab } from './open-ratel-settings-tab';
@@ -81,7 +82,7 @@
 	import { reloadPreloadedContextAfterCompact } from '../../core/preloaded-context';
 	import { CompactCircuitBreaker } from '../../core/compact-project';
 	import { routeSend, decidePlacement, MAX_CONCURRENT_DEFAULT, MAX_CONCURRENT_MAX, MAX_CONCURRENT_MIN } from '../../core/session-run-registry';
-	import type { QueuedMessage } from '../../core/session-run-registry';
+	import type { QueuedMessage, SessionRunStatus } from '../../core/session-run-registry';
 	import type { AgentEvent } from '../../types';
 	import { FeedbackModal } from './feedback-modal';
 	import { openSponsorPage } from './sponsor-links';
@@ -131,6 +132,52 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	function syncCurrentRunUi(): void {
 		isRunning = sessionId ? registry.hasActiveRun(sessionId) : false;
 		if (!isRunning) abortController = null;
+		refreshQueueUi();
+	}
+
+	/**
+	 * 刷新队列区与菜单行徽快照。
+	 * 关键路径:registry 是普通 class，derived 跟踪不到其内部变更 —
+	 * 所有 queue/run 变更处显式调用本函数（直接赋值刷新），不用 derived。
+	 */
+	function refreshQueueUi(): void {
+		if (sessionId) {
+			const st = registry.get(sessionId);
+			currentQueue = [...st.queue];
+			currentRunStatus = st.status;
+		} else {
+			currentQueue = [];
+			currentRunStatus = 'idle';
+		}
+		const m = new Map<string, { status: SessionRunStatus; queueCount: number }>();
+		for (const e of sessionEntries) {
+			const s = registry.get(e.id);
+			m.set(e.id, { status: s.status, queueCount: s.queue.length });
+		}
+		if (sessionId && !m.has(sessionId)) {
+			const s = registry.get(sessionId);
+			m.set(sessionId, { status: s.status, queueCount: s.queue.length });
+		}
+		registryRunStates = m;
+	}
+
+	/** 队列区：取回指定排队消息到输入框（可编辑重发；附件不带回，只回正文）。 */
+	function takeBackQueueItem(id: string): void {
+		if (!sessionId) return;
+		const item = registry.removeQueuedMessage(sessionId, id);
+		if (!item) {
+			refreshQueueUi();
+			return;
+		}
+		input = input ? `${input}\n${item.text}` : item.text;
+		refreshQueueUi();
+	}
+
+	/** 队列区：删除指定排队消息。 */
+	function dropQueueItem(id: string): void {
+		if (!sessionId) return;
+		registry.removeQueuedMessage(sessionId, id);
+		refreshQueueUi();
 	}
 
 	/**
@@ -246,6 +293,12 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	let sessionId = $state('');
 	let sessionShortTitle = $state('');
 	let sessionFullTitle = $state('');
+	/** 队列区：当前会话排队消息快照（registry 非响应式，变更处显式赋值刷新）。 */
+	let currentQueue = $state<QueuedMessage[]>([]);
+	/** 队列区：当前会话运行态快照（waiting 时状态字显示“等空位”）。 */
+	let currentRunStatus = $state<SessionRunStatus>('idle');
+	/** 会话菜单行徽：会话 id → 运行态 + 排队长（变更处显式重建 Map 刷新）。 */
+	let registryRunStates = $state<Map<string, { status: SessionRunStatus; queueCount: number }>>(new Map());
 	/** 标题落定动效令牌 — maybeGenerateTitle / 手改成功后递增 */
 	let titleMotionToken = $state(0);
 	/** 发完第一句：顶栏 Logo Echo 入场 */
@@ -523,6 +576,26 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		sessionFullTitle = pair.title;
 	}
 
+	/**
+	 * 后台会话计数（只数别人）：chip 融合「后台 N」与悬停详情。
+	 * 关键路径:syncChipTitles 只管基准标题，计数在此拼 — 后台启停不经过 syncChipTitles，
+	 * 拼进 sessionFullTitle 会过期；此处 derived 随 registryRunStates 快照自动更新。
+	 */
+	const bgActiveCount = $derived(
+		[...registryRunStates].filter(
+			([id, s]) =>
+				id !== sessionId && (s.status === 'running' || s.status === 'waiting' || s.queueCount > 0),
+		).length,
+	);
+	const bgQueuedCount = $derived(
+		[...registryRunStates].reduce((n, [id, s]) => (id !== sessionId ? n + s.queueCount : n), 0),
+	);
+	const chipTitle = $derived(
+		bgActiveCount > 0
+			? `${sessionFullTitle || emptyTitle()}${$t('chat.session.bgTitleSuffix', { n: bgActiveCount, m: bgQueuedCount })}`
+			: sessionFullTitle || emptyTitle(),
+	);
+
 	function resetComposerForNewSession(): void {
 		mentionPaths = [];
 		mentionQuery = null;
@@ -542,6 +615,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	async function refreshSessionIndex(): Promise<void> {
 		sessionEntries = await plugin.persistence.listSessionIndex();
+		refreshQueueUi();
 	}
 
 	/**
@@ -1772,6 +1846,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			sendSparkTick += 1;
 			plugin.userStatus.clearAttachments();
 			syncCurrentRunUi();
+			refreshQueueUi();
 			return;
 		}
 
@@ -1856,6 +1931,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		if (opts?.queuedId) {
 			const claimed = registry.removeQueuedMessage(targetSessionId, opts.queuedId);
 			if (!claimed) return;
+			// 关键路径:队首认领移除队列 — 刷新队列区/行徽（后续 startRun 会再刷一次，幂等）。
+			refreshQueueUi();
 		}
 
 		// 关键路径:用 push + 从数组中取出 Proxy 引用,触发细粒度 DOM 更新
@@ -1900,6 +1977,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		const ac = new AbortController();
 		const placement = decidePlacement(registry.runningCount(), maxConcurrentSessions(plugin.settings));
 		const runId = registry.startRun(targetSessionId, placement, ac);
+		// 关键路径:run 启动改变运行态 — 刷新菜单行徽/chip 计数（后台派发同样刷新）。
+		refreshQueueUi();
 		// 关键路径:镜像只反映当前会话 — 后台派发不碰 abortController/isRunning（切回时 syncCurrentRunUi 重算）。
 		if (!isBackgroundSend) {
 			abortController = ac;
@@ -2011,6 +2090,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				dispatchNextInQueue(targetSessionId);
 				pumpWaitingRuns();
 				if (!hadPending) maybeNotifyBackgroundSession(targetSessionId);
+				// 关键路径:终局改变运行态/队列 — 前景与后台一律刷新队列区与行徽。
+				refreshQueueUi();
 			}
 		}
 
@@ -2047,6 +2128,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		registry.abort(sessionId);
 		registry.clearQueue(sessionId);
 		registry.finishRun(sessionId, 'stopped');
+		refreshQueueUi();
 		// 关键路径:压缩与对话共用一个停止入口,否则「停止」后摘要仍在跑。
 		compactAbort?.abort();
 		isRunning = false;
@@ -2300,7 +2382,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					type="button"
 					class="ratel-session-chip"
 					class:is-loading={sessionLoading}
-					title={sessionFullTitle || emptyTitle()}
+					class:has-bg={bgActiveCount > 0}
+					title={chipTitle}
 					aria-label={$t('chat.session.ariaChip', {
 						short: sessionShortTitle || emptyTitle(),
 					})}
@@ -2323,6 +2406,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 							motionOn={chatMotionOn}
 						/>
 					</span>
+					{#if bgActiveCount > 0}
+						<span class="ratel-session-chip-bg"><span class="ratel-session-chip-dot" aria-hidden="true"></span>{$t('chat.session.bgCount', { n: bgActiveCount })}</span>
+					{/if}
 					<svg class="ratel-session-chip-ico" viewBox="0 0 24 24" aria-hidden="true">
 						<circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.75"></circle>
 						<path
@@ -2366,6 +2452,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 						loadingId={sessionLoadingId}
 						open={true}
 						motionOn={chatMotionOn}
+						runStates={registryRunStates}
 						onSelect={(id) => void switchToSession(id)}
 						onRename={(id) => void editSessionTitle(id)}
 						onDelete={(id) => void deleteSessionFromMenu(id)}
@@ -2510,6 +2597,14 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				slash/mention 的 bottom:100% 贴壳顶,而非整块 .ratel-input(含 strips)。
 			-->
 			<div class="ratel-input-shell-wrap">
+				{#if currentQueue.length > 0}
+					<QueuePanel
+						items={currentQueue}
+						waiting={currentRunStatus === 'waiting'}
+						onEdit={(id) => takeBackQueueItem(id)}
+						onDelete={(id) => dropQueueItem(id)}
+					/>
+				{/if}
 				{#if mentionVisible}
 					<div class="ratel-slash-wrap">
 						<MentionMenu
@@ -2888,10 +2983,48 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		animation: ratel-session-spin 0.8s linear infinite;
 	}
 
+	/* 后台融合计数：只数别人，单会话隐藏；有后台时时钟图标让位（loading 转圈优先） */
+	.ratel-session-chip-bg {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		flex-shrink: 0;
+		white-space: nowrap;
+		font-size: 11px;
+		color: var(--text-accent, #c9956c);
+	}
+
+	.ratel-session-chip-dot {
+		width: 5px;
+		height: 5px;
+		flex-shrink: 0;
+		border-radius: 50%;
+		background: var(--text-accent, #c9956c);
+		animation: ratel-bg-pulse 1.2s ease-in-out infinite;
+	}
+
+	.ratel-session-chip.has-bg:not(.is-loading) .ratel-session-chip-ico {
+		display: none;
+	}
+
+	@keyframes ratel-bg-pulse {
+		0%,
+		100% {
+			opacity: 0.35;
+		}
+		50% {
+			opacity: 1;
+		}
+	}
+
 	@media (prefers-reduced-motion: reduce) {
 		.ratel-session-chip.is-loading .ratel-session-chip-ico {
 			animation: none;
 			opacity: 0.7;
+		}
+
+		.ratel-session-chip-dot {
+			animation: none;
 		}
 	}
 

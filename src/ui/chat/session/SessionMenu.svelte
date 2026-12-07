@@ -7,6 +7,7 @@
 	import { t } from '../../../i18n';
 	import type { SessionIndexEntry } from '../../../ports/persistence';
 	import { deriveShortTitle } from './session-title';
+	import { sortSessionRows, type RowRunStatus, type SessionRowView } from './session-row-model';
 	import { staggerDelayMs } from '../../motion/chrome/animated-list-policy';
 	import { formatSessionWhen } from '../../../utils/chat-time';
 
@@ -16,6 +17,7 @@
 		loadingId = null,
 		open = false,
 		motionOn = false,
+		runStates = new Map(),
 		onSelect,
 		onRename,
 		onDelete,
@@ -25,6 +27,7 @@
 		loadingId?: string | null;
 		open?: boolean;
 		motionOn?: boolean;
+		runStates?: Map<string, { status: RowRunStatus; queueCount: number }>;
 		onSelect: (id: string) => void;
 		onRename: (id: string) => void;
 		onDelete: (id: string) => void;
@@ -41,6 +44,23 @@
 	function rowFull(e: SessionIndexEntry): string {
 		return e.title?.trim() || rowShort(e);
 	}
+
+	/**
+	 * 分段行模型：进行中（running/waiting/有排队）在前，其余保序在后。
+	 * 关键路径:runStates 缺席的会话视为 idle；终态一律无徽。
+	 */
+	const rowViews = $derived(
+		sortSessionRows(
+			entries.map((e) => {
+				const st = runStates.get(e.id);
+				return { id: e.id, status: st?.status ?? 'idle', queueCount: st?.queueCount ?? 0 };
+			}),
+		),
+	);
+	const activeRows = $derived(rowViews.filter((r) => r.active));
+	const historyRows = $derived(rowViews.filter((r) => !r.active));
+	const entryById = $derived(new Map(entries.map((e) => [e.id, e] as const)));
+
 </script>
 
 {#if open}
@@ -57,65 +77,99 @@
 			<span class="ratel-session-menu-label">{$t('chat.session.menuRecent')}</span>
 		</div>
 		<div class="ratel-session-list">
-			{#each entries as e, i (e.id)}
-				{@const short = rowShort(e)}
-				{@const full = rowFull(e)}
-				{@const when = formatSessionWhen(e.updatedAt)}
-				<!-- 安全路径:行主体不用 button — Obsidian 主题常给 button 固定 height,多行标题会被纵向裁切 -->
-				<div
-					class="ratel-session-row"
-					class:ratel-session-enter={motionOn}
-					class:current={e.id === currentId}
-					class:is-loading={loadingId === e.id}
-					style:animation-delay={motionOn ? `${staggerDelayMs(i) ?? 0}ms` : '0ms'}
-					role="menuitem"
-					tabindex="0"
-					onclick={(ev) => {
-						ev.stopPropagation();
-						onSelect(e.id);
-					}}
-					onkeydown={(ev) => {
-						if (ev.key === 'Enter' || ev.key === ' ') {
-							ev.preventDefault();
+			{#snippet sessionRow(view: SessionRowView, i: number)}
+				{@const e = entryById.get(view.id)}
+				{#if e}
+					{@const short = rowShort(e)}
+					{@const full = rowFull(e)}
+					{@const when = formatSessionWhen(e.updatedAt)}
+					<!-- 安全路径:行主体不用 button — Obsidian 主题常给 button 固定 height,多行标题会被纵向裁切 -->
+					<div
+						class="ratel-session-row"
+						class:ratel-session-enter={motionOn}
+						class:current={e.id === currentId}
+						class:is-loading={loadingId === e.id}
+						style:animation-delay={motionOn ? `${staggerDelayMs(i) ?? 0}ms` : '0ms'}
+						role="menuitem"
+						tabindex="0"
+						onclick={(ev) => {
 							ev.stopPropagation();
 							onSelect(e.id);
-						}
-					}}
-				>
-					<div class="ratel-session-row-body">
-					<div class="ratel-session-title-short">{short}</div>
-					{#if full !== short}
-						<div class="ratel-session-title-full">{full}</div>
-					{/if}
-					<div class="ratel-session-when">{$t(when.key, when.params)}</div>
-				</div>
-				<div class="ratel-session-row-actions">
-					<button
-						type="button"
-						class="ratel-session-act"
-						title={$t('chat.session.rename')}
-						aria-label={$t('chat.session.rename')}
-						onclick={(ev) => {
-							ev.stopPropagation();
-							onRename(e.id);
+						}}
+						onkeydown={(ev) => {
+							if (ev.key === 'Enter' || ev.key === ' ') {
+								ev.preventDefault();
+								ev.stopPropagation();
+								onSelect(e.id);
+							}
 						}}
 					>
-						✎
-					</button>
-					<button
-						type="button"
-						class="ratel-session-act ratel-session-del"
-						title={$t('chat.session.delete')}
-						aria-label={$t('chat.session.delete')}
-						onclick={(ev) => {
-							ev.stopPropagation();
-							onDelete(e.id);
-						}}
-					>
-						×
-					</button>
-				</div>
-				</div>
+						<div class="ratel-session-row-body">
+						<div class="ratel-session-title-short">{short}</div>
+						{#if full !== short}
+							<div class="ratel-session-title-full">{full}</div>
+						{/if}
+						<div class="ratel-session-when">{$t(when.key, when.params)}</div>
+						{#if view.badge}
+							<div
+								class="ratel-session-badge"
+								class:badge-waiting={view.badge.kind === 'waiting'}
+							>
+								<span
+									>{$t(
+										view.badge.kind === 'running'
+											? 'chat.session.badgeRunning'
+											: 'chat.session.badgeOverloaded',
+									)}</span
+								>
+								{#if view.badge.queueCount > 0}
+									<span class="ratel-session-badge-n"
+										>{$t('chat.session.badgeQueued', { n: view.badge.queueCount })}</span
+									>
+								{/if}
+							</div>
+						{/if}
+					</div>
+					<div class="ratel-session-row-actions">
+						<button
+							type="button"
+							class="ratel-session-act"
+							title={$t('chat.session.rename')}
+							aria-label={$t('chat.session.rename')}
+							onclick={(ev) => {
+								ev.stopPropagation();
+								onRename(e.id);
+							}}
+						>
+							✎
+						</button>
+						<button
+							type="button"
+							class="ratel-session-act ratel-session-del"
+							title={$t('chat.session.delete')}
+							aria-label={$t('chat.session.delete')}
+							onclick={(ev) => {
+								ev.stopPropagation();
+								onDelete(e.id);
+							}}
+						>
+							×
+						</button>
+					</div>
+					</div>
+				{/if}
+			{/snippet}
+			{#if activeRows.length > 0}
+				<div class="ratel-session-seg">{$t('chat.session.sectionActive')}</div>
+				{#each activeRows as view, i (view.id)}
+					{@render sessionRow(view, i)}
+				{/each}
+				{#if historyRows.length > 0}
+					<div class="ratel-session-seg">{$t('chat.session.sectionHistory')}</div>
+				{/if}
+			{/if}
+			{#each (activeRows.length > 0 ? historyRows : rowViews) as view, i (view.id)}
+				{@render sessionRow(view, i)}
 			{/each}
 		</div>
 	</div>
@@ -170,6 +224,40 @@
 		flex-direction: column;
 		gap: 2px;
 		min-height: 0;
+	}
+
+	/* 下拉分段头：进行中在上，历史在下（无进行中时不渲染段头，保持原单列） */
+	.ratel-session-seg {
+		font-size: 11px;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: var(--text-muted);
+		font-weight: 550;
+		padding: 6px 10px 2px;
+	}
+
+	/* 行徽：只渲染存活态（running/waiting），终态无徽 */
+	.ratel-session-badge {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		font-size: 11px;
+		line-height: 1.5;
+		padding: 0 7px;
+		border-radius: 999px;
+		white-space: nowrap;
+		align-self: flex-start;
+		color: var(--text-accent, #c9956c);
+		background: color-mix(in srgb, var(--text-accent, #c9956c) 12%, transparent);
+	}
+
+	.ratel-session-badge.badge-waiting {
+		color: var(--text-warning, var(--text-muted));
+		background: color-mix(in srgb, var(--text-warning, var(--text-muted)) 12%, transparent);
+	}
+
+	.ratel-session-badge-n {
+		opacity: 0.85;
 	}
 
 	.ratel-session-row {

@@ -88,6 +88,8 @@ export interface RatelVaultSettings {
 	chatModelMaxTokens: number;
 	/** 上下文接近上限时自动压缩(默认开) */
 	autoCompactEnabled: boolean;
+	/** 同时运行的会话数上限；默认 4，可配置 1–4 */
+	maxConcurrentSessions: number;
 	/** Context Length 下拉预设;custom 时以 chatModelMaxTokens 为准 */
 	contextLengthPreset: ContextLengthPresetId;
 	/** 空字符串 = LiteLLM 默认映射表 URL */
@@ -244,6 +246,7 @@ export const DEFAULT_SETTINGS: RatelVaultSettings = {
 	contextLengthPreset: '256k',
 	chatModelMaxTokens: 256_000,
 	autoCompactEnabled: true,
+	maxConcurrentSessions: 4,
 	modelRegistryUrl: '',
 	chatProfiles: [],
 	activeChatProfileId: '',
