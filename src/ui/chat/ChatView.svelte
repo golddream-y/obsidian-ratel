@@ -134,7 +134,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		isRunning = sessionId ? registry.hasActiveRun(sessionId) : false;
 		isCompacting = sessionId ? registry.hasCompacting(sessionId) : false;
 		if (!isRunning) abortController = null;
-		if (!isCompacting) compactAbort = null;
+		// 关键路径:按会话恢复压缩句柄 —— 切走切回不丢后台压缩的 abort 能力;无压缩时自然为 null。
+		compactAbort = sessionId ? (compactControllers.get(sessionId) ?? null) : null;
 		refreshQueueUi();
 	}
 
@@ -368,6 +369,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	let compactingSessionId = $state<string | null>(null);
 	/** 压缩请求的取消句柄 — 用户点停止要能真正中断摘要请求。 */
 	let compactAbort: AbortController | null = null;
+	/** 按会话的压缩取消句柄表 — 切走切回不丢后台压缩的 abort 能力;compactAbort 仅为当前会话镜像。 */
+	const compactControllers = new Map<string, AbortController>();
 
 	// ==================== 对话进度轨 ====================
 	let navHighlightId = $state<string | null>(null);
@@ -1450,6 +1453,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		registry.markCompacting(targetSessionId);
 		const controller = new AbortController();
 		compactAbort = controller;
+		compactControllers.set(targetSessionId, controller);
 		const runningId = newMessageId();
 		messages = [
 			...messages,
@@ -1526,6 +1530,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			isCompacting = false;
 			compactingSessionId = null;
 			if (compactAbort === controller) compactAbort = null;
+			compactControllers.delete(targetSessionId);
 			registry.unmarkCompacting(targetSessionId);
 			// 关键路径:压缩窗口结束，重泵挂起的派发。
 			for (const sid of [...pendingPump]) {
@@ -2136,7 +2141,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		if (!sessionId) return;
 		if (!registry.hasActiveRun(sessionId)) {
 			// 关键路径:压缩门控按会话 —— 只停当前会话的压缩,避免空打扰后台压缩。
-			if (registry.hasCompacting(sessionId)) compactAbort?.abort();
+			if (registry.hasCompacting(sessionId)) compactControllers.get(sessionId)?.abort();
 			return;
 		}
 		abortController?.abort();
@@ -2146,7 +2151,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		refreshQueueUi();
 		// 关键路径:压缩与对话共用一个停止入口,否则「停止」后摘要仍在跑。
 		// 按会话守卫:只停当前会话的压缩,避免停后台会话的 run 时误杀其压缩。
-		if (registry.hasCompacting(sessionId)) compactAbort?.abort();
+		if (registry.hasCompacting(sessionId)) compactControllers.get(sessionId)?.abort();
 		isRunning = false;
 		// 关键路径:finishRun 已使 run token 失效，循环来不及消费 CANCELLED 事件 —
 		// 在此直接落已停止标记并复位忙态（原消费守卫/finally 路径的等效行为）。
