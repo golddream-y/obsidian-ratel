@@ -132,7 +132,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	/** 当前会话镜像：发送/停止按钮与输入禁用只看它，不看其它会话 */
 	function syncCurrentRunUi(): void {
 		isRunning = sessionId ? registry.hasActiveRun(sessionId) : false;
+		isCompacting = sessionId ? registry.hasCompacting(sessionId) : false;
 		if (!isRunning) abortController = null;
+		if (!isCompacting) compactAbort = null;
 		refreshQueueUi();
 	}
 
@@ -1438,12 +1440,12 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	}
 
 	async function runCompactInChat(opts: { auto: boolean }) {
-		// 关键路径:防止 slash + StatusDrawer 与自动压并发
-		if (isCompacting || isRunning) return;
+		// 关键路径:防止 slash + StatusDrawer 与自动压并发;压缩门控按目标会话判定。
+		const targetSessionId = sessionId;
+		if (registry.hasActiveRun(targetSessionId) || registry.hasCompacting(targetSessionId)) return;
 
 		isCompacting = true;
 		// 局部快照用于比对;同名状态只负责让 UI 知道「哪个会话在压」,不在闭包里改它。
-		const targetSessionId = sessionId;
 		compactingSessionId = targetSessionId;
 		registry.markCompacting(targetSessionId);
 		const controller = new AbortController();
@@ -1771,9 +1773,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		const dispatched = opts?.targetSessionId !== undefined;
 		const isBackgroundSend = dispatched && targetSessionId !== sessionId;
 		const text = (opts?.text ?? input).trim();
-		if (!text || isCompacting || switching || !sessionId) {
-			// 关键路径:派发在提交前被拦（此时必为异会话压缩，全局 isCompacting 拦下）—
-			// 留队并挂起，compact 收尾时重泵（不丢）。前景发送保持原行为。
+		// 关键路径:压缩门控按目标会话判定(前景发送目标即当前视图);派发沿用挂起重泵语义。
+		if (!text || switching || !sessionId || registry.hasCompacting(targetSessionId)) {
+			// 关键路径:派发在提交前被目标会话压缩拦下 — 留队并挂起，compact 收尾时重泵（不丢）。前景发送保持原行为。
 			if (dispatched) pendingPump.add(targetSessionId);
 			return;
 		}
@@ -1870,7 +1872,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		await preCtx.load(targetSessionId);
 		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
 		// 前景发送保持原三条件不变。
-		if (switching || isCompacting) {
+		if (switching || registry.hasCompacting(targetSessionId)) {
 			// 关键路径:派发在认领提交前被切换/压缩拦下 — 留队并挂起，transition/compact 收尾时重泵（不丢）。
 			if (dispatched) pendingPump.add(targetSessionId);
 			return;
@@ -1908,7 +1910,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
 		// 前景发送保持原三条件不变。
-		if (switching || isCompacting) {
+		if (switching || registry.hasCompacting(targetSessionId)) {
 			// 关键路径:派发在认领提交前被切换/压缩拦下 — 留队并挂起，transition/compact 收尾时重泵（不丢）。
 			if (dispatched) pendingPump.add(targetSessionId);
 			return;
@@ -1931,7 +1933,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
 		// 前景发送保持原三条件不变。
-		if (switching || isCompacting) {
+		if (switching || registry.hasCompacting(targetSessionId)) {
 			// 关键路径:派发在认领提交前被切换/压缩拦下 — 留队并挂起，transition/compact 收尾时重泵（不丢）。
 			if (dispatched) pendingPump.add(targetSessionId);
 			return;
@@ -2133,7 +2135,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	function stopGeneration() {
 		if (!sessionId) return;
 		if (!registry.hasActiveRun(sessionId)) {
-			compactAbort?.abort();
+			// 关键路径:压缩门控按会话 —— 只停当前会话的压缩,避免空打扰后台压缩。
+			if (registry.hasCompacting(sessionId)) compactAbort?.abort();
 			return;
 		}
 		abortController?.abort();
@@ -2142,7 +2145,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		registry.finishRun(sessionId, 'stopped');
 		refreshQueueUi();
 		// 关键路径:压缩与对话共用一个停止入口,否则「停止」后摘要仍在跑。
-		compactAbort?.abort();
+		// 按会话守卫:只停当前会话的压缩,避免停后台会话的 run 时误杀其压缩。
+		if (registry.hasCompacting(sessionId)) compactAbort?.abort();
 		isRunning = false;
 		// 关键路径:finishRun 已使 run token 失效，循环来不及消费 CANCELLED 事件 —
 		// 在此直接落已停止标记并复位忙态（原消费守卫/finally 路径的等效行为）。

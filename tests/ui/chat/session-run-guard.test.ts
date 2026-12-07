@@ -17,3 +17,20 @@ describe('send routing', () => {
 		expect(decidePlacement(4, 4)).toBe('waiting');
 	});
 });
+
+describe('per-session compact marks', () => {
+	it('tracks per-session compact marks independently', async () => {
+		const { SessionRunRegistry } = await import('../../../src/core/session-run-registry');
+		const r = new SessionRunRegistry();
+		expect(r.hasCompacting('s1')).toBe(false);
+		r.markCompacting('s1');
+		r.markCompacting('s1');
+		expect(r.hasCompacting('s1')).toBe(true);
+		r.markCompacting('s2');
+		r.unmarkCompacting('s1');
+		expect(r.hasCompacting('s1')).toBe(false);
+		expect(r.hasCompacting('s2')).toBe(true);
+		r.unmarkCompacting('nope');
+		expect(r.hasCompacting('s2')).toBe(true);
+	});
+});
