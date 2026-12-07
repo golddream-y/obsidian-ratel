@@ -33,6 +33,7 @@
 	} from './nav/chat-nav-rail';
 	import SessionMenu from './session/SessionMenu.svelte';
 	import QueuePanel from './QueuePanel.svelte';
+	import { toPendingAttachments } from './session/queue-takeback';
 	import ChatProfileMenu from './ChatProfileMenu.svelte';
 	import { activateChatProfile } from './activate-chat-profile';
 	import { openRatelVaultSettingsTab } from './open-ratel-settings-tab';
@@ -161,16 +162,30 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		registryRunStates = m;
 	}
 
-	/** 队列区：取回指定排队消息到输入框（可编辑重发；附件不带回，只回正文）。 */
-	function takeBackQueueItem(id: string): void {
+	/** 队列区：取回指定排队消息到输入框（正文 + 附件一并恢复，可编辑重发）。 */
+	async function takeBackQueueItem(id: string): Promise<void> {
 		if (!sessionId) return;
 		const item = registry.removeQueuedMessage(sessionId, id);
-		if (!item) {
-			refreshQueueUi();
-			return;
-		}
-		input = input ? `${input}\n${item.text}` : item.text;
 		refreshQueueUi();
+		if (!item) return;
+		input = input ? `${input}\n${item.text}` : item.text;
+		// 关键路径:排队附件快照一并恢复为待发送附件 — 只回正文会静默丢图。
+		for (const draft of await toPendingAttachments(item.attachments, decodeQueuedImageDimensions)) {
+			plugin.userStatus.addAttachment(draft);
+		}
+	}
+
+	/**
+	 * 从 base64 数据 URL 解码图片尺寸（与 handleFileSelect 的 readImageDimensions 同语义，
+	 * File 版走对象 URL，排队快照只有 base64 故走 data URL）。
+	 */
+	function decodeQueuedImageDimensions(mimeType: string, base64: string): Promise<{ width: number; height: number }> {
+		return new Promise((resolve, reject) => {
+			const img = new Image();
+			img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight });
+			img.onerror = () => reject(new Error('queued attachment decode failed'));
+			img.src = `data:${mimeType};base64,${base64}`;
+		});
 	}
 
 	/** 队列区：删除指定排队消息。 */
@@ -1708,18 +1723,16 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	/**
 	 * 后台终局 Notice：仅当终局会话不是当前查看会话时提示。
-	 * 关键路径:i18n 键（bgDone/bgFailed）Task 5 才补 — 此处先占位调用，
-	 * 缺键时 tNow 回退返回 key 本身，不抛错；Task 5 补键后自动生效。
 	 */
 	function maybeNotifyBackgroundSession(finishedSessionId: string): void {
 		if (finishedSessionId === sessionId) return;
 		const st = registry.get(finishedSessionId);
 		if (st.status === 'failed') {
-			plugin.userNotice.toastError(tNow('chat.session.bgFailed' as StringKey, { short: shortTitleOf(finishedSessionId) }), 8000);
+			plugin.userNotice.toastError(tNow('chat.session.bgFailed', { short: shortTitleOf(finishedSessionId) }), 8000);
 			return;
 		}
 		if (st.status === 'done' && registry.shouldNotifyDrain(finishedSessionId)) {
-			plugin.userNotice.toast(tNow('chat.session.bgDone' as StringKey, { short: shortTitleOf(finishedSessionId) }), 4000);
+			plugin.userNotice.toast(tNow('chat.session.bgDone', { short: shortTitleOf(finishedSessionId) }), 4000);
 		}
 	}
 
@@ -1846,7 +1859,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			sendSparkTick += 1;
 			plugin.userStatus.clearAttachments();
 			syncCurrentRunUi();
-			refreshQueueUi();
 			return;
 		}
 
@@ -2601,7 +2613,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					<QueuePanel
 						items={currentQueue}
 						waiting={currentRunStatus === 'waiting'}
-						onEdit={(id) => takeBackQueueItem(id)}
+						onEdit={(id) => void takeBackQueueItem(id)}
 						onDelete={(id) => dropQueueItem(id)}
 					/>
 				{/if}
