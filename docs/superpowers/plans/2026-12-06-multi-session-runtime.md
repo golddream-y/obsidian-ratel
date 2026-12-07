@@ -876,41 +876,32 @@ git commit -m "feat: fuse background count into chip, segmented menu, queue pane
 
 ```ts
 // 追加到 tests/ui/chat/session-run-guard.test.ts
-	it('tracks per-session compact controllers', async () => {
+	it('tracks per-session compact marks independently', async () => {
 		const { SessionRunRegistry } = await import('../../src/core/session-run-registry');
 		const r = new SessionRunRegistry();
 		expect(r.hasCompacting('s1')).toBe(false);
-		const ac = new AbortController();
-		r.setCompactController('s1', ac);
+		r.markCompacting('s1');
+		r.markCompacting('s1');
 		expect(r.hasCompacting('s1')).toBe(true);
-		r.setCompactController('s1', null);
+		r.markCompacting('s2');
+		r.unmarkCompacting('s1');
 		expect(r.hasCompacting('s1')).toBe(false);
+		expect(r.hasCompacting('s2')).toBe(true);
+		r.unmarkCompacting('nope');
+		expect(r.hasCompacting('s2')).toBe(true);
 	});
 ```
+
+注：`mark/unmark/hasCompacting`（Set 存储）已在 Task 4 落地；本 Task 只做接线，不改 registry。若 Step 1 已绿（方法存在），直接以"多会话独立 + 幂等 + 未知 unmark 无害"三断言为契约，继续 Step 3；若红，按 Step 3 注释补齐缺失。
 
 - [ ] **Step 2: Run test to verify it fails**
 
 Run: `npx vitest run tests/ui/chat/session-run-guard.test.ts`
-Expected: FAIL（`hasCompacting` / `setCompactController` 不存在）
+Expected: 已绿则跳过红灯（方法存在），以三断言锁定 Set 语义；缺方法则 FAIL 后补齐。
 
 - [ ] **Step 3: Route compact through registry**
 
-改动一，254 行 `compactAbort` 单例改为按会话存 registry：registry 新增字段需加方法——复用 `abortController` 槽位？不，run 与压缩可并存（压缩与对话共用停止入口但 abort 对象独立）。最小改动：registry `SessionRunState` 加 `compactController: AbortController | null`（Task 1 已定结构，此处扩展——同步更新 Task 1 的 `get()` 创建对象与测试断言形状）：
-
-```ts
-// session-run-registry.ts SessionRunState 追加
-compactController: AbortController | null;
-// get() 创建对象追加 compactController: null
-// 新增方法
-setCompactController(sessionId: string, ac: AbortController | null): void {
-	this.get(sessionId).compactController = ac;
-}
-hasCompacting(sessionId: string): boolean {
-	return this.get(sessionId).compactController !== null;
-}
-```
-
-`runCompactInChat`（1261 行）：`if (isCompacting || isRunning) return;` 改为按 `targetSessionId` 判定：`if (registry.hasActiveRun(targetSessionId) || registry.hasCompacting(targetSessionId)) return;`。函数内 `compactAbort = controller;` 改为 `registry.setCompactController(targetSessionId, controller)`，`1270` 行与 `1346` 行的 `compactAbort` 读写同理替换；组件级 `isCompacting`/`compactAbort` 保留为当前会话镜像（模板禁用态沿用），在 `syncCurrentRunUi` 一并同步：
+改动一（Task 4 裁决：压缩标记用 Set，`compactController` 单槽方案作废）：`runCompactInChat`（1261 行）：`if (isCompacting || isRunning) return;` 改为按 `targetSessionId` 判定：`if (registry.hasActiveRun(targetSessionId) || registry.hasCompacting(targetSessionId)) return;`。函数入口加 `registry.markCompacting(targetSessionId)`，两个退出点（成功收尾约 1346 行、catch/early-return）加 `registry.unmarkCompacting(targetSessionId)`（Task 4 已在 finally 处 unmark，如已存在则复用不重复加——以实际代码为准）。组件级 `isCompacting`/`compactAbort` 保留为当前会话镜像（模板禁用态沿用），在 `syncCurrentRunUi` 一并同步：
 
 ```ts
 function syncCurrentRunUi(): void {
@@ -921,14 +912,13 @@ function syncCurrentRunUi(): void {
 }
 ```
 
-`stopGeneration` 追加 `registry.setCompactController(sessionId, null)` 前先 abort 该会话 compact：
+`stopGeneration` 内已有 `compactAbort?.abort();`（Task 3）——保持（只停当前会话，足够）；追加按会话守卫：仅当 `registry.hasCompacting(sessionId)` 时才 abort，避免空打扰：
 
 ```ts
-registry.get(sessionId).compactController?.abort();
-registry.setCompactController(sessionId, null);
+if (registry.hasCompacting(sessionId)) compactAbort?.abort();
 ```
 
-替代原 `compactAbort?.abort();`（全局单例删除，改按会话）。
+替代原裸 `compactAbort?.abort();`。`syncCurrentRunUi` 的 `isCompacting` 同步行（上有）保持不变。
 
 改动二，1462–1468 行 `decidePreSendCompact` 入参与 1738–1743 行 `decidePostTurnCompact` 入参的 `isRunning`/`isCompacting` 改为目标会话判定：`isRunning: registry.hasActiveRun(targetSessionId)`、`isCompacting: registry.hasCompacting(targetSessionId)`。1388 行守卫的 `isCompacting` 同理改为 `registry.hasCompacting(sessionId)`。
 
@@ -940,7 +930,7 @@ Expected: PASS，typecheck 无新增错误
 - [ ] **Step 5: Commit**
 
 ```bash
-git add src/ui/chat/ChatView.svelte src/core/session-run-registry.ts tests/ui/chat/session-run-guard.test.ts tests/core/session-run-registry.test.ts
+git add src/ui/chat/ChatView.svelte tests/ui/chat/session-run-guard.test.ts
 git commit -m "feat: route compaction through per-session registry"
 ```
 
@@ -989,7 +979,7 @@ git commit -m "docs: record multi-session verification"
 
 - **Spec 覆盖**：运行归属→Task 1/3/4；队列语义→Task 1/3；并发与超限→Task 1/3/5（settings 键）；卸载与重启→Task 4（`onunload` abort-all + 保存点为准；重启呈现复用既有 `bootstrapSession` 加载 + `cancelled` 中断渲染，不新增落盘字段）；落盘与单写者→Task 4（flush 职责拆分 + ctx.save 主干不动）；界面 A 方案→Task 5；压缩与索引→Task 6（压缩归 run；索引仅实测，不写代码）；Notice→Task 4（`maybeNotifyBackgroundSession` + 锁存 + 复位）+ Task 5（i18n 键、`UserNotice` 封装）；草稿保留→Task 4（`sessionDrafts`）；工具会话锚定→Task 2。
 - **占位扫描**：本 plan 无 TBD/TODO/「类似 Task N」/无代码描述；Task 2 Step 1 用例骨架的构造跟随既有文件风格但断言语义（透传优先、getter 兜底）已完整固定；Task 5 SessionMenu/QueuePanel/行模型代码一次写全。
-- **类型一致**：`SessionRunStatus`/`QueuedMessage`/`SessionRunState`/`routeSend`/`decidePlacement` 在 Task 1 定义，Task 3/4/5/6 引用同名同形；`startRun(sessionId, placement, ac: AbortController | null)` 全 plan 一致（waiting 传 null 但可取消）；`shiftQueue` 返回 `QueuedMessage | undefined`；`SendMessageOpts` 扩展 `queuedAttachments?: QueuedMessage['attachments']` 一处定义；`SessionRunState` 新增 `bufferedEvents`（Task 4）与 `compactController`（Task 6），`get()` 初始化同步；`register` 实例唯一来源 `plugin.sessionRuns`（Task 3 建，Task 4/6 用）。
+- **类型一致**：`SessionRunStatus`/`QueuedMessage`/`SessionRunState`/`routeSend`/`decidePlacement` 在 Task 1 定义，Task 3/4/5/6 引用同名同形；`startRun(sessionId, placement, ac: AbortController | null)` 全 plan 一致（waiting 传 null 但可取消）；`shiftQueue`/`peekQueue`/`removeQueuedMessage` 返回 `QueuedMessage | undefined`；压缩标记以 Task 4 落地的 `mark/unmark/hasCompacting`（Set）为准，Task 6 只做接线（`compactController` 单槽方案已裁决作废）；`SendMessageOpts` 扩展 `queuedAttachments?` + `targetSessionId?` + `queuedId?` 各一处定义；`SessionRunState` 新增 `bufferedEvents`（Task 4），`get()` 初始化同步；`register` 实例唯一来源 `plugin.sessionRuns`（Task 3 建，Task 4/6 用）。
 - **修直记录**：Task 1 `startRun` 签名已改为可空 ac 并补 waiting-null 用例；Task 3 路由改走 `routeSend` 纯函数保证红绿诚实；Task 6 改测 compact 槽位方法；卸载 abort-all 与 settings 键缺口已补为显式步骤；i18n/settings/plan 文件提交清单已对齐。
 
 ## 执行交接
