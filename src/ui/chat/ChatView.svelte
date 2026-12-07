@@ -1560,6 +1560,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		targetSessionId?: string;
 		/** 派发认领票据（队首条目 id）；守卫通过后凭此移除队首，期间被停止/清空则无声结束。 */
 		queuedId?: string;
+		/** 晋升发送：名额已由 pump/终局预留，跳过入队分支与 park 判定，强制 running 开跑。 */
+		promoted?: boolean;
 	};
 
 	/**
@@ -1697,36 +1699,43 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	 * 队首派发（唯一派发入口）：认领与提交分离，切换/压缩窗口只挂起不丢。
 	 * 关键路径:此处只窥视不移除；真正的移除是 sendMessage 全部守卫通过后的认领提交点。
 	 * 同一同步块内完成检查，守卫与提交点之间无交织，不存在复判丢失。
+	 * 关键路径:存活判定按 run 上下文（live loop）而非 registry.hasActiveRun —
+	 * park 会话的 waiting 态是 registry-active（入队路由所需），用 hasActiveRun 会永远拦住晋升；
+	 * 无循环的 waiting 会话才能被 promoted 认领，有循环的由自己的 finally 排空（防双跑）。
 	 */
 	function dispatchNextInQueue(sid: string): void {
-		if (registry.hasActiveRun(sid)) return;
+		if (runCtxBySession.has(sid)) return;
 		const head = registry.peekQueue(sid);
 		if (!head) return;
 		if (switching || registry.hasCompacting(sid)) {
 			pendingPump.add(sid);
 			return;
 		}
-		void sendMessage({ text: head.text, queuedAttachments: head.attachments, targetSessionId: sid, queuedId: head.id });
+		// 晋升发送：名额由 pump 的 claimed 或终局自留空位保证；极窄竞态下瞬时超 cap 可接受、无丢失（认领序列化）。
+		void sendMessage({ text: head.text, queuedAttachments: head.attachments, targetSessionId: sid, queuedId: head.id, promoted: true });
 	}
 
 	/**
 	 * 等待位派发：轮询各会话，把队首交给出闲名额。
-	 * 关键路径:只派发无存活循环的等待会话（有循环的自有 finally 排空），
-	 * 避免同一会话双循环复问；名额按 maxConcurrentSessions 核算。
+	 * 关键路径:claimed 跨会话累计，名额按 maxConcurrentSessions 核算；晋升走唯一入口 dispatch。
 	 */
 	function pumpWaitingRuns(): void {
+		if (switching) return;
+		const max = maxConcurrentSessions(plugin.settings);
+		let claimed = 0;
 		const ids = new Set<string>([...sessionEntries.map((e) => e.id), ...(sessionId ? [sessionId] : [])]);
 		for (const id of ids) {
 			const st = registry.get(id);
 			if (st.status !== 'waiting') continue;
-			// 关键路径:该会话已有存活循环（自己的 finally 会排空），跳过防复跑。
-			if (runCtxBySession.has(id)) continue;
-			if (registry.runningCount() >= maxConcurrentSessions(plugin.settings)) return;
 			// 关键路径:空队 waiting 是脏状态（循环已死），落到 stopped，别让后续发送永远入队。
-			if (!registry.peekQueue(id)) {
+			if (st.queue.length === 0) {
 				registry.finishRun(id, 'stopped');
 				continue;
 			}
+			if (registry.runningCount() + claimed >= max) return;
+			// 关键路径:先占名额再派发；派发内部挂起（压缩中）时名额多计，偏保守、无丢失。
+			claimed += 1;
+			pendingPump.delete(id);
 			dispatchNextInQueue(id);
 		}
 	}
@@ -1811,8 +1820,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 								slashGoal.objective,
 							),
 							bypassSlashGoal: true,
-							// 关键路径:后台派发的 /goal 递归必须留在同一目标会话，不可回落到当前视图。
+							// 关键路径:后台派发的 /goal 递归必须留在同一目标会话，不可回落到当前视图；
+							// 认领票据与晋升标记一并透传，否则复用文本会重复入队、park 会重复挂起。
 							...(dispatched ? { targetSessionId } : {}),
+							...(opts?.queuedId ? { queuedId: opts.queuedId } : {}),
+							...(opts?.promoted ? { promoted: true } : {}),
 						});
 						return;
 					}
@@ -1823,8 +1835,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 							plugin.settings.goalMaxRounds,
 						),
 						bypassSlashGoal: true,
-						// 关键路径:后台派发的 /goal 递归必须留在同一目标会话，不可回落到当前视图。
+						// 关键路径:后台派发的 /goal 递归必须留在同一目标会话，不可回落到当前视图；
+						// 认领票据与晋升标记一并透传，否则复用文本会重复入队、park 会重复挂起。
 						...(dispatched ? { targetSessionId } : {}),
+						...(opts?.queuedId ? { queuedId: opts.queuedId } : {}),
+						...(opts?.promoted ? { promoted: true } : {}),
 					});
 					return;
 				} catch (err) {
@@ -1857,7 +1872,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					base64: a.base64,
 				}));
 		// 关键路径:按目标会话判定入队（派发必须查 target，不能查当前视图）。
-		if (routeSend(registry.hasActiveRun(targetSessionId)) === 'enqueue') {
+		// 晋升发送跳过本分支（名额已预留，直接开跑）。
+		if (!opts?.promoted && routeSend(registry.hasActiveRun(targetSessionId)) === 'enqueue') {
 			registry.enqueue(targetSessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined);
 			if (!opts?.text) {
 				input = '';
@@ -1868,6 +1884,27 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			sessionMenuOpen = false;
 			sendSparkTick += 1;
 			plugin.userStatus.clearAttachments();
+			syncCurrentRunUi();
+			return;
+		}
+		// R1 park:无活跃 run 但并发已满 → 入队挂起，不起 loop、不落气泡、不调 ask。
+		// 晋升发送跳过本判定（名额已由 pump/终局预留）。
+		if (!opts?.promoted && decidePlacement(registry.runningCount(), maxConcurrentSessions(plugin.settings)) === 'waiting') {
+			registry.enqueue(targetSessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined);
+			if (!registry.hasActiveRun(targetSessionId)) {
+				registry.startRun(targetSessionId, 'waiting', null);
+				// 一次性超限提示：仅新进入 waiting 时弹；已在 waiting 的后续发送走上面的进队分支，不重复。
+				plugin.userNotice.toast(tNow('chat.session.waitingStatic'), 4000);
+			}
+			if (!opts?.text) {
+				input = '';
+				mentionPaths = [];
+				mentionQuery = null;
+				mentionItems = [];
+			}
+			sessionMenuOpen = false;
+			sendSparkTick += 1;
+			if (!dispatched) plugin.userStatus.clearAttachments();
 			syncCurrentRunUi();
 			return;
 		}
@@ -1997,7 +2034,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		if (!dispatched) plugin.userStatus.clearAttachments();
 		// 关键路径:先挂 abortController 再翻 isRunning，避免停钮已显示但 abort 仍为 null
 		const ac = new AbortController();
-		const placement = decidePlacement(registry.runningCount(), maxConcurrentSessions(plugin.settings));
+		// 关键路径:晋升发送名额已由 pump/终局预留，直接 running 开跑；
+		// 极窄竞态下瞬时超 cap 可接受、无丢失（认领提交点序列化）。
+		const placement = opts?.promoted ? 'running' : decidePlacement(registry.runningCount(), maxConcurrentSessions(plugin.settings));
 		const runId = registry.startRun(targetSessionId, placement, ac);
 		// 关键路径:run 启动改变运行态 — 刷新菜单行徽/chip 计数（后台派发同样刷新）。
 		refreshQueueUi();
