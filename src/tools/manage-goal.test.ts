@@ -506,4 +506,30 @@ describe('manage_goal 工具', () => {
 		expect(goals).toHaveLength(1);
 		expect(goals[0]!.activeSessionId).toBe('run-session');
 	});
+
+	it('getLastUserText 按透传 session 取文本', async () => {
+		// 仅 run-session 本轮是 /goal 陈述;若 handler 丢掉透传参数,stub 拿到 undefined 会走正常落盘分支。
+		const getLastUserText = vi.fn((sid?: string) =>
+			sid === 'run-session' ? '/goal 审查妖市' : '可以,就按这个标准',
+		);
+		const tool = createManageGoalTool(
+			store,
+			fakeDef,
+			() => 'stale-session',
+			autoConfirmPrompts(),
+			() => 10,
+			getLastUserText,
+		);
+		const result = await tool.execute(
+			{
+				action: 'create',
+				objective: '审查妖市',
+				criteriaText: '写出完整审查报告并落盘',
+			},
+			{ sessionId: 'run-session' },
+		);
+		expect(getLastUserText).toHaveBeenCalledWith('run-session');
+		expect(result).toMatch(/还不能创建/);
+		expect(await store.list()).toHaveLength(0);
+	});
 });
