@@ -750,11 +750,11 @@ export const en: Strings = {
   'modal.mcpSpawn.confirm': 'Allow and remember',
   'modal.mcpSpawn.cancel': 'Cancel',
   'modal.release.title': 'Ratel {version}',
-  'modal.release.lead': "This update fixes repeated context compaction, stalled incremental indexing, and scrolling after sending.",
-  'modal.release.uses': "- **Later messages use the saved summary after compaction.** Stopping a response no longer immediately starts automatic compaction.\n- **Context usage is more accurate after multi-step tool calls.** The status bar shows usage for the last request or an estimate when that usage is unavailable.\n- **Incremental indexing retries after a failure.** If all retries fail, the index shows a failure status.\n- **Sending from earlier in a chat scrolls to the bottom.** Your new message and its reply come into view.",
+  'modal.release.lead': "This update brings concurrent conversations: while one session generates, switch to another and keep chatting; session list timestamps now follow the WeChat style.",
+  'modal.release.uses': "- **Multiple conversations can now run at the same time.** While one session is generating, switch to another and keep chatting — neither interrupts the other; sending in a running session queues the message for execution in order; when all slots are busy you'll see a queue-full notice and it continues automatically once a slot frees up; background completions raise a system notice.\n- **Session list timestamps follow the WeChat style.** Today shows the time, yesterday shows “Yesterday”, 2–6 days ago show the weekday, older entries show month and day — no more “·” or “N hours ago”.",
   'modal.release.permissions': "Your existing tool permissions are retained. Review or adjust them under Memory & permissions.",
   'modal.release.requirements': "Requires Obsidian {minAppVersion} or newer. Desktop only.",
-  'modal.release.setup': "1. **Reload the plugin**: if the interface looks unchanged, reload Ratel once.",
+  'modal.release.setup': "**Reload the plugin**: if the interface looks unchanged after upgrading, turn Ratel off and back on under Settings → Community plugins.",
   'modal.release.openSettings': 'View settings',
 
   // ==================== StatusStrings ====================

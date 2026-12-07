@@ -752,11 +752,11 @@ const modalZh: ModalStrings = {
   'modal.mcpSpawn.confirm': '允许并记住',
   'modal.mcpSpawn.cancel': '取消',
   'modal.release.title': 'Ratel {version}',
-  'modal.release.lead': "这次更新修复了上下文反复压缩、增量索引卡住和发送后看不到最新消息的问题。",
-  'modal.release.uses': "- **压缩后的摘要会用于后续对话。** 停止生成后也不会立即触发自动压缩。\n- **多步工具调用后的上下文占用更准确。** 状态栏按单次请求显示用量，缺少用量时显示估算。\n- **增量索引失败会自动重试。** 重试耗尽后显示失败状态。\n- **从历史消息的位置发送后自动回到底部。** 新发出的消息和回复会出现在视野里。",
+  'modal.release.lead': "这次更新支持多个对话同时进行：一个会话生成时，可以切到别的会话继续聊；会话列表时间也改成了微信式显示。",
+  'modal.release.uses': "- **支持多个对话同时进行。** 一个会话生成时，可以切到别的会话继续聊，互不打断；运行中继续发送会在该会话里排队，按顺序执行；名额占满时提示队列超限，腾出名额自动继续；后台跑完会弹系统提示。\n- **会话列表的时间改成微信式。** 当天显示时分，昨天显示“昨天”，2–6 天前显示星期几，更早的显示月日，不再是“·”或“几小时前”。",
   'modal.release.permissions': "工具权限沿用你的现有设置，可在「记忆与权限」中查看和调整。",
   'modal.release.requirements': "需要 Obsidian {minAppVersion} 或更新，仅支持桌面端。",
-  'modal.release.setup': "1. **等插件重载**：如果升级后界面没变化，重新加载插件即可。",
+  'modal.release.setup': "**等插件重载**：如果升级后界面没变化，去「设置 → 第三方插件」里把 Ratel 关掉再打开。",
   'modal.release.openSettings': '查看设置',
 };
 

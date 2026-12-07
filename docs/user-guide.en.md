@@ -176,7 +176,7 @@ When rounds run out, add rounds to that goal or stop for now. The default round 
 
 ### Chats and images
 
-The title button at the top right opens history to restore, create, or delete chats. The adjacent edit button changes the title manually or requests an AI title. Switching during generation asks for confirmation and stops the current reply. Closing the sidebar or restarting restores the last chat.
+The title button at the top right opens history to restore, create, or delete chats. The adjacent edit button changes the title manually or requests an AI title. Switching during generation no longer interrupts it; the session keeps running in the background and you can switch back to check progress or stop it. Sending in a running session queues the message for execution in order. Stop only interrupts the current session. Closing the sidebar or restarting restores the last chat and ends background tasks.
 
 `/new` starts a chat. `/compact` compresses context sent to the model while keeping visible chat history. Automatic compression near the context limit is enabled by default and can be disabled in Chat model settings. Save important conventions in memory and use goals to retain completion criteria for longer work.
 
