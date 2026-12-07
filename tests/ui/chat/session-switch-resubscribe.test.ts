@@ -12,13 +12,21 @@ describe('background buffering', () => {
 		expect(r.drainBufferedEvents('s1').map((e) => (e as { payload: { text: string } }).payload.text)).toEqual(['a', 'b']);
 		expect(r.drainBufferedEvents('s1')).toEqual([]);
 	});
-	it('notifies drain only when fully drained without failure', () => {
-		const r = new SessionRunRegistry();
+	it('notifies drain only when fully drained without failure', () => {		const r = new SessionRunRegistry();
 		r.startRun('s1', 'running', new AbortController());
 		r.finishRun('s1', 'failed');
 		expect(r.shouldNotifyDrain('s1')).toBe(false);
 		r.startRun('s1', 'running', new AbortController());
 		r.finishRun('s1', 'done');
+		expect(r.shouldNotifyDrain('s1')).toBe(true);
+	});
+	it('buffered events do not block drain notification once finished', () => {
+		const r = new SessionRunRegistry();
+		r.startRun('s1', 'running', new AbortController());
+		r.bufferEvent('s1', { type: 'message.delta', payload: { text: 'a' } } as never);
+		r.bufferEvent('s1', { type: 'message.delta', payload: { text: 'b' } } as never);
+		r.finishRun('s1', 'done');
+		// 缓冲≠未完成：后台终局时缓冲必然非空，不得因此抑制 Notice。
 		expect(r.shouldNotifyDrain('s1')).toBe(true);
 	});
 	it('abortAll stops every active run', () => {

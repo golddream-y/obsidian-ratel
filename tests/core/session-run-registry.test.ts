@@ -114,4 +114,34 @@ describe('SessionRunRegistry', () => {
 		expect(r.isRunTokenCurrent('s1', id1)).toBe(false);
 		expect(r.isRunTokenCurrent('s1', id2)).toBe(true);
 	});
+	it('peekQueue 只窥视不移除', () => {
+		const r = new SessionRunRegistry();
+		expect(r.peekQueue('ghost')).toBeUndefined();
+		r.enqueue('s1', 'first');
+		r.enqueue('s1', 'second');
+		expect(r.peekQueue('s1')?.text).toBe('first');
+		expect(r.peekQueue('s1')?.text).toBe('first');
+		expect(r.shiftQueue('s1')?.text).toBe('first');
+		expect(r.peekQueue('s1')?.text).toBe('second');
+	});
+	it('removeQueuedMessage 只删指定条目，不存在返回 undefined', () => {
+		const r = new SessionRunRegistry();
+		expect(r.removeQueuedMessage('s1', 'q-nope')).toBeUndefined();
+		const a = r.enqueue('s1', 'a');
+		const b = r.enqueue('s1', 'b');
+		const c = r.enqueue('s1', 'c');
+		expect(r.removeQueuedMessage('s1', 'q-nope')).toBeUndefined();
+		expect(r.removeQueuedMessage('s1', b.id)?.text).toBe('b');
+		expect(r.get('s1').queue.map((m) => m.id)).toEqual([a.id, c.id]);
+		expect(r.removeQueuedMessage('s1', b.id)).toBeUndefined();
+	});
+	it('压缩标记按会话独立，未标记返回 false', () => {
+		const r = new SessionRunRegistry();
+		expect(r.hasCompacting('s1')).toBe(false);
+		r.markCompacting('s1');
+		expect(r.hasCompacting('s1')).toBe(true);
+		expect(r.hasCompacting('s2')).toBe(false);
+		r.unmarkCompacting('s1');
+		expect(r.hasCompacting('s1')).toBe(false);
+	});
 });

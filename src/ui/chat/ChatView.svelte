@@ -156,6 +156,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	const runCtxBySession = new Map<string, RunEventCtx>();
 	/** 切走时暂存的输入草稿（会话 id → 输入框原文）；切回时恢复。 */
 	const sessionDrafts = new Map<string, string>();
+	/**
+	 * 待重泵会话：派发时正处切换/压缩窗口而挂起的会话 id。
+	 * transition/compact 收尾时逐个重泵（dispatchNextInQueue 幂等，空队/已有 run 时无动作）。
+	 */
+	const pendingPump = new Set<string>();
 
 	/** 自动压缩断路器 — 模块级单例,进程内连续失败计数 */
 	const compactCircuit = new CompactCircuitBreaker();
@@ -479,7 +484,13 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	 */
 	async function replayBufferedEvents(id: string): Promise<void> {
 		const buffered = registry.drainBufferedEvents(id);
-		if (buffered.length === 0 || !registry.hasActiveRun(id)) return;
+		if (buffered.length === 0) return;
+		if (!registry.hasActiveRun(id)) {
+			// 已终局：落盘即完整，直接丢弃防重放；后台终局的 message.end 未走应用路径，
+			// 标题可能仍是 fallback，补一次（内部 early-return 兜底：无内容/已有真标题时无动作）。
+			void maybeGenerateTitle(id);
+			return;
+		}
 		const live = runCtxBySession.get(id);
 		if (!live) return;
 		let tail = messages[messages.length - 1];
@@ -663,6 +674,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			sessionLoading = false;
 			sessionLoadingId = null;
 			switching = false;
+			// 关键路径:切换窗口结束，重泵挂起的派发（dispatchNextInQueue 幂等，无头/有 run 时无动作）。
+			for (const sid of [...pendingPump]) {
+				pendingPump.delete(sid);
+				dispatchNextInQueue(sid);
+			}
 			await refreshSessionIndex();
 		}
 	}
@@ -852,8 +868,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	 * 首轮结束后异步双轨标题(短 + 正常)。
 	 * 关键路径:只改 title/shortTitle;upsert 前再 get 一次,避免用过期 messages 覆盖正文。
 	 */
-	async function maybeGenerateTitle(): Promise<void> {
-		const forId = sessionId;
+	async function maybeGenerateTitle(forSessionId: string = sessionId): Promise<void> {
+		const forId = forSessionId;
 		let s = await plugin.persistence.sessions.get(forId);
 		// 关键路径:极端时 save 与 end 仍有细小窗口,短重试
 		for (let i = 0; !s?.messages.length && i < 5; i++) {
@@ -1340,6 +1356,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 局部快照用于比对;同名状态只负责让 UI 知道「哪个会话在压」,不在闭包里改它。
 		const targetSessionId = sessionId;
 		compactingSessionId = targetSessionId;
+		registry.markCompacting(targetSessionId);
 		const controller = new AbortController();
 		compactAbort = controller;
 		const runningId = newMessageId();
@@ -1418,6 +1435,12 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			isCompacting = false;
 			compactingSessionId = null;
 			if (compactAbort === controller) compactAbort = null;
+			registry.unmarkCompacting(targetSessionId);
+			// 关键路径:压缩窗口结束，重泵挂起的派发。
+			for (const sid of [...pendingPump]) {
+				pendingPump.delete(sid);
+				dispatchNextInQueue(sid);
+			}
 		}
 	}
 
@@ -1436,6 +1459,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		queuedAttachments?: QueuedMessage['attachments'];
 		/** pump/队首派发时指定目标会话；前景发送不传（默认走当前 sessionId，行为不变）。 */
 		targetSessionId?: string;
+		/** 派发认领票据（队首条目 id）；守卫通过后凭此移除队首，期间被停止/清空则无声结束。 */
+		queuedId?: string;
 	};
 
 	/**
@@ -1570,6 +1595,22 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	}
 
 	/**
+	 * 队首派发（唯一派发入口）：认领与提交分离，切换/压缩窗口只挂起不丢。
+	 * 关键路径:此处只窥视不移除；真正的移除是 sendMessage 全部守卫通过后的认领提交点。
+	 * 同一同步块内完成检查，守卫与提交点之间无交织，不存在复判丢失。
+	 */
+	function dispatchNextInQueue(sid: string): void {
+		if (registry.hasActiveRun(sid)) return;
+		const head = registry.peekQueue(sid);
+		if (!head) return;
+		if (switching || registry.hasCompacting(sid)) {
+			pendingPump.add(sid);
+			return;
+		}
+		void sendMessage({ text: head.text, queuedAttachments: head.attachments, targetSessionId: sid, queuedId: head.id });
+	}
+
+	/**
 	 * 等待位派发：轮询各会话，把队首交给出闲名额。
 	 * 关键路径:只派发无存活循环的等待会话（有循环的自有 finally 排空），
 	 * 避免同一会话双循环复问；名额按 maxConcurrentSessions 核算。
@@ -1582,12 +1623,12 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			// 关键路径:该会话已有存活循环（自己的 finally 会排空），跳过防复跑。
 			if (runCtxBySession.has(id)) continue;
 			if (registry.runningCount() >= maxConcurrentSessions(plugin.settings)) return;
-			const next = registry.shiftQueue(id);
-			if (!next) {
+			// 关键路径:空队 waiting 是脏状态（循环已死），落到 stopped，别让后续发送永远入队。
+			if (!registry.peekQueue(id)) {
 				registry.finishRun(id, 'stopped');
 				continue;
 			}
-			void sendMessage({ text: next.text, queuedAttachments: next.attachments ?? [], targetSessionId: id });
+			dispatchNextInQueue(id);
 		}
 	}
 
@@ -1637,14 +1678,18 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	async function sendMessage(opts?: SendMessageOpts) {
 		refreshKeyState();
-		const text = (opts?.text ?? input).trim();
-		if (!text || isCompacting || switching || !sessionId) return;
-
 		const targetSessionId = opts?.targetSessionId ?? sessionId;
 		// 关键路径:pump/队首派发带显式 target（dispatched），跳过“目标必须等于当前视图”类守卫；
 		// 前景发送不传 target，行为与原来完全一致。
 		const dispatched = opts?.targetSessionId !== undefined;
 		const isBackgroundSend = dispatched && targetSessionId !== sessionId;
+		const text = (opts?.text ?? input).trim();
+		if (!text || isCompacting || switching || !sessionId) {
+			// 关键路径:派发在提交前被拦（此时必为异会话压缩，全局 isCompacting 拦下）—
+			// 留队并挂起，compact 收尾时重泵（不丢）。前景发送保持原行为。
+			if (dispatched) pendingPump.add(targetSessionId);
+			return;
+		}
 
 		if (!opts?.bypassSlashGoal) {
 			const slashGoal = parseSlashGoalInput(text);
@@ -1706,11 +1751,14 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		plugin.breadcrumbs?.mark('send.enqueue', targetSessionId);
 
 		// 关键路径:派发携带队首附件；前景发送沿用待发送附件（原逻辑）。
-		const currentAttachments = opts?.queuedAttachments ?? get(attachmentStore).map((a) => ({
-			fileName: a.fileName,
-			mimeType: a.mimeType,
-			base64: a.base64,
-		}));
+		// 派发路径附件由队首条目显式给出（可能为空数组），不得回退读当前附件栏防偷附件。
+		const currentAttachments = dispatched
+			? (opts?.queuedAttachments ?? [])
+			: get(attachmentStore).map((a) => ({
+					fileName: a.fileName,
+					mimeType: a.mimeType,
+					base64: a.base64,
+				}));
 		// 关键路径:按目标会话判定入队（派发必须查 target，不能查当前视图）。
 		if (routeSend(registry.hasActiveRun(targetSessionId)) === 'enqueue') {
 			registry.enqueue(targetSessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined);
@@ -1735,7 +1783,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		await preCtx.load(targetSessionId);
 		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
 		// 前景发送保持原三条件不变。
-		if (switching || isCompacting) return;
+		if (switching || isCompacting) {
+			// 关键路径:派发在认领提交前被切换/压缩拦下 — 留队并挂起，transition/compact 收尾时重泵（不丢）。
+			if (dispatched) pendingPump.add(targetSessionId);
+			return;
+		}
 		if (!dispatched && (targetSessionId !== sessionId || isRunning)) return;
 		plugin.breadcrumbs?.mark('send.precheck', targetSessionId, preCtx.getTranscript().length);
 		const preSendTokens = preCtx.tokenCount() + attachmentTokens + estimateTokens(opts?.llmText ?? text);
@@ -1744,8 +1796,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			enabled: plugin.settings.autoCompactEnabled !== false,
 			percentage: preSendPercentage,
 			circuitOpen: compactCircuit.isOpen(targetSessionId),
-			isRunning,
-			isCompacting,
+			// 关键路径:派发送走目标会话的 registry 状态判定；前景调用保持原 mirror 行为。
+			isRunning: dispatched ? registry.hasActiveRun(targetSessionId) : isRunning,
+			isCompacting: dispatched ? registry.hasCompacting(targetSessionId) : isCompacting,
 		});
 		plugin.breadcrumbs?.mark(
 			'compact.decide',
@@ -1768,7 +1821,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
 		// 前景发送保持原三条件不变。
-		if (switching || isCompacting) return;
+		if (switching || isCompacting) {
+			// 关键路径:派发在认领提交前被切换/压缩拦下 — 留队并挂起，transition/compact 收尾时重泵（不丢）。
+			if (dispatched) pendingPump.add(targetSessionId);
+			return;
+		}
 		if (!dispatched && (targetSessionId !== sessionId || isRunning)) return;
 
 		const leadingSkill = matchLeadingSkill(text, slashSkills.map((skill) => skill.name));
@@ -1787,8 +1844,19 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
 		// 前景发送保持原三条件不变。
-		if (switching || isCompacting) return;
+		if (switching || isCompacting) {
+			// 关键路径:派发在认领提交前被切换/压缩拦下 — 留队并挂起，transition/compact 收尾时重泵（不丢）。
+			if (dispatched) pendingPump.add(targetSessionId);
+			return;
+		}
 		if (!dispatched && (targetSessionId !== sessionId || isRunning)) return;
+
+		// 关键路径:派发认领提交点 — 全部守卫通过后才移除队首；
+		// 期间被停止/清空则无声结束，不开跑（消息已不在队里，不重泵）。
+		if (opts?.queuedId) {
+			const claimed = registry.removeQueuedMessage(targetSessionId, opts.queuedId);
+			if (!claimed) return;
+		}
 
 		// 关键路径:用 push + 从数组中取出 Proxy 引用,触发细粒度 DOM 更新
 		// 关键路径:后台派发不碰当前视图的气泡 — 用游离 assistant 占位承接事件对象；
@@ -1937,16 +2005,12 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					syncCurrentRunUi();
 				}
 				// 关键路径:严格轮边界 — 队首派发 + 等待位 pump + 后台 Notice。
-				// 切场/压缩中时留待下次（只延迟不丢）；派发带显式 target，不切会话。
-				if (!switching && !isCompacting) {
-					const next = registry.shiftQueue(targetSessionId);
-					if (next && !registry.hasActiveRun(targetSessionId)) {
-						void sendMessage({ text: next.text, queuedAttachments: next.attachments ?? [], targetSessionId });
-					}
-					pumpWaitingRuns();
-					// 关键路径:有接续派发时不提示（终局未到）；队空才判终局 Notice。
-					if (!next) maybeNotifyBackgroundSession(targetSessionId);
-				}
+				// 派发认领在前（窥视），真正的移除在 sendMessage 守卫后；切换/压缩窗口只挂起，
+				// 由 transition/compact 收尾重泵。hadPending 在派发前取值：有接续则终局未到，不提示。
+				const hadPending = registry.peekQueue(targetSessionId) !== undefined;
+				dispatchNextInQueue(targetSessionId);
+				pumpWaitingRuns();
+				if (!hadPending) maybeNotifyBackgroundSession(targetSessionId);
 			}
 		}
 

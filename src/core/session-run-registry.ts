@@ -48,6 +48,8 @@ export class SessionRunRegistry {
 	private runs = new Map<string, SessionRunState>();
 	private runSeq = 0;
 	private queueSeq = 0;
+	/** 压缩中会话集合（runCompactInChat 进入/退出时登记，供派发与压缩决策按会话判定）。 */
+	private compactingSessions = new Set<string>();
 
 	/** 已登记会话数（只读，供测试断言读路径是否误创建）。 */
 	get size(): number {
@@ -167,6 +169,36 @@ export class SessionRunRegistry {
 		const item = s.queue.shift();
 		if (item) s.updatedAt = Date.now();
 		return item;
+	}
+
+	/** 窥视队首消息（不移除，用于派发认领前的检查）。 */
+	peekQueue(sessionId: string): QueuedMessage | undefined {
+		return this.get(sessionId).queue[0];
+	}
+
+	/** 移除指定 id 的排队消息（派发提交点调用）；不存在返回 undefined（期间被停止/清空）。 */
+	removeQueuedMessage(sessionId: string, id: string): QueuedMessage | undefined {
+		const s = this.get(sessionId);
+		const i = s.queue.findIndex((q) => q.id === id);
+		if (i < 0) return undefined;
+		const [item] = s.queue.splice(i, 1);
+		s.updatedAt = Date.now();
+		return item;
+	}
+
+	/** 标记会话进入压缩（供派发避让与压缩决策按会话判定）。 */
+	markCompacting(sessionId: string): void {
+		this.compactingSessions.add(sessionId);
+	}
+
+	/** 清除会话的压缩标记。 */
+	unmarkCompacting(sessionId: string): void {
+		this.compactingSessions.delete(sessionId);
+	}
+
+	/** 会话是否正在压缩；只读探测，不创建占位。 */
+	hasCompacting(sessionId: string): boolean {
+		return this.compactingSessions.has(sessionId);
 	}
 
 	/** 清空队列，返回清除的消息条数。 */
