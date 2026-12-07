@@ -1,3 +1,9 @@
+/**
+ * @file src/core/session-run-registry.ts
+ * @description 会话 run 注册表：存活 run 推进位、并发计数与排队消息语义
+ * @module core/session-run-registry
+ */
+
 /** 会话 run 状态；idle = 该会话尚无 run。status 只描述存活 run 的推进位，done/failed/stopped 为终态。 */
 export type SessionRunStatus = 'idle' | 'running' | 'waiting' | 'done' | 'failed' | 'stopped';
 
@@ -14,12 +20,16 @@ export interface SessionRunState {
 	status: SessionRunStatus;
 	abortController: AbortController | null;
 	queue: QueuedMessage[];
+	/** 失败锁存：failed 置位；done 不清除（同一排空周期内失败过则终局不提示完成）；stopped 清空。failed 保留队列（待继续派发），stopped 清空队列（用户取消）。 */
 	failLatch: boolean;
 	updatedAt: number;
 }
 
+/** 默认并发上限。 */
 export const MAX_CONCURRENT_DEFAULT = 4;
+/** 并发下限。 */
 export const MAX_CONCURRENT_MIN = 1;
+/** 并发上限；与 DEFAULT 刻意相等（上限未放宽，见需求裁定）。 */
 export const MAX_CONCURRENT_MAX = 4;
 
 /** 并发判定纯函数：running 名额未满则直接跑，否则进等待空位。 */
@@ -32,6 +42,17 @@ export class SessionRunRegistry {
 	private runSeq = 0;
 	private queueSeq = 0;
 
+	/** 已登记会话数（只读，供测试断言读路径是否误创建）。 */
+	get size(): number {
+		return this.runs.size;
+	}
+
+	/** 内部非创建查找：只读探测路径用，不 auto-create。 */
+	private find(sessionId: string): SessionRunState | undefined {
+		return this.runs.get(sessionId);
+	}
+
+	/** 取会话状态，不存在则创建 idle 占位；返回内部可变引用，后续 Task 的排空复位会直接写它，UI 层只读消费不得直接 push queue。 */
 	get(sessionId: string): SessionRunState {
 		let s = this.runs.get(sessionId);
 		if (!s) {
@@ -49,16 +70,21 @@ export class SessionRunRegistry {
 		return s;
 	}
 
+	/** 是否有存活 run（running/waiting）；只读探测，不创建占位。 */
 	hasActiveRun(sessionId: string): boolean {
-		const st = this.get(sessionId).status;
-		return st === 'running' || st === 'waiting';
+		const s = this.find(sessionId);
+		if (!s) return false;
+		return s.status === 'running' || s.status === 'waiting';
 	}
 
+	/** runId 是否仍为当前存活 run 的令牌；只读探测，不创建占位。 */
 	isRunTokenCurrent(sessionId: string, runId: string): boolean {
-		const s = this.get(sessionId);
+		const s = this.find(sessionId);
+		if (!s) return false;
 		return s.runId === runId && (s.status === 'running' || s.status === 'waiting');
 	}
 
+	/** 处于 running 的会话数（单位是会话数）。 */
 	runningCount(excludeSessionId?: string): number {
 		let n = 0;
 		for (const s of this.runs.values()) {
@@ -69,6 +95,7 @@ export class SessionRunRegistry {
 		return n;
 	}
 
+	/** 排队消息总条数（单位是消息条数，区别于 runningCount 的会话数）。 */
 	queuedCount(excludeSessionId?: string): number {
 		let n = 0;
 		for (const s of this.runs.values()) {
@@ -78,6 +105,7 @@ export class SessionRunRegistry {
 		return n;
 	}
 
+	/** 启动一次 run，latest-wins：直接覆盖同一会话的前一个 run，前一个 controller 不自动 abort（调用方须先 abort）。 */
 	startRun(sessionId: string, placement: 'running' | 'waiting', ac: AbortController | null): string {
 		const s = this.get(sessionId);
 		this.runSeq += 1;
@@ -88,8 +116,10 @@ export class SessionRunRegistry {
 		return s.runId;
 	}
 
-	finishRun(sessionId: string, status: 'done' | 'failed' | 'stopped'): SessionRunState {
+	/** 结束一次 run；传入 expectedRunId 且与当前 runId 不一致时为 stale finish，直接 no-op 返回（不改任何字段）。failed 置位 failLatch 并保留队列（待继续派发）；done 不清除 failLatch；stopped 清空队列与 failLatch。返回内部可变引用，后续 Task 的排空复位会直接写它，UI 层只读消费不得直接 push queue。 */
+	finishRun(sessionId: string, status: 'done' | 'failed' | 'stopped', expectedRunId?: string): SessionRunState {
 		const s = this.get(sessionId);
+		if (expectedRunId !== undefined && s.runId !== expectedRunId) return s;
 		s.status = status;
 		if (status === 'failed') s.failLatch = true;
 		if (status === 'stopped') {
@@ -101,13 +131,16 @@ export class SessionRunRegistry {
 		return s;
 	}
 
+	/** 中止存活 run；true = 存在活跃 run（仅有 controller 时才发 abort 信号，waiting-null-controller 同样返回 true）。只读探测先行，不创建占位。 */
 	abort(sessionId: string): boolean {
-		const s = this.get(sessionId);
-		if (!this.hasActiveRun(sessionId)) return false;
+		const s = this.find(sessionId);
+		if (!s) return false;
+		if (s.status !== 'running' && s.status !== 'waiting') return false;
 		s.abortController?.abort();
 		return true;
 	}
 
+	/** 排队一条消息。 */
 	enqueue(sessionId: string, text: string, attachments?: QueuedMessage['attachments']): QueuedMessage {
 		const s = this.get(sessionId);
 		this.queueSeq += 1;
@@ -117,6 +150,7 @@ export class SessionRunRegistry {
 		return item;
 	}
 
+	/** 取出队首消息（FIFO），空则返回 undefined。 */
 	shiftQueue(sessionId: string): QueuedMessage | undefined {
 		const s = this.get(sessionId);
 		const item = s.queue.shift();
@@ -124,6 +158,7 @@ export class SessionRunRegistry {
 		return item;
 	}
 
+	/** 清空队列，返回清除的消息条数。 */
 	clearQueue(sessionId: string): number {
 		const s = this.get(sessionId);
 		const n = s.queue.length;

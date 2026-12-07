@@ -47,4 +47,71 @@ describe('SessionRunRegistry', () => {
 		expect(r.hasActiveRun('s1')).toBe(true);
 		expect(r.abort('s1')).toBe(true);
 	});
+	it('isRunTokenCurrent 仅当前存活 run 的令牌为真', () => {
+		const r = new SessionRunRegistry();
+		expect(r.isRunTokenCurrent('unknown', 'r1')).toBe(false);
+		const id = r.startRun('s1', 'running', new AbortController());
+		expect(r.isRunTokenCurrent('s1', id)).toBe(true);
+		expect(r.isRunTokenCurrent('s1', 'r999')).toBe(false);
+		r.finishRun('s1', 'done');
+		expect(r.isRunTokenCurrent('s1', id)).toBe(false);
+	});
+	it('abort-after-finish 返回 false', () => {
+		const r = new SessionRunRegistry();
+		r.startRun('s1', 'running', new AbortController());
+		r.finishRun('s1', 'done');
+		expect(r.abort('s1')).toBe(false);
+	});
+	it('stale runId 的 finish 是 no-op（状态/队列/锁存全不变）', () => {
+		const r = new SessionRunRegistry();
+		r.startRun('s1', 'running', new AbortController());
+		r.enqueue('s1', 'keep');
+		r.finishRun('s1', 'failed');
+		const before = r.get('s1');
+		r.finishRun('s1', 'done', 'r-stale');
+		const after = r.get('s1');
+		expect(after.runId).toBe(before.runId);
+		expect(after.status).toBe('failed');
+		expect(after.failLatch).toBe(true);
+		expect(after.queue.map((m) => m.text)).toEqual(['keep']);
+	});
+	it('同 runId double-finish 允许覆盖', () => {
+		const r = new SessionRunRegistry();
+		const id = r.startRun('s1', 'running', new AbortController());
+		r.finishRun('s1', 'done', id);
+		expect(r.get('s1').status).toBe('done');
+		r.finishRun('s1', 'failed', id);
+		expect(r.get('s1').status).toBe('failed');
+		expect(r.get('s1').failLatch).toBe(true);
+	});
+	it('只读探测未知会话不使 registry 增长', () => {
+		const r = new SessionRunRegistry();
+		expect(r.size).toBe(0);
+		expect(r.hasActiveRun('ghost')).toBe(false);
+		expect(r.isRunTokenCurrent('ghost', 'r1')).toBe(false);
+		expect(r.abort('ghost')).toBe(false);
+		expect(r.size).toBe(0);
+		expect(r.runningCount()).toBe(0);
+		expect(r.queuedCount()).toBe(0);
+	});
+	it('failed→done 保留 failLatch 且保留队列', () => {
+		const r = new SessionRunRegistry();
+		r.startRun('s1', 'running', new AbortController());
+		r.enqueue('s1', 'pending');
+		r.finishRun('s1', 'failed');
+		r.finishRun('s1', 'done');
+		expect(r.get('s1').status).toBe('done');
+		expect(r.get('s1').failLatch).toBe(true);
+		expect(r.get('s1').queue.map((m) => m.text)).toEqual(['pending']);
+	});
+	it('double-startRun 采用 latest-wins，前 controller 不自动 abort', () => {
+		const r = new SessionRunRegistry();
+		const ac1 = new AbortController();
+		const id1 = r.startRun('s1', 'running', ac1);
+		const id2 = r.startRun('s1', 'running', new AbortController());
+		expect(id2).not.toBe(id1);
+		expect(ac1.signal.aborted).toBe(false);
+		expect(r.isRunTokenCurrent('s1', id1)).toBe(false);
+		expect(r.isRunTokenCurrent('s1', id2)).toBe(true);
+	});
 });
