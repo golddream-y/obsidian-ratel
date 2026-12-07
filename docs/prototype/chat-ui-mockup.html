@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Ratel Chat — Prototype v3.5 · empty orb</title>
+  <title>Ratel Chat — Prototype v4.2 · multi-session</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -503,6 +503,15 @@
       flex-direction: column;
       gap: 2px;
     }
+
+    /* A 方案：下拉分两段 —— 进行中在上，历史在下 */
+    .session-section {
+      font-size: 10px;
+      letter-spacing: 0.08em;
+      color: var(--paper-faint);
+      padding: 8px 10px 4px;
+    }
+    .session-section:first-child { padding-top: 4px; }
 
     .session-row {
       display: grid;
@@ -1392,6 +1401,228 @@
     .hint[data-level="auto"] .hint-desc { color: var(--copper); }
     .hint[data-level="danger"] .hint-desc { color: var(--rose); }
 
+    /* ==================== 多会话运行时（原型）：队列 / 角标 / 提示 ==================== */
+
+    /* 排队区 — 输入框上方；派发前不进时间线。状态精致呈现：序号 / 正文 / 状态 / 操作 */
+    .queue-panel {
+      display: none;
+      margin-bottom: var(--space-3);
+      padding: 9px 10px 10px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      background: linear-gradient(180deg, rgba(243, 236, 224, 0.045), rgba(243, 236, 224, 0.015));
+      box-shadow: inset 0 1px 0 rgba(243, 236, 224, 0.04);
+    }
+    .queue-panel.open { display: block; animation: queueIn 180ms ease-out; }
+    @keyframes queueIn {
+      from { opacity: 0; transform: translateY(4px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    .queue-head {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: var(--paper-faint);
+      padding: 0 2px 8px;
+    }
+    .queue-head b {
+      font-family: var(--mono);
+      color: var(--amber);
+      font-weight: 600;
+    }
+    .queue-head .queue-note { margin-left: auto; }
+    .queue-list {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      max-height: 148px;
+      overflow-y: auto;
+    }
+    .queue-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      padding: 7px 9px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius-sm);
+      background: rgba(243, 236, 224, 0.035);
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+    .queue-row:hover {
+      border-color: var(--amber);
+      background: rgba(243, 236, 224, 0.06);
+    }
+    .queue-n {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 18px;
+      height: 18px;
+      flex: 0 0 18px;
+      border-radius: 50%;
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--amber);
+      border: 1px solid var(--amber-soft);
+      background: var(--amber-soft);
+    }
+    .queue-text {
+      flex: 1;
+      min-width: 0;
+      font-size: 12px;
+      color: var(--paper-muted);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: pointer;
+    }
+    .queue-text:hover { color: var(--paper); }
+    .queue-state {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--amber);
+      white-space: nowrap;
+    }
+    .queue-del {
+      border: none;
+      background: transparent;
+      color: var(--paper-faint);
+      font-size: 14px;
+      line-height: 1;
+      cursor: pointer;
+      padding: 2px 4px;
+    }
+    .queue-del:hover { color: var(--rose); }
+
+    /* 会话列表运行角标 */
+    .run-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      font-size: 10px;
+      line-height: 1.6;
+      padding: 0 7px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .run-badge .pulse {
+      animation: runPulse 1.2s ease-in-out infinite;
+    }
+    @keyframes runPulse {
+      0%, 100% { opacity: 0.35; }
+      50% { opacity: 1; }
+    }
+    .run-running { color: var(--copper); background: var(--copper-soft); }
+    .run-waiting { color: var(--amber); background: var(--amber-soft); }
+    .run-done { color: var(--sage); background: var(--sage-soft); }
+    .run-failed { color: var(--rose); background: var(--rose-soft); }
+    .run-stopped { color: var(--paper-faint); background: rgba(243, 236, 224, 0.06); }
+    .queue-count-badge {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--amber);
+      background: var(--amber-soft);
+      border-radius: 999px;
+      padding: 0 6px;
+      margin-left: 6px;
+    }
+
+    /* 后台数融进会话 chip（同一个下拉触发器）：标题让位截断，计数永不折行；
+       只有"别人"在后台时出现，单会话自己跑时整段隐藏 */
+    .session-chip .bg-count {
+      display: none;
+      align-items: center;
+      gap: 4px;
+      flex-shrink: 0;
+      white-space: nowrap;
+      font-family: var(--mono);
+      font-size: 10px;
+      letter-spacing: 0.02em;
+      color: var(--copper);
+    }
+    .session-chip .bg-count.show { display: inline-flex; }
+    /* 有后台时时钟图标让位：图标位由呼吸点接管，省 20px；切换 loading 时转圈优先（另行处理） */
+    .session-chip .bg-count.show ~ .session-chip-ico { display: none; }
+    .session-chip .bg-count .pulse {
+      width: 5px;
+      height: 5px;
+      flex-shrink: 0;
+      border-radius: 50%;
+      background: var(--copper);
+      animation: runPulse 1.2s ease-in-out infinite;
+    }
+
+    /* 等待空位占位 — 静态，不用骨架屏/shimmer（那是"正在输出"的语言） */
+    .wait-placeholder {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 12px;
+      border: 1px dashed var(--line-strong);
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      color: var(--paper-muted);
+    }
+    .wait-placeholder .n {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--amber);
+    }
+
+    /* 运行中占位骨架 — 只给真正 running 用 */
+    .stream-skeleton i {
+      display: block;
+      height: 8px;
+      border-radius: 4px;
+      margin: 6px 0;
+      background: linear-gradient(90deg, rgba(243, 236, 224, 0.05), rgba(243, 236, 224, 0.12), rgba(243, 236, 224, 0.05));
+      background-size: 200% 100%;
+      animation: shimmer 1.6s linear infinite;
+    }
+    .stream-skeleton i:nth-child(2) { width: 82%; }
+    .stream-skeleton i:nth-child(3) { width: 56%; }
+    @keyframes shimmer {
+      0% { background-position: 200% 0; }
+      100% { background-position: -200% 0; }
+    }
+    .trace-item.stop .ico { color: var(--paper-faint); }
+    .trace-item.err .ico { color: var(--rose); }
+
+    /* 后台完成提示 — 非模态，不打断 */
+    .toast-wrap {
+      position: fixed;
+      right: var(--space-5);
+      bottom: var(--space-5);
+      display: flex;
+      flex-direction: column;
+      gap: var(--space-2);
+      z-index: 70;
+      pointer-events: none;
+    }
+    .toast {
+      pointer-events: auto;
+      max-width: 300px;
+      padding: 10px 14px;
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--paper-muted);
+      background: var(--ink-elevated);
+      border: 1px solid var(--line-strong);
+      border-radius: var(--radius-sm);
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+      opacity: 1;
+      transition: opacity 0.4s ease;
+    }
+    .toast.clickable {
+      cursor: pointer;
+      color: var(--paper);
+      border-color: var(--copper-glow);
+    }
+    .toast.clickable:hover { background: var(--ink-soft); }
+    .toast.fade { opacity: 0; }
+
     /* Slash */
     .slash {
       display: none;
@@ -1450,7 +1681,7 @@
 </head>
 <body>
   <div class="stage">
-    <div class="stage-label" onclick="toggleSendStopDemo()" title="点击切换发送↑ / 停止■；＋新对话看空态；拖壳右边改宽度">Ratel · Chat</div>
+    <div class="stage-label" onclick="toggleSendStopDemo()" title="点击演示后台生成 / 停止；运行中切会话不打断、消息自动排队；超限提示「队列超限」；A 方案：后台数融进会话chip+下拉分段，单会话不显示；消息含「失败」演示失败分支；＋新对话看空态；拖壳右边改宽度">Ratel · Chat</div>
 
     <div class="chat-shell">
     <div class="chat" id="chatRoot">
@@ -1474,6 +1705,7 @@
             onclick="toggleSessionMenu(event)"
           >
             <span class="session-chip-label" id="sessionChipLabel">性能预算…</span>
+            <span class="bg-count" id="bgCount"><i class="pulse" aria-hidden="true"></i><span id="bgCountLabel"></span></span>
             <svg class="session-chip-ico" viewBox="0 0 24 24" aria-hidden="true">
               <circle cx="12" cy="12" r="8"></circle>
               <path d="M12 8v4l2.5 1.5"></path>
@@ -1636,6 +1868,12 @@
         </div>
 
         <div class="input-pad">
+          <!-- 排队区：输入框上方；派发前不进时间线，点条目取回输入框修改，× 删除 -->
+          <div class="queue-panel" id="queuePanel" aria-label="排队消息">
+            <div class="queue-head">排队 <b id="queueCount">0</b> <span class="queue-note">当前轮结束后按顺序执行 · 点正文修改，× 删除</span></div>
+            <div class="queue-list" id="queueList"></div>
+          </div>
+
           <div class="slash" id="slashMenu">
             <div class="slash-head">命令</div>
             <div class="slash-item active"><span class="cmd">/new</span><span class="desc">新对话</span></div>
@@ -1685,7 +1923,8 @@
     </div>
   </div>
 
-  <!-- P2: 生成中切换/新建会话时产品弹 session-switch-confirm；原型不实现该交互。 -->
+  <!-- 多会话原型：运行中切换不打断、消息排队、停止=中断+清队列；产品语义见 docs/prd/multi-session-runtime.md -->
+  <div class="toast-wrap" id="toastWrap" aria-live="polite"></div>
   <div class="rename-backdrop" id="renameBackdrop" onclick="closeRenameModal()">
     <div class="rename-modal" role="dialog" aria-labelledby="renameTitle" onclick="event.stopPropagation()">
       <h3 id="renameTitle">重命名会话</h3>
@@ -1781,24 +2020,24 @@
       protoGenerating = on;
       btn.classList.toggle('is-stop', on);
       btn.textContent = on ? '■' : '↑';
-      btn.title = on ? '停止' : '发送';
+      btn.title = on ? '停止（中断本轮并清空排队）' : '发送';
       btn.setAttribute('aria-label', on ? '停止' : '发送');
     }
 
+    /** 停止 = 中断当前会话本轮 + 清该会话队列；不影响其他会话 */
     function toggleSendStopDemo() {
-      if (protoGenerating) {
-        setSendButtonStop(false);
-        setBusy(false, '就绪');
+      const s = currentSession();
+      if (isCurrentRunning()) {
+        stopRun(s);
         return;
       }
-      setSendButtonStop(true);
-      setBusy(true, '生成中…');
+      enqueueOrStart(s, '（演示）继续分析性能预算背景');
     }
 
     function handleSendClick() {
-      if (protoGenerating) {
-        setSendButtonStop(false);
-        setBusy(false, '就绪');
+      const s = currentSession();
+      if (isCurrentRunning()) {
+        stopRun(s);
         return;
       }
       simulateSend();
@@ -1831,20 +2070,23 @@
       return clipTitle(full, SHORT_TITLE_MAX) || '新对话';
     }
 
+    /** 会话数据模型：blocks=消息块数组（run 层为唯一写者）；run=本会话运行态；queue=本会话排队消息 */
     const PROTO_SESSIONS = [
       {
         id: 's1',
         shortTitle: '性能预算…',
         title: '性能预算与 CDN 背景说明',
         when: '刚才',
-        html: null,
+        blocks: null, // 启动时从 DOM 捕获
+        run: { status: 'idle' },
+        queue: [],
       },
       {
         id: 's2',
         shortTitle: '本周未完…',
         title: '整理本周未完成的项目笔记',
         when: '昨天',
-        html: `
+        blocks: [`
         <div class="turn user">
           <div class="bubble-user">帮我列出本周还没收尾的项目相关笔记。</div>
         </div>
@@ -1858,20 +2100,24 @@
             <div class="trace-detail">query: 未完成 · project</div>
           </div>
           <div class="assistant-prose">找到 5 篇带「进行中」标记的笔记。需要我按优先级排一版 checklist 吗？</div>
-        </div>`,
+        </div>`],
+        run: { status: 'idle' },
+        queue: [],
       },
       {
         id: 's3',
         shortTitle: '新对话',
         title: '新对话',
         when: '周一',
-        html: `
+        blocks: [`
         <div class="turn user">
           <div class="bubble-user">今天几号？</div>
         </div>
         <div class="turn assistant">
           <div class="assistant-prose">今天是本地环境日期（原型占位）。</div>
-        </div>`,
+        </div>`],
+        run: { status: 'idle' },
+        queue: [],
       },
     ];
 
@@ -1881,7 +2127,7 @@
 
     function captureInitialMessages() {
       const el = document.getElementById('messages');
-      PROTO_SESSIONS[0].html = el.innerHTML;
+      PROTO_SESSIONS[0].blocks = [el.innerHTML];
     }
 
     function currentSession() {
@@ -1901,22 +2147,46 @@
       }
     }
 
-    function renderSessionList(loadingId) {
-      const list = document.getElementById('sessionList');
-      list.innerHTML = PROTO_SESSIONS.map((s) => {
-        const short = s.shortTitle || deriveShort(s.title);
-        const full = clipTitle(s.title, FULL_TITLE_MAX) || short;
-        return `
+    /* A 方案：列表默认只强调 running / waiting / 排队数；终态（完成/失败/停止）不挂墓碑徽标，看时间线 */
+    function runBadgeHtml(s) {
+      const st = s.run && s.run.status;
+      const qc = s.queue && s.queue.length
+        ? `<span class="queue-count-badge" title="排队 ${s.queue.length} 条">排队 ${s.queue.length}</span>` : '';
+      if (st === 'running') return `<span class="run-badge run-running"><span class="pulse">●</span>运行中</span>${qc}`;
+      if (st === 'waiting') return `<span class="run-badge run-waiting">队列超限</span>${qc}`;
+      return qc;
+    }
+
+    function isActiveSession(s) {
+      return !!s && ((s.run && (s.run.status === 'running' || s.run.status === 'waiting')) || (s.queue && s.queue.length > 0));
+    }
+
+    function sessionRowHtml(s, loadingId) {
+      const short = s.shortTitle || deriveShort(s.title);
+      const full = clipTitle(s.title, FULL_TITLE_MAX) || short;
+      return `
         <div class="session-row ${s.id === currentSessionId ? 'current' : ''} ${loadingId === s.id ? 'is-loading' : ''}" role="menuitem">
           <div class="session-row-body" onclick="protoSwitchSession('${s.id}')">
             <div class="title-short">${short}</div>
             <div class="title-full">${full}</div>
-            <div class="when">${s.when}</div>
+            <div class="when">${s.when}${runBadgeHtml(s)}</div>
           </div>
           <button type="button" class="del" title="删除" onclick="protoDeleteSession('${s.id}')">×</button>
         </div>
       `;
-      }).join('');
+    }
+
+    function renderSessionList(loadingId) {
+      const list = document.getElementById('sessionList');
+      const active = PROTO_SESSIONS.filter(isActiveSession);
+      const rest = PROTO_SESSIONS.filter((s) => !isActiveSession(s));
+      const activeHtml = active.length
+        ? `<div class="session-section">进行中 · ${active.length}</div>` + active.map((s) => sessionRowHtml(s, loadingId)).join('')
+        : '';
+      const restHtml = rest.length
+        ? (active.length ? `<div class="session-section">历史</div>` : '') + rest.map((s) => sessionRowHtml(s, loadingId)).join('')
+        : '';
+      list.innerHTML = activeHtml + restHtml || `<div class="session-section">暂无会话</div>`;
     }
 
     function setSessionLoading(on, label) {
@@ -1984,13 +2254,15 @@
     }
 
     async function protoSwitchSession(id) {
-      // P2: 产品侧生成中切换会话会弹 session-switch-confirm；原型省略该确认流。
+      // 运行中切换不打断：run 归会话所有，切场只是视图退订 / 重挂，不 abort、不确认弹窗。
       if (switching || id === currentSessionId) {
         closeSessionMenu();
         return;
       }
       const s = PROTO_SESSIONS.find((x) => x.id === id);
       if (!s) return;
+      const prev = currentSession();
+      if (prev) prev.draft = document.getElementById('chatInput').value; // 草稿按会话保留（建议默认）
 
       switching = true;
       renderSessionList(id);
@@ -1999,8 +2271,12 @@
       try {
         currentSessionId = id;
         syncSessionChip();
-        await transitionToHtml(s.html || '', { loadLabel: '加载会话…' });
+        await transitionToHtml(s.blocks.join(''), { loadLabel: '加载会话…' });
+        document.getElementById('chatInput').value = s.draft || '';
         renderSessionList();
+        renderQueue();
+        updateChrome();
+        renderMessagesIfCurrent(currentSession()); // 兜底：切场期间后台可能刚写入 blocks
       } finally {
         switching = false;
       }
@@ -2008,6 +2284,8 @@
 
     async function protoNewSession() {
       if (switching) return;
+      const prev = currentSession();
+      if (prev) prev.draft = document.getElementById('chatInput').value;
       switching = true;
       closeSessionMenu();
 
@@ -2017,7 +2295,9 @@
         shortTitle: '新对话',
         title: '新对话',
         when: '现在',
-        html: '',
+        blocks: [],
+        run: { status: 'idle' },
+        queue: [],
       });
       currentSessionId = id;
       syncSessionChip();
@@ -2025,7 +2305,10 @@
 
       try {
         await transitionToHtml('', { loadLabel: '新对话…', skipDelay: false });
+        document.getElementById('chatInput').value = '';
         renderSessionList();
+        renderQueue();
+        updateChrome();
         document.getElementById('chatInput').focus();
       } finally {
         switching = false;
@@ -2036,7 +2319,11 @@
       if (switching) return;
       const idx = PROTO_SESSIONS.findIndex((x) => x.id === id);
       if (idx < 0) return;
-      PROTO_SESSIONS.splice(idx, 1);
+      const [gone] = PROTO_SESSIONS.splice(idx, 1);
+      if (gone.run) {
+        if (gone.run.timer) clearTimeout(gone.run.timer);
+        gone.run.status = 'idle'; // 删除会话即释放并发名额
+      }
       if (PROTO_SESSIONS.length === 0) {
         await protoNewSession();
         return;
@@ -2046,6 +2333,8 @@
       } else {
         renderSessionList();
       }
+      pumpWaiting();
+      updateChrome();
     }
 
     function toggleSessionMenu(e) {
@@ -2071,6 +2360,8 @@
     captureInitialMessages();
     syncSessionChip();
     renderSessionList();
+    renderQueue();
+    updateChrome();
 
     function toggleDrawer() {
       const d = document.getElementById('drawer');
@@ -2087,58 +2378,347 @@
       text.textContent = label;
     }
 
-    function simulateSend() {
-      const input = document.getElementById('chatInput');
-      const text = input.value.trim();
-      if (!text) return;
-      const messages = document.getElementById('messages');
+    /* ==================== 多会话运行时引擎（原型） ====================
+       run 归会话所有：每个会话一次一个 run（actor 式），队列在当前轮结束时派发；
+       停止 = 中断本会话本轮 + 清本会话队列；并发上限默认 4（最多 4），超限提示「队列超限」，腾出名额后自动开始。 */
+    const MAX_CONCURRENT = 4;
+    const RUN_STAGES = [
+      { label: 'search_vault · 检索中', ms: 2800 },
+      { label: 'read_note · 读取中', ms: 2600 },
+      { label: '撰写中', ms: 3200 },
+    ];
+    let runSeq = 0;
+    let queueSeq = 0;
 
-      const user = document.createElement('div');
-      user.className = 'turn user';
-      user.innerHTML = `<div class="bubble-user"></div>`;
-      user.querySelector('.bubble-user').textContent = text;
-      messages.appendChild(user);
-      input.value = '';
-      messages.scrollTop = messages.scrollHeight;
+    function esc(t) {
+      return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
 
-      setBusy(true, '检索中…');
-      setSendButtonStop(true);
+    function runningCount() {
+      return PROTO_SESSIONS.filter((x) => x.run && x.run.status === 'running').length;
+    }
 
-      const asst = document.createElement('div');
-      asst.className = 'turn assistant';
-      messages.appendChild(asst);
+    function isCurrentRunning() {
+      const s = currentSession();
+      return !!s && !!s.run && (s.run.status === 'running' || s.run.status === 'waiting');
+    }
 
-      setTimeout(() => {
-        asst.innerHTML = `
+    function runLiveHtml(run) {
+      // waiting 用静态占位：前面还有 runningCount 场在跑，不许用骨架屏（那是"正在输出"的语言）
+      if (run.status === 'waiting') {
+        return `
+        <div class="turn assistant" data-run="${run.id}">
+          <div class="wait-placeholder"><span class="n">排队中</span><span>队列超限 · 腾出空位自动开始，前面还有 ${runningCount()} 场在跑</span></div>
+        </div>`;
+      }
+      const label = run.label || '生成中…';
+      return `
+        <div class="turn assistant" data-run="${run.id}">
           <div class="trace">
             <div class="trace-item run">
               <span class="ico">●</span>
-              <span class="label">search_vault · ${text.slice(0, 24)}</span>
+              <span class="label">${label}</span>
               <span class="meta">…</span>
             </div>
-          </div>`;
-        messages.scrollTop = messages.scrollHeight;
-      }, 280);
+          </div>
+          <div class="stream-skeleton" aria-hidden="true"><i></i><i></i><i></i></div>
+        </div>`;
+    }
 
-      setTimeout(() => {
-        setBusy(false, '就绪');
-        setSendButtonStop(false);
-        const chip = `<button type="button" class="cite-chip"><span class="n">1</span><span class="path">相关笔记.md</span></button>`;
-        asst.innerHTML = `
+    function runResultHtml(rid) {
+      const chip = `<button type="button" class="cite-chip"><span class="n">1</span><span class="path">相关笔记.md</span></button>`;
+      return `
+        <div class="turn assistant" data-run="${rid}">
           <div class="trace">
             <div class="trace-item done" onclick="this.classList.toggle('open')">
               <span class="ico">✓</span>
               <span class="label">search_vault</span>
               <span class="meta">2</span>
             </div>
-            <div class="trace-detail">query: ${text.replace(/</g, '&lt;')}</div>
+            <div class="trace-detail">query: （原型固定结果）</div>
           </div>
           <div class="assistant-prose">已根据库内笔记整理了一版要点。需要我写成新笔记并链回 MOC 吗？</div>
-          ${citeSourcesHtml(1, chip)}`;
-        document.getElementById('ctxPct').textContent = '14%';
-        document.getElementById('meterFill').style.width = '14%';
-        messages.scrollTop = messages.scrollHeight;
-      }, 1100);
+          ${citeSourcesHtml(1, chip)}
+        </div>`;
+    }
+
+    /** 如实中断：不把半截内容当完成 */
+    function runStoppedHtml(rid) {
+      return `
+        <div class="turn assistant" data-run="${rid}">
+          <div class="trace">
+            <div class="trace-item stop">
+              <span class="ico">■</span>
+              <span class="label">已停止</span>
+              <span class="meta">—</span>
+            </div>
+          </div>
+          <div class="assistant-prose" style="opacity:.55">本轮已中断，内容未完成。</div>
+        </div>`;
+    }
+
+    /** 失败：如实展示错误说明，不把半截内容当完成 */
+    function runFailedHtml(rid) {
+      return `
+        <div class="turn assistant" data-run="${rid}">
+          <div class="trace">
+            <div class="trace-item err">
+              <span class="ico">✗</span>
+              <span class="label">运行失败</span>
+              <span class="meta">—</span>
+            </div>
+            <div class="trace-detail">error: （原型模拟）上游返回 5xx，本轮未完成</div>
+          </div>
+          <div class="assistant-prose" style="opacity:.6">本轮失败。排队消息按正常流程继续执行。</div>
+        </div>`;
+    }
+
+    function renderMessagesIfCurrent(s) {
+      if (s.id !== currentSessionId) return;
+      const messages = document.getElementById('messages');
+      const html = s.blocks.join('');
+      const nearBottom = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 120;
+      messages.innerHTML = html ? html : emptyStageHtml();
+      setEmptySession(!html);
+      if (nearBottom) messages.scrollTop = messages.scrollHeight;
+    }
+
+    function hasActiveRun(s) {
+      return !!s && !!s.run && (s.run.status === 'running' || s.run.status === 'waiting');
+    }
+
+    function startOrQueueRun(s, text) {
+      const run = {
+        id: 'r' + (++runSeq),
+        status: 'idle',
+        stage: -1,
+        label: '',
+        text,
+        willFail: text.includes('失败'), // 消息含「失败」演示失败分支
+        timer: null,
+      };
+      s.blocks.push(`<div class="turn user"><div class="bubble-user">${esc(text)}</div></div>`);
+      // 先定态再落块：waiting 块必须一次写成静态占位，不能先画骨架再改
+      s.run = run;
+      if (runningCount() < MAX_CONCURRENT) {
+        run.status = 'running';
+      } else {
+        run.status = 'waiting';
+      }
+      run.blockIndex = s.blocks.length;
+      s.blocks.push(runLiveHtml(run));
+      if (run.status === 'running') {
+        scheduleStage(s, 0);
+      } else {
+        toast(`队列超限 · 腾出空位自动开始`);
+      }
+      renderMessagesIfCurrent(s);
+      updateChrome();
+    }
+
+    /** 统一入口：运行中发送即入队；空闲则推送队列并派发队首（保 FIFO） */
+    function enqueueOrStart(s, text) {
+      s.queue.push({ id: 'q' + (++queueSeq), text });
+      if (hasActiveRun(s)) {
+        renderQueue();
+        updateChrome();
+        if (s.id === currentSessionId) flashStatus('已排队 · 当前轮结束后执行');
+        return;
+      }
+      startNext(s);
+    }
+
+    /** 从队首派发；仅在本会话无活跃 run 时推进。每轮结束（含失败）后由此继续 */
+    function startNext(s) {
+      if (hasActiveRun(s) || !s.queue.length) {
+        renderQueue();
+        updateChrome();
+        return;
+      }
+      const next = s.queue.shift();
+      renderQueue();
+      startOrQueueRun(s, next.text);
+    }
+
+    function scheduleStage(s, i) {
+      const run = s.run;
+      if (!run || run.status !== 'running') return;
+      if (i >= RUN_STAGES.length) {
+        if (run.willFail) failRun(s);
+        else finishRun(s);
+        return;
+      }
+      run.stage = i;
+      run.label = RUN_STAGES[i].label;
+      s.blocks[run.blockIndex] = runLiveHtml(run);
+      renderMessagesIfCurrent(s);
+      if (s.id === currentSessionId) setBusy(true, run.label);
+      run.timer = setTimeout(() => scheduleStage(s, i + 1), RUN_STAGES[i].ms);
+    }
+
+    function finishRun(s) {
+      const run = s.run;
+      run.status = 'done';
+      s.blocks[run.blockIndex] = runResultHtml(run.id);
+      renderMessagesIfCurrent(s);
+      // 当前轮结束 → 队首派发（严格轮边界，不中途插入）
+      startNext(s);
+      pumpWaiting();
+      // 模拟 Obsidian 系统 Notice：仅非当前会话、且本会话彻底排空（无活跃 run、无排队）时终局一次；
+      // 本排空周期内有失败则不再补完成（失败 Notice 已送达，避免自相矛盾），排空即复位锁存
+      if (!hasActiveRun(s) && !s.queue.length) {
+        if (!s._failLatch && s.id !== currentSessionId) {
+          toast(`后台「${clipTitle(s.title, 10)}」运行完成`, s.id, true);
+        }
+        s._failLatch = false;
+      }
+      updateChrome();
+    }
+
+    /** 失败按正常流程：本轮报错，队列继续派发；
+        模拟 Obsidian 系统 Notice：非当前会话失败当轮即时一次，并锁存失败标记抑制本周期终局完成提示 */
+    function failRun(s) {
+      const run = s.run;
+      run.status = 'failed';
+      s.blocks[run.blockIndex] = runFailedHtml(run.id);
+      renderMessagesIfCurrent(s);
+      s._failLatch = true;
+      startNext(s);
+      if (s.id !== currentSessionId) {
+        toast(`后台「${clipTitle(s.title, 10)}」运行失败，切回查看`, s.id, true);
+      }
+      pumpWaiting();
+      updateChrome();
+    }
+
+    /** 停止：中断本轮 + 清本会话队列；其他会话运行与队列不动 */
+    function stopRun(s) {
+      const run = s.run;
+      if (!run || (run.status !== 'running' && run.status !== 'waiting')) return;
+      if (run.timer) clearTimeout(run.timer);
+      run.status = 'stopped';
+      s.blocks[run.blockIndex] = runStoppedHtml(run.id);
+      const cleared = s.queue.length;
+      s.queue = [];
+      s._failLatch = false; // 停止即关闭本排空周期
+      renderMessagesIfCurrent(s);
+      renderQueue();
+      flashStatus(cleared ? `已停止 · 已清空排队 ${cleared} 条` : '已停止');
+      pumpWaiting();
+      updateChrome();
+    }
+
+    /** 并发名额腾出时，唤醒等待中的会话 */
+    function pumpWaiting() {
+      for (const s of PROTO_SESSIONS) {
+        if (s.run && s.run.status === 'waiting' && runningCount() < MAX_CONCURRENT) {
+          s.run.status = 'running';
+          scheduleStage(s, 0);
+        }
+      }
+    }
+
+    function renderQueue() {
+      const panel = document.getElementById('queuePanel');
+      const s = currentSession();
+      const q = (s && s.queue) || [];
+      document.getElementById('queueCount').textContent = q.length;
+      panel.classList.toggle('open', q.length > 0);
+      document.getElementById('queueList').innerHTML = q.map((it, i) => `
+        <div class="queue-row">
+          <span class="queue-n">${i + 1}</span>
+          <span class="queue-text" title="点按取回输入框修改" onclick="editQueueItem('${it.id}')">${esc(it.text)}</span>
+          <span class="queue-state">${s.run && s.run.status === 'waiting' ? '等空位' : '本轮结束后'}</span>
+          <button type="button" class="queue-del" title="删除排队消息" aria-label="删除排队消息" onclick="dropQueueItem('${it.id}')">×</button>
+        </div>`).join('');
+    }
+
+    function editQueueItem(id) {
+      const s = currentSession();
+      const idx = s.queue.findIndex((x) => x.id === id);
+      if (idx < 0) return;
+      const [it] = s.queue.splice(idx, 1);
+      const input = document.getElementById('chatInput');
+      input.value = it.text;
+      input.focus();
+      renderQueue();
+      updateChrome();
+      flashStatus('已取回输入框 · 修改后重新发送');
+    }
+
+    function dropQueueItem(id) {
+      const s = currentSession();
+      s.queue = s.queue.filter((x) => x.id !== id);
+      renderQueue();
+      updateChrome();
+    }
+
+    /** Obsidian 系统 Notice 的原型模拟 — 后台完成/失败送达；点击跳回该会话（真机 Notice 不保证点击透传） */
+    function toast(msg, sessionId, clickable) {
+      const wrap = document.getElementById('toastWrap');
+      const el = document.createElement('div');
+      el.className = 'toast' + (clickable ? ' clickable' : '');
+      el.textContent = msg;
+      if (clickable && sessionId) {
+        el.addEventListener('click', () => {
+          el.remove();
+          protoSwitchSession(sessionId);
+        });
+      }
+      wrap.appendChild(el);
+      setTimeout(() => {
+        el.classList.add('fade');
+        setTimeout(() => el.remove(), 420);
+      }, 4200);
+    }
+
+    function flashStatus(msg, ms = 1800) {
+      const text = document.getElementById('statusText');
+      text.textContent = msg;
+      clearTimeout(flashStatus._t);
+      flashStatus._t = setTimeout(() => updateChrome(), ms);
+    }
+
+    /** A 方案顶栏 / 状态条统一刷新：一处一职
+        - 会话条里的后台徽只看"别人"：当前会话自己的运行/排队走队列区+状态条，不进这条；只有自己在跑时不显示
+        - 状态条只讲当前会话：运行中=技术阶段 / 等待=常驻超限 / 空闲=就绪(+后台提示) */
+    function updateChrome() {
+      const s = currentSession();
+      setSendButtonStop(isCurrentRunning());
+      if (s && s.run && s.run.status === 'running') {
+        setBusy(true, s.run.label || '生成中…');
+      } else if (s && s.run && s.run.status === 'waiting') {
+        setBusy(true, '队列超限 · 腾出空位自动开始');
+      } else {
+        const bg = PROTO_SESSIONS.filter((x) => x.run && (x.run.status === 'running' || x.run.status === 'waiting')).length;
+        if (bg > 0) setBusy(true, `就绪 · 后台 ${bg} 场运行中`);
+        else setBusy(false, '就绪');
+      }
+      const others = PROTO_SESSIONS.filter((x) => x.id !== currentSessionId && x.run && (x.run.status === 'running' || x.run.status === 'waiting'));
+      const otherQueued = others.reduce((n, x) => n + ((x.queue && x.queue.length) || 0), 0);
+      const badge = document.getElementById('bgCount');
+      const toggle = document.getElementById('sessionToggle');
+      if (others.length > 0) {
+        badge.classList.add('show');
+        // chip 里只回答"有几个在后台"：排队数回菜单"进行中"分段和队列区看，不在这里挤
+        const label = `后台 ${others.length}`;
+        document.getElementById('bgCountLabel').textContent = label;
+        if (toggle) toggle.title = `${s ? s.title : ''} · ${label}${otherQueued > 0 ? `（排队 ${otherQueued}）` : ''}，点击查看后台会话`;
+      } else {
+        badge.classList.remove('show');
+        if (toggle && s) toggle.title = s.title;
+      }
+      renderSessionList();
+    }
+
+    function simulateSend() {
+      const input = document.getElementById('chatInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      const s = currentSession();
+      if (!s) return;
+      enqueueOrStart(s, text);
     }
 
     const input = document.getElementById('chatInput');
