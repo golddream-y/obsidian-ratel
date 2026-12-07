@@ -81,6 +81,7 @@
 	import { decidePostTurnCompact, decidePreSendCompact } from './compact-auto';
 	import { reloadPreloadedContextAfterCompact } from '../../core/preloaded-context';
 	import { CompactCircuitBreaker } from '../../core/compact-project';
+	import { routeSend, decidePlacement, MAX_CONCURRENT_DEFAULT, MAX_CONCURRENT_MAX, MAX_CONCURRENT_MIN } from '../../core/session-run-registry';
 	import { FeedbackModal } from './feedback-modal';
 	import { openSponsorPage } from './sponsor-links';
 	import { openChatNote } from './open-chat-note';
@@ -90,6 +91,7 @@
 	import { composeContinueMessage, composeGoalConflictSteer, composeGoalCreateSteer } from '../../core/goal-runner';
 	import { isGoalBudgetExhausted } from '../../core/goal-guard';
 	import type { AgentGoal } from '../../core/goal-store';
+	import type { RatelVaultSettings } from '../../settings';
 import { pickContinueChip, shouldShowContinueChip, truncateObjective } from '../goal/pick-continue-chip';
 import { pickGoalStrip, goalChromeFromStrip } from '../goal/pick-goal-strip';
 import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
@@ -116,9 +118,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	let { plugin }: { plugin: RatelVaultPlugin } = $props();
 
+	// registry 实例挂在插件上，随插件装配常驻；视图生命周期内 plugin 引用稳定，直接取用（与文件内既有 plugin.* 用法一致）。
 	const registry = plugin.sessionRuns;
-	import { routeSend, decidePlacement, MAX_CONCURRENT_DEFAULT, MAX_CONCURRENT_MAX, MAX_CONCURRENT_MIN } from '../../core/session-run-registry';
-	import type { RatelVaultSettings } from '../../settings';
+	// Task 5 落 settings.maxConcurrentSessions；此前恒为 MAX_CONCURRENT_DEFAULT(4)。
 	function maxConcurrentSessions(settings: RatelVaultSettings & { maxConcurrentSessions?: number }): number {
 		const raw = settings.maxConcurrentSessions ?? MAX_CONCURRENT_DEFAULT;
 		if (!Number.isFinite(raw)) return MAX_CONCURRENT_DEFAULT;
@@ -498,6 +500,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			return;
 		}
 		sessionId = s.id;
+		syncCurrentRunUi();
 		syncChipTitles(s);
 		messages = await hydrateSessionMessages(s.messages, plugin.attachments, sessionId, {
 			resolveMcpServerLabel,
@@ -524,6 +527,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	async function startBlankSession(): Promise<void> {
 		const id = `session-${Date.now()}`;
 		sessionId = id;
+		syncCurrentRunUi();
 		syncChipTitles(null);
 		messages = [];
 		lastCiteSearchResults = null;
@@ -659,6 +663,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					return;
 				}
 				sessionId = s.id;
+				syncCurrentRunUi();
 				syncChipTitles(s);
 				messages = await hydrateSessionMessages(s.messages, plugin.attachments, sessionId, {
 			resolveMcpServerLabel,
@@ -1470,6 +1475,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				mentionQuery = null;
 				mentionItems = [];
 			}
+			sessionMenuOpen = false;
+			sendSparkTick += 1;
 			plugin.userStatus.clearAttachments();
 			syncCurrentRunUi();
 			return;
@@ -1560,9 +1567,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 关键路径:先挂 abortController 再翻 isRunning，避免停钮已显示但 abort 仍为 null
 		const ac = new AbortController();
 		const placement = decidePlacement(registry.runningCount(), maxConcurrentSessions(plugin.settings));
-		const runId = registry.startRun(targetSessionId, placement, ac);
-		// Task 4 会用 runId 做订阅路由；本 Task 暂存局部，void 压住 unused-var。
-		void runId;
+		// Task 4 subscribes by runId; placement owner is the registry until then.
+		registry.startRun(targetSessionId, placement, ac);
 		abortController = ac;
 		isRunning = true;
 		llmRequestInFlight = false;
@@ -1784,12 +1790,17 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	function stopGeneration() {
 		if (!sessionId) return;
+		if (!registry.hasActiveRun(sessionId)) {
+			compactAbort?.abort();
+			return;
+		}
+		abortController?.abort();
 		registry.abort(sessionId);
 		registry.clearQueue(sessionId);
 		registry.finishRun(sessionId, 'stopped');
 		// 关键路径:压缩与对话共用一个停止入口,否则「停止」后摘要仍在跑。
 		compactAbort?.abort();
-		syncCurrentRunUi();
+		isRunning = false;
 	}
 
 	function showTakeoverConfirm(objective: string): Promise<boolean> {
