@@ -37,6 +37,11 @@ export function decidePlacement(runningCount: number, max: number): 'running' | 
 	return runningCount < max ? 'running' : 'waiting';
 }
 
+/** 发送路由唯一真相源：目标会话有活跃 run（含等待）则入队，否则开跑 */
+export function routeSend(hasActiveRun: boolean): 'enqueue' | 'start' {
+	return hasActiveRun ? 'enqueue' : 'start';
+}
+
 export class SessionRunRegistry {
 	private runs = new Map<string, SessionRunState>();
 	private runSeq = 0;

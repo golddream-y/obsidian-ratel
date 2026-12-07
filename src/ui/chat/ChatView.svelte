@@ -116,6 +116,20 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	let { plugin }: { plugin: RatelVaultPlugin } = $props();
 
+	const registry = plugin.sessionRuns;
+	import { routeSend, decidePlacement, MAX_CONCURRENT_DEFAULT, MAX_CONCURRENT_MAX, MAX_CONCURRENT_MIN } from '../../core/session-run-registry';
+	import type { RatelVaultSettings } from '../../settings';
+	function maxConcurrentSessions(settings: RatelVaultSettings & { maxConcurrentSessions?: number }): number {
+		const raw = settings.maxConcurrentSessions ?? MAX_CONCURRENT_DEFAULT;
+		if (!Number.isFinite(raw)) return MAX_CONCURRENT_DEFAULT;
+		return Math.min(MAX_CONCURRENT_MAX, Math.max(MAX_CONCURRENT_MIN, Math.floor(raw)));
+	}
+	/** 当前会话镜像：发送/停止按钮与输入禁用只看它，不看其它会话 */
+	function syncCurrentRunUi(): void {
+		isRunning = sessionId ? registry.hasActiveRun(sessionId) : false;
+		if (!isRunning) abortController = null;
+	}
+
 	/** 自动压缩断路器 — 模块级单例,进程内连续失败计数 */
 	const compactCircuit = new CompactCircuitBreaker();
 
@@ -1385,7 +1399,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	async function sendMessage(opts?: SendMessageOpts) {
 		refreshKeyState();
 		const text = (opts?.text ?? input).trim();
-		if (!text || isRunning || isCompacting || switching || !sessionId) return;
+		if (!text || isCompacting || switching || !sessionId) return;
 
 		if (!opts?.bypassSlashGoal) {
 			const slashGoal = parseSlashGoalInput(text);
@@ -1448,6 +1462,18 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			mimeType: a.mimeType,
 			base64: a.base64,
 		}));
+		if (routeSend(registry.hasActiveRun(sessionId)) === 'enqueue') {
+			registry.enqueue(sessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined);
+			if (!opts?.text) {
+				input = '';
+				mentionPaths = [];
+				mentionQuery = null;
+				mentionItems = [];
+			}
+			plugin.userStatus.clearAttachments();
+			syncCurrentRunUi();
+			return;
+		}
 
 		const maxTokens = getEffectiveChatModelMaxTokens(plugin.settings);
 		const attachmentTokens = get(attachmentStore).reduce((s, a) => s + a.estimatedTokens, 0);
@@ -1533,6 +1559,10 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		plugin.userStatus.clearAttachments();
 		// 关键路径:先挂 abortController 再翻 isRunning，避免停钮已显示但 abort 仍为 null
 		const ac = new AbortController();
+		const placement = decidePlacement(registry.runningCount(), maxConcurrentSessions(plugin.settings));
+		const runId = registry.startRun(targetSessionId, placement, ac);
+		// Task 4 会用 runId 做订阅路由；本 Task 暂存局部，void 压住 unused-var。
+		void runId;
 		abortController = ac;
 		isRunning = true;
 		llmRequestInFlight = false;
@@ -1753,9 +1783,13 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	}
 
 	function stopGeneration() {
-		abortController?.abort();
+		if (!sessionId) return;
+		registry.abort(sessionId);
+		registry.clearQueue(sessionId);
+		registry.finishRun(sessionId, 'stopped');
 		// 关键路径:压缩与对话共用一个停止入口,否则「停止」后摘要仍在跑。
 		compactAbort?.abort();
+		syncCurrentRunUi();
 	}
 
 	function showTakeoverConfirm(objective: string): Promise<boolean> {

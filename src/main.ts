@@ -143,6 +143,7 @@ import type { IndexBackend, IndexStatus } from './core/index-manager';
 import { devLogger } from './logging/dev-logger';
 import { UserNotice } from './user-feedback/user-notice';
 import { UserStatus, type IndexConclusionDiagnostics } from './user-feedback/user-status';
+import { SessionRunRegistry } from './core/session-run-registry';
 import { CrashBreadcrumbs, type LastRunDiag } from './logging/breadcrumbs';
 import { isSearchReady } from './ui/chat/chat-send-gate';
 import { applyLangPreference, tNow } from './i18n';
@@ -416,6 +417,7 @@ export default class RatelVaultPlugin extends Plugin {
 	memoryHigh = false;
 	userNotice = new UserNotice();
 	userStatus = new UserStatus();
+	sessionRuns = new SessionRunRegistry();
 	/** file-menu 插入 @mention 时若 ChatView 尚未 mount,先排队 */
 	pendingChatMention?: string;
 	private feedbackController?: FeedbackController;
