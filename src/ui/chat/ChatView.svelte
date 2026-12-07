@@ -50,7 +50,6 @@
 		normalizeTitlePair,
 	} from './session/session-title';
 	import { showSessionRenameModal } from './session/session-rename-modal';
-	import { showSessionSwitchConfirm } from './session/session-switch-confirm';
 	import type { SessionIndexEntry } from '../../ports/persistence';
 	import { t, tNow, type StringKey } from '../../i18n';
 	import type { ToolPermissionLevel } from '../../core/tool-permissions';
@@ -82,6 +81,8 @@
 	import { reloadPreloadedContextAfterCompact } from '../../core/preloaded-context';
 	import { CompactCircuitBreaker } from '../../core/compact-project';
 	import { routeSend, decidePlacement, MAX_CONCURRENT_DEFAULT, MAX_CONCURRENT_MAX, MAX_CONCURRENT_MIN } from '../../core/session-run-registry';
+	import type { QueuedMessage } from '../../core/session-run-registry';
+	import type { AgentEvent } from '../../types';
 	import { FeedbackModal } from './feedback-modal';
 	import { openSponsorPage } from './sponsor-links';
 	import { openChatNote } from './open-chat-note';
@@ -131,6 +132,30 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		isRunning = sessionId ? registry.hasActiveRun(sessionId) : false;
 		if (!isRunning) abortController = null;
 	}
+
+	/**
+	 * 单次 run 的事件消费上下文 — 随 run 创建、终局后丢弃。
+	 * 关键路径:多会话后台 run 并发时各持一份（按会话 id 登记），不可共用单槽，
+	 * 否则切回重放会污染另一个 run 的 am/计数。
+	 */
+	interface RunEventCtx {
+		targetSessionId: string;
+		runId: string;
+		ac: AbortController;
+		am: Message;
+		maxTokens: number;
+		attachmentTokens: number;
+		baselineUsed: number;
+		streamingUsed: number;
+		lastToolName: string | undefined;
+		turnCompleted: boolean;
+		turnFailed: boolean;
+		postTurnUsedTokens: number | undefined;
+	}
+	/** 存活 run 的消费上下文（会话 id → ctx）；sendMessage 启动时登记，finally 收尾时删除。 */
+	const runCtxBySession = new Map<string, RunEventCtx>();
+	/** 切走时暂存的输入草稿（会话 id → 输入框原文）；切回时恢复。 */
+	const sessionDrafts = new Map<string, string>();
 
 	/** 自动压缩断路器 — 模块级单例,进程内连续失败计数 */
 	const compactCircuit = new CompactCircuitBreaker();
@@ -432,6 +457,45 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		return tNow('chat.session.emptyTitle');
 	}
 
+	/** 切走前暂存输入草稿；空输入则清除旧草稿（用户已清空，下次切回不再恢复）。 */
+	function saveSessionDraft(id: string): void {
+		if (!id) return;
+		if (input.trim()) sessionDrafts.set(id, input);
+		else sessionDrafts.delete(id);
+	}
+
+	/** 切回时恢复该会话的草稿，并重建 @ 提及条。 */
+	function restoreSessionDraft(id: string): void {
+		const draft = sessionDrafts.get(id);
+		if (draft === undefined) return;
+		input = draft;
+		syncMentionPathsFromInput();
+	}
+
+	/**
+	 * 重放该会话在后台期间缓冲的事件。
+	 * 关键路径:仅当 run 仍存活时重放（落盘尚不完整，需要追平）；已终局则落盘即完整，
+	 * 直接丢弃缓冲防重放（否则 delta 会重复追加并随脏 upsert 写坏落盘）。
+	 */
+	async function replayBufferedEvents(id: string): Promise<void> {
+		const buffered = registry.drainBufferedEvents(id);
+		if (buffered.length === 0 || !registry.hasActiveRun(id)) return;
+		const live = runCtxBySession.get(id);
+		if (!live) return;
+		let tail = messages[messages.length - 1];
+		if (!tail || tail.role !== 'assistant') {
+			messages.push({ id: newMessageId(), role: 'assistant', segments: [], createdAt: Date.now() });
+			tail = messages[messages.length - 1];
+		}
+		live.am = tail!;
+		for (const e of buffered) await applyAgentEvent(live, e as AgentEvent);
+	}
+
+	/** 后台 Notice 用短标题；索引缺失时回退到“新对话”。 */
+	function shortTitleOf(id: string): string {
+		return sessionEntries.find((e) => e.id === id)?.shortTitle?.trim() || emptyTitle();
+	}
+
 	/** 同步 Header chip 的短/正常标题。 */
 	function syncChipTitles(s: { title?: string; shortTitle?: string } | null): void {
 		const empty = emptyTitle();
@@ -476,6 +540,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	async function flushCurrentSession(): Promise<void> {
 		if (!sessionId) return;
 		await plugin.persistence.setLastSessionId(sessionId);
+		// 关键路径:活跃 run 的会话跳过脏 upsert（写归属在 run 层），保留 lastSessionId 与空场清理。
+		if (registry.hasActiveRun(sessionId)) {
+			sessionDirty = false;
+			return;
+		}
 		const s = await plugin.persistence.sessions.get(sessionId);
 		if (!s) {
 			sessionDirty = false;
@@ -598,23 +667,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		}
 	}
 
-	/** 若正在生成或压缩则 abort 并等到收尾,避免新场被旧循环锁住。 */
-	async function abortActiveGeneration(): Promise<void> {
-		if (!isRunning && !abortController && !isCompacting) return;
-		abortController?.abort();
-		compactAbort?.abort();
-		const deadline = Date.now() + 8000;
-		while ((isRunning || isCompacting) && Date.now() < deadline) {
-			await sleep(40);
-		}
-	}
-
-	/** 生成中切换/新建前确认，避免默默掐断。 */
-	async function confirmLeaveIfRunning(): Promise<boolean> {
-		if (!isRunning && !abortController && !isCompacting) return true;
-		return showSessionSwitchConfirm(plugin.app);
-	}
-
 	async function createNewSession(): Promise<void> {
 		if (switching) return;
 		// 已是空白场:关菜单即可,避免「点了没反应」
@@ -625,8 +677,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			sessionMenuOpen = false;
 			return;
 		}
-		if (!(await confirmLeaveIfRunning())) return;
-		await abortActiveGeneration();
+		// 关键路径:切换不打断后台 run — 存下当前草稿后直接切走，不 confirm、不 abort。
+		saveSessionDraft(sessionId);
 		await runSessionTransition(async () => {
 			const curId = sessionId;
 			const existing = curId ? await plugin.persistence.sessions.get(curId) : null;
@@ -650,8 +702,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			return;
 		}
 		if (switching) return;
-		if (!(await confirmLeaveIfRunning())) return;
-		await abortActiveGeneration();
+		// 关键路径:切换不打断后台 run — 存下当前草稿后直接切走，不 confirm、不 abort。
+		saveSessionDraft(sessionId);
 		await runSessionTransition(
 			async () => {
 				await flushCurrentSession();
@@ -683,6 +735,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				isUserNearBottom = true;
 				await tick();
 				scrollToBottom();
+				// 关键路径:重放该会话在后台期间缓冲的事件，并恢复切走时暂存的草稿。
+				await replayBufferedEvents(id);
+				restoreSessionDraft(id);
 			},
 			'chat.session.loading',
 			id,
@@ -1372,7 +1427,186 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	// ==================== 发送消息(含 token 三层校准) ====================
 	// llmText 只出站给模型(确认引导),气泡与 session JSON 永远用 text
-	type SendMessageOpts = { text?: string; llmText?: string; goalRound?: boolean; bypassSlashGoal?: boolean };
+	type SendMessageOpts = {
+		text?: string;
+		llmText?: string;
+		goalRound?: boolean;
+		bypassSlashGoal?: boolean;
+		/** 队列派发时透传的附件（队首条目自带）；缺省时回退读当前待发送附件（前景发送原逻辑）。 */
+		queuedAttachments?: QueuedMessage['attachments'];
+		/** pump/队首派发时指定目标会话；前景发送不传（默认走当前 sessionId，行为不变）。 */
+		targetSessionId?: string;
+	};
+
+	/**
+	 * Agent 事件消费体 — 由 sendMessage 消费循环与切回重放共用。
+	 * 关键路径:纯搬运（原消费守卫内的 switch 原样迁移），调用方保证仅当前会话调用；
+	 * 后台 run 的事件走 registry 缓冲，不进此函数。
+	 */
+	async function applyAgentEvent(ctx: RunEventCtx, event: AgentEvent): Promise<void> {
+		switch (event.type) {
+			case 'message.start':
+				if (event.payload.role === 'assistant') runStep += 1;
+				break;
+			case 'compact.applied': {
+				if (event.payload.sessionId !== ctx.targetSessionId) break;
+				const inFlight =
+					ctx.am.role === 'assistant'
+						? {
+								id: ctx.am.id,
+								role: 'assistant' as const,
+								segments: [...ctx.am.segments],
+								searchResults: ctx.am.searchResults,
+								searchReranked: ctx.am.searchReranked,
+								tokenUsage: ctx.am.tokenUsage,
+								cancelled: ctx.am.cancelled,
+								...(typeof ctx.am.createdAt === 'number' ? { createdAt: ctx.am.createdAt } : {}),
+							}
+						: null;
+				const compactedTokens = await rehydrateCompactMarkersInUi(ctx.targetSessionId);
+				if (compactedTokens === undefined || ctx.targetSessionId !== sessionId || abortController !== ctx.ac) break;
+				ctx.baselineUsed = compactedTokens + ctx.attachmentTokens;
+				ctx.streamingUsed = 0;
+				plugin.userStatus.patchContextUsage({ usedTokens: ctx.baselineUsed, source: 'estimate' });
+				if (inFlight) {
+					messages.push(inFlight);
+					ctx.am = messages[messages.length - 1] as Message;
+				}
+				scrollToBottom();
+				break;
+			}
+			case 'message.request':
+				llmRequestInFlight = true;
+				break;
+			case 'message.delta':
+				llmRequestInFlight = false;
+				if (event.payload.reasoning) {
+					appendThink(ctx.am, event.payload.reasoning);
+					ctx.streamingUsed += estimateTokens(event.payload.reasoning);
+				} else if (event.payload.text) {
+					appendText(ctx.am, event.payload.text);
+					ctx.streamingUsed += estimateTokens(event.payload.text);
+				}
+				// 第 2 层:流式中累计校准
+				plugin.userStatus.patchContextUsage({
+					usedTokens: ctx.baselineUsed + ctx.streamingUsed,
+					maxTokens: ctx.maxTokens,
+					source: 'streaming',
+				});
+				scrollToBottom();
+				break;
+			case 'tool.call':
+				llmRequestInFlight = false;
+				ctx.lastToolName = event.payload.name;
+				if (sessionGoal?.status === 'active') {
+					goalRoundSteps++;
+				}
+				appendToolCall(ctx.am, {
+					name: event.payload.name,
+					displayName: formatToolDisplayName(event.payload.name, event.payload.args, {
+						resolveMcpServerLabel,
+					}),
+					args: event.payload.args,
+					argsIssue: event.payload.argsIssue,
+					status: 'calling',
+					startAt: Date.now(),
+				});
+				scrollToBottom();
+				break;
+			case 'tool.result':
+				attachToolResult(ctx.am, event.payload.name, event.payload.result, event.payload.argsIssue);
+				scrollToBottom();
+				break;
+			case 'search.result':
+				// 空数组表示本回合最新 search 无可用结果 — 清掉旧 chip / 精排标记
+				ctx.am.searchResults = event.payload.results.length
+					? event.payload.results
+					: undefined;
+				ctx.am.searchReranked = event.payload.results.length
+					? event.payload.reranked
+					: false;
+				// 跟进回合可能不再 search;保留最近一次供正文 [n] 挂钩
+				if (event.payload.results.length) {
+					lastCiteSearchResults = event.payload.results;
+				}
+				scrollToBottom();
+				break;
+			case 'message.end': {
+				llmRequestInFlight = false;
+				const {
+					completed,
+					tokens,
+					promptTokens,
+					completionTokens,
+					stepPromptTokens,
+					stepCompletionTokens,
+				} = event.payload;
+				ctx.postTurnUsedTokens = tokens;
+				ctx.turnCompleted = completed === true;
+				const apiUsed = resolveApiUsedTokens(event.payload);
+				if (apiUsed != null || stepPromptTokens != null || stepCompletionTokens != null) {
+					ctx.am.tokenUsage = {
+						promptTokens: promptTokens ?? stepPromptTokens ?? 0,
+						completionTokens: completionTokens ?? stepCompletionTokens ?? 0,
+					};
+				}
+				plugin.userStatus.patchContextUsage({
+					usedTokens: apiUsed ?? tokens,
+					maxTokens: ctx.maxTokens,
+					attachmentTokens: 0,
+					source: apiUsed == null ? 'estimate' : 'api',
+				});
+				sessionDirty = true;
+				void maybeGenerateTitle();
+				void refreshSessionIndex();
+				break;
+			}
+			case 'error':
+				ctx.turnFailed = true;
+				llmRequestInFlight = false;
+				handleAgentError(ctx.am, event.payload.code, event.payload.message, ctx.lastToolName);
+				break;
+		}
+	}
+
+	/**
+	 * 等待位派发：轮询各会话，把队首交给出闲名额。
+	 * 关键路径:只派发无存活循环的等待会话（有循环的自有 finally 排空），
+	 * 避免同一会话双循环复问；名额按 maxConcurrentSessions 核算。
+	 */
+	function pumpWaitingRuns(): void {
+		const ids = new Set<string>([...sessionEntries.map((e) => e.id), ...(sessionId ? [sessionId] : [])]);
+		for (const id of ids) {
+			const st = registry.get(id);
+			if (st.status !== 'waiting') continue;
+			// 关键路径:该会话已有存活循环（自己的 finally 会排空），跳过防复跑。
+			if (runCtxBySession.has(id)) continue;
+			if (registry.runningCount() >= maxConcurrentSessions(plugin.settings)) return;
+			const next = registry.shiftQueue(id);
+			if (!next) {
+				registry.finishRun(id, 'stopped');
+				continue;
+			}
+			void sendMessage({ text: next.text, queuedAttachments: next.attachments ?? [], targetSessionId: id });
+		}
+	}
+
+	/**
+	 * 后台终局 Notice：仅当终局会话不是当前查看会话时提示。
+	 * 关键路径:i18n 键（bgDone/bgFailed）Task 5 才补 — 此处先占位调用，
+	 * 缺键时 tNow 回退返回 key 本身，不抛错；Task 5 补键后自动生效。
+	 */
+	function maybeNotifyBackgroundSession(finishedSessionId: string): void {
+		if (finishedSessionId === sessionId) return;
+		const st = registry.get(finishedSessionId);
+		if (st.status === 'failed') {
+			plugin.userNotice.toastError(tNow('chat.session.bgFailed' as StringKey, { short: shortTitleOf(finishedSessionId) }), 8000);
+			return;
+		}
+		if (st.status === 'done' && registry.shouldNotifyDrain(finishedSessionId)) {
+			plugin.userNotice.toast(tNow('chat.session.bgDone' as StringKey, { short: shortTitleOf(finishedSessionId) }), 4000);
+		}
+	}
 
 	function clearRetryCountdown(): void {
 		if (retryCountdownTimer != null) {
@@ -1406,6 +1640,12 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		const text = (opts?.text ?? input).trim();
 		if (!text || isCompacting || switching || !sessionId) return;
 
+		const targetSessionId = opts?.targetSessionId ?? sessionId;
+		// 关键路径:pump/队首派发带显式 target（dispatched），跳过“目标必须等于当前视图”类守卫；
+		// 前景发送不传 target，行为与原来完全一致。
+		const dispatched = opts?.targetSessionId !== undefined;
+		const isBackgroundSend = dispatched && targetSessionId !== sessionId;
+
 		if (!opts?.bypassSlashGoal) {
 			const slashGoal = parseSlashGoalInput(text);
 			if (slashGoal) {
@@ -1429,6 +1669,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 								slashGoal.objective,
 							),
 							bypassSlashGoal: true,
+							// 关键路径:后台派发的 /goal 递归必须留在同一目标会话，不可回落到当前视图。
+							...(dispatched ? { targetSessionId } : {}),
 						});
 						return;
 					}
@@ -1439,6 +1681,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 							plugin.settings.goalMaxRounds,
 						),
 						bypassSlashGoal: true,
+						// 关键路径:后台派发的 /goal 递归必须留在同一目标会话，不可回落到当前视图。
+						...(dispatched ? { targetSessionId } : {}),
 					});
 					return;
 				} catch (err) {
@@ -1449,7 +1693,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			}
 		}
 
-		const targetSessionId = sessionId;
 		// 策略 A:发送文本以 textarea 为准(含 @path 字面量);extractMentions 仅开发日志,零 readFile
 		const mentioned = extractMentions(text).filter(isSafeVaultMentionPath);
 		if (mentioned.length > 0) {
@@ -1462,13 +1705,15 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		if (!currentGate.canSend) return;
 		plugin.breadcrumbs?.mark('send.enqueue', targetSessionId);
 
-		const currentAttachments = get(attachmentStore).map((a) => ({
+		// 关键路径:派发携带队首附件；前景发送沿用待发送附件（原逻辑）。
+		const currentAttachments = opts?.queuedAttachments ?? get(attachmentStore).map((a) => ({
 			fileName: a.fileName,
 			mimeType: a.mimeType,
 			base64: a.base64,
 		}));
-		if (routeSend(registry.hasActiveRun(sessionId)) === 'enqueue') {
-			registry.enqueue(sessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined);
+		// 关键路径:按目标会话判定入队（派发必须查 target，不能查当前视图）。
+		if (routeSend(registry.hasActiveRun(targetSessionId)) === 'enqueue') {
+			registry.enqueue(targetSessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined);
 			if (!opts?.text) {
 				input = '';
 				mentionPaths = [];
@@ -1488,7 +1733,10 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 关键路径:发送前先压 — 尚未 push 本条 user,符合 spec
 		let preCtx = plugin.createContext();
 		await preCtx.load(targetSessionId);
-		if (targetSessionId !== sessionId || switching || isRunning || isCompacting) return;
+		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
+		// 前景发送保持原三条件不变。
+		if (switching || isCompacting) return;
+		if (!dispatched && (targetSessionId !== sessionId || isRunning)) return;
 		plugin.breadcrumbs?.mark('send.precheck', targetSessionId, preCtx.getTranscript().length);
 		const preSendTokens = preCtx.tokenCount() + attachmentTokens + estimateTokens(opts?.llmText ?? text);
 		const preSendPercentage = maxTokens > 0 ? Math.round((preSendTokens / maxTokens) * 100) : 0;
@@ -1518,7 +1766,10 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			targetSessionId,
 		);
 
-		if (targetSessionId !== sessionId || switching || isRunning || isCompacting) return;
+		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
+		// 前景发送保持原三条件不变。
+		if (switching || isCompacting) return;
+		if (!dispatched && (targetSessionId !== sessionId || isRunning)) return;
 
 		const leadingSkill = matchLeadingSkill(text, slashSkills.map((skill) => skill.name));
 		let modelMessage = opts?.llmText;
@@ -1534,22 +1785,34 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			}
 		}
 
-		if (targetSessionId !== sessionId || switching || isRunning || isCompacting) return;
+		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
+		// 前景发送保持原三条件不变。
+		if (switching || isCompacting) return;
+		if (!dispatched && (targetSessionId !== sessionId || isRunning)) return;
 
 		// 关键路径:用 push + 从数组中取出 Proxy 引用,触发细粒度 DOM 更新
-		const wasEmpty = messages.length === 0;
-		messages.push({
-			id: newMessageId(),
-			role: 'user' as const,
-			segments: [{ type: 'text', text }],
-			attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
-			createdAt: Date.now(),
-		});
-		messages.push({ id: newMessageId(), role: 'assistant' as const, segments: [], createdAt: Date.now() });
+		// 关键路径:后台派发不碰当前视图的气泡 — 用游离 assistant 占位承接事件对象；
+		// 切回时重放会把 live.am 重定向到新 tail，而非此占位。
+		const wasEmpty = !isBackgroundSend && messages.length === 0;
+		if (!isBackgroundSend) {
+			messages.push({
+				id: newMessageId(),
+				role: 'user' as const,
+				segments: [{ type: 'text', text }],
+				attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
+				createdAt: Date.now(),
+			});
+			messages.push({ id: newMessageId(), role: 'assistant' as const, segments: [], createdAt: Date.now() });
+		}
 		if (wasEmpty) {
 			echoEnterToken += 1;
 		}
-		let am = messages[messages.length - 1] as Message;
+		let am: Message;
+		if (!isBackgroundSend) {
+			am = messages[messages.length - 1] as Message;
+		} else {
+			am = { id: newMessageId(), role: 'assistant' as const, segments: [], createdAt: Date.now() };
+		}
 
 		// 关键路径:入队成功后递增令牌触发火花;gate 早退与 Stop 不触发。
 		sendSparkTick += 1;
@@ -1563,38 +1826,56 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		sessionMenuOpen = false;
 		// 修复:预览栏跟输入框一起清空。附件已拷进 currentAttachments 与用户气泡,
 		// 不必等整轮 LLM 结束(否则发送后预览还挂着直到全文渲染完)。
-		plugin.userStatus.clearAttachments();
+		// 关键路径:派发发送消费的是队首附件，不动当前待发送附件栏。
+		if (!dispatched) plugin.userStatus.clearAttachments();
 		// 关键路径:先挂 abortController 再翻 isRunning，避免停钮已显示但 abort 仍为 null
 		const ac = new AbortController();
 		const placement = decidePlacement(registry.runningCount(), maxConcurrentSessions(plugin.settings));
-		// Task 4 subscribes by runId; placement owner is the registry until then.
-		registry.startRun(targetSessionId, placement, ac);
-		abortController = ac;
-		isRunning = true;
-		llmRequestInFlight = false;
-		runStep = 0;
-		goalRoundSteps = 0;
+		const runId = registry.startRun(targetSessionId, placement, ac);
+		// 关键路径:镜像只反映当前会话 — 后台派发不碰 abortController/isRunning（切回时 syncCurrentRunUi 重算）。
+		if (!isBackgroundSend) {
+			abortController = ac;
+			isRunning = true;
+		}
+		if (!isBackgroundSend) {
+			llmRequestInFlight = false;
+			runStep = 0;
+			goalRoundSteps = 0;
+		}
 		// 关键路径:不在此 patch model=checking — 否则 StatusStrip「思考中」
 		// 与 MessageList 打字指示双重叠;model 状态只由 FeedbackController 维护。
-		let lastToolName: string | undefined;
 
 		// 按压缩后的投影，加上即将发送的正文与附件。
-		let baselineUsed = preCtx.tokenCount() + estimateTokens(modelMessage ?? text) + attachmentTokens;
-		plugin.userStatus.patchContextUsage({
-			usedTokens: baselineUsed,
+		const baselineUsed = preCtx.tokenCount() + estimateTokens(modelMessage ?? text) + attachmentTokens;
+		// 关键路径:用量条只反映当前视图 — 后台发送不 patch 全局用量。
+		if (!isBackgroundSend) {
+			plugin.userStatus.patchContextUsage({
+				usedTokens: baselineUsed,
+				maxTokens,
+				attachmentTokens: 0,
+				source: 'estimate',
+			});
+		}
+
+		// 关键路径:run 上下文随 run 创建 — 消费循环与切回重放共用此份，后台 run 各持一份。
+		const ctx: RunEventCtx = {
+			targetSessionId,
+			runId,
+			ac,
+			am,
 			maxTokens,
-			attachmentTokens: 0,
-			source: 'estimate',
-		});
+			attachmentTokens,
+			baselineUsed,
+			streamingUsed: 0,
+			lastToolName: undefined,
+			turnCompleted: false,
+			turnFailed: false,
+			postTurnUsedTokens: undefined,
+		};
+		runCtxBySession.set(targetSessionId, ctx);
 
-		// 第 2 层:流式中累计 delta token
-		let streamingUsed = 0;
-		let postTurnUsedTokens: number | undefined;
-		let turnCompleted = false;
-		let turnFailed = false;
-
-		// 关键路径:用户发新消息,强制滚到底(忽略之前的手动上滑)
-		forceScrollToBottom();
+		// 关键路径:用户发新消息,强制滚到底(忽略之前的手动上滑) — 后台发送不拽动当前视图。
+		if (!isBackgroundSend) forceScrollToBottom();
 
 		try {
 			// 关键路径(S-VISION v1.3):发送前 write-once 落盘,ask 只传 KB 级引用;
@@ -1619,168 +1900,72 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			);
 
 			for await (const event of events) {
-				if (targetSessionId !== sessionId || abortController !== ac) continue;
-				switch (event.type) {
-					case 'message.start':
-						if (event.payload.role === 'assistant') runStep += 1;
-						break;
-					case 'compact.applied': {
-						if (event.payload.sessionId !== targetSessionId) break;
-						const inFlight =
-							am.role === 'assistant'
-								? {
-										id: am.id,
-										role: 'assistant' as const,
-										segments: [...am.segments],
-										searchResults: am.searchResults,
-										searchReranked: am.searchReranked,
-										tokenUsage: am.tokenUsage,
-										cancelled: am.cancelled,
-										...(typeof am.createdAt === 'number' ? { createdAt: am.createdAt } : {}),
-									}
-								: null;
-						const compactedTokens = await rehydrateCompactMarkersInUi(targetSessionId);
-						if (compactedTokens === undefined || targetSessionId !== sessionId || abortController !== ac) break;
-						baselineUsed = compactedTokens + attachmentTokens;
-						streamingUsed = 0;
-						plugin.userStatus.patchContextUsage({ usedTokens: baselineUsed, source: 'estimate' });
-						if (inFlight) {
-							messages.push(inFlight);
-							am = messages[messages.length - 1] as Message;
-						}
-						scrollToBottom();
-						break;
-					}
-					case 'message.request':
-						llmRequestInFlight = true;
-						break;
-					case 'message.delta':
-						llmRequestInFlight = false;
-						if (event.payload.reasoning) {
-							appendThink(am, event.payload.reasoning);
-							streamingUsed += estimateTokens(event.payload.reasoning);
-						} else if (event.payload.text) {
-							appendText(am, event.payload.text);
-							streamingUsed += estimateTokens(event.payload.text);
-						}
-						// 第 2 层:流式中累计校准
-						plugin.userStatus.patchContextUsage({
-							usedTokens: baselineUsed + streamingUsed,
-							maxTokens,
-							source: 'streaming',
-						});
-						scrollToBottom();
-						break;
-					case 'tool.call':
-						llmRequestInFlight = false;
-						lastToolName = event.payload.name;
-						if (sessionGoal?.status === 'active') {
-							goalRoundSteps++;
-						}
-						appendToolCall(am, {
-							name: event.payload.name,
-							displayName: formatToolDisplayName(event.payload.name, event.payload.args, {
-								resolveMcpServerLabel,
-							}),
-							args: event.payload.args,
-							argsIssue: event.payload.argsIssue,
-							status: 'calling',
-							startAt: Date.now(),
-						});
-						scrollToBottom();
-						break;
-					case 'tool.result':
-						attachToolResult(am, event.payload.name, event.payload.result, event.payload.argsIssue);
-						scrollToBottom();
-						break;
-					case 'search.result':
-						// 空数组表示本回合最新 search 无可用结果 — 清掉旧 chip / 精排标记
-						am.searchResults = event.payload.results.length
-							? event.payload.results
-							: undefined;
-						am.searchReranked = event.payload.results.length
-							? event.payload.reranked
-							: false;
-						// 跟进回合可能不再 search;保留最近一次供正文 [n] 挂钩
-						if (event.payload.results.length) {
-							lastCiteSearchResults = event.payload.results;
-						}
-						scrollToBottom();
-						break;
-					case 'message.end': {
-						llmRequestInFlight = false;
-						const {
-							completed,
-							tokens,
-							promptTokens,
-							completionTokens,
-							stepPromptTokens,
-							stepCompletionTokens,
-						} = event.payload;
-						postTurnUsedTokens = tokens;
-						turnCompleted = completed === true;
-						const apiUsed = resolveApiUsedTokens(event.payload);
-						if (apiUsed != null || stepPromptTokens != null || stepCompletionTokens != null) {
-							am.tokenUsage = {
-								promptTokens: promptTokens ?? stepPromptTokens ?? 0,
-								completionTokens: completionTokens ?? stepCompletionTokens ?? 0,
-							};
-						}
-						plugin.userStatus.patchContextUsage({
-							usedTokens: apiUsed ?? tokens,
-							maxTokens,
-							attachmentTokens: 0,
-							source: apiUsed == null ? 'estimate' : 'api',
-						});
-						sessionDirty = true;
-						void maybeGenerateTitle();
-						void refreshSessionIndex();
-						break;
-					}
-					case 'error':
-						turnFailed = true;
-						llmRequestInFlight = false;
-						handleAgentError(am, event.payload.code, event.payload.message, lastToolName);
-						break;
+				// 关键路径:run token 路由 — stale 循环直接退出；非当前会话的事件进缓冲不断流。
+				if (!registry.isRunTokenCurrent(targetSessionId, runId)) break;
+				if (targetSessionId !== sessionId) {
+					registry.bufferEvent(targetSessionId, event);
+					continue;
 				}
+				await applyAgentEvent(ctx, event);
 			}
 		} catch (err) {
-			turnFailed = true;
+			ctx.turnFailed = true;
 			if (targetSessionId === sessionId && abortController === ac) {
 				if (ac.signal.aborted) {
-					am.cancelled = true;
+					ctx.am.cancelled = true;
 				} else {
 					const message = err instanceof Error ? err.message : String(err);
-					handleAgentError(am, 'LLM_ERROR', message);
+					handleAgentError(ctx.am, 'LLM_ERROR', message);
 				}
 			}
 		} finally {
-			if (abortController === ac) {
+			// 关键路径:stale 终局直接跳过（譬如 stop 后重发覆盖了 runId），不碰新 run 的上下文与队列。
+			if (registry.isRunTokenCurrent(targetSessionId, runId)) {
+				runCtxBySession.delete(targetSessionId);
+				const failed = ctx.turnFailed || ac.signal.aborted;
+				if (ac.signal.aborted) {
+					registry.finishRun(targetSessionId, 'stopped');
+				} else {
+					// 注：plan 原文三元写反（failed 为 true 记 done），按正确语义实现。
+					registry.finishRun(targetSessionId, failed ? 'failed' : 'done');
+				}
 				clearRetryCountdown();
 				retryWait = null;
 				retryRemainingMs = 0;
-				isRunning = false;
-				llmRequestInFlight = false;
-				abortController = null;
-				if (targetSessionId === sessionId) scrollToBottom();
+				if (targetSessionId === sessionId) {
+					scrollToBottom();
+					syncCurrentRunUi();
+				}
+				// 关键路径:严格轮边界 — 队首派发 + 等待位 pump + 后台 Notice。
+				// 切场/压缩中时留待下次（只延迟不丢）；派发带显式 target，不切会话。
+				if (!switching && !isCompacting) {
+					const next = registry.shiftQueue(targetSessionId);
+					if (next && !registry.hasActiveRun(targetSessionId)) {
+						void sendMessage({ text: next.text, queuedAttachments: next.attachments ?? [], targetSessionId });
+					}
+					pumpWaitingRuns();
+					// 关键路径:有接续派发时不提示（终局未到）；队空才判终局 Notice。
+					if (!next) maybeNotifyBackgroundSession(targetSessionId);
+				}
 			}
 		}
 
-		if (postTurnUsedTokens === undefined || targetSessionId !== sessionId || switching) return;
+		if (!registry.isRunTokenCurrent(targetSessionId, runId)) return;
+		if (ctx.postTurnUsedTokens === undefined || targetSessionId !== sessionId || switching) return;
 
 		// 轮后判断看已落盘历史的出站投影，API 用量只反映刚完成的请求。
 		const postTurnPercentage =
-			maxTokens > 0 ? Math.round((postTurnUsedTokens / maxTokens) * 100) : 0;
+			maxTokens > 0 ? Math.round((ctx.postTurnUsedTokens / maxTokens) * 100) : 0;
 		const willPostTurnCompact = decidePostTurnCompact({
 			enabled: plugin.settings.autoCompactEnabled !== false,
 			percentage: postTurnPercentage,
-			completed: turnCompleted && !turnFailed && !ac.signal.aborted,
+			completed: ctx.turnCompleted && !ctx.turnFailed && !ac.signal.aborted,
 			circuitOpen: compactCircuit.isOpen(targetSessionId),
 		});
 		plugin.breadcrumbs?.mark(
 			'compact.decide',
 			targetSessionId,
-			`action=${willPostTurnCompact ? 'summary' : 'none'};pct=${postTurnPercentage};used=${postTurnUsedTokens};max=${maxTokens};source=estimate`,
+			`action=${willPostTurnCompact ? 'summary' : 'none'};pct=${postTurnPercentage};used=${ctx.postTurnUsedTokens};max=${maxTokens};source=estimate`,
 		);
 		if (willPostTurnCompact) {
 			plugin.breadcrumbs?.mark('send.compact', targetSessionId);
@@ -1801,6 +1986,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 关键路径:压缩与对话共用一个停止入口,否则「停止」后摘要仍在跑。
 		compactAbort?.abort();
 		isRunning = false;
+		// 关键路径:finishRun 已使 run token 失效，循环来不及消费 CANCELLED 事件 —
+		// 在此直接落已停止标记并复位忙态（原消费守卫/finally 路径的等效行为）。
+		llmRequestInFlight = false;
+		const tail = messages[messages.length - 1];
+		if (tail && tail.role === 'assistant') tail.cancelled = true;
 	}
 
 	function showTakeoverConfirm(objective: string): Promise<boolean> {

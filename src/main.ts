@@ -1663,6 +1663,8 @@ export default class RatelVaultPlugin extends Plugin {
 		this.skillManageModal?.close();
 		// 关键路径:断开全部 MCP Client（stdio kill / HTTP session）
 		void this.mcpHost?.dispose();
+		// 关键路径:插件卸载/重载时中断全部会话 run；在途循环走 CANCELLED 路径退出，落盘以既有保存点为准
+		this.sessionRuns?.abortAll();
 		this.userStatus?.reset();
 		// 关键路径:先停 IndexController 释放 vault 事件订阅与 watcher,再终止 Worker。
 		// 关键路径:停看护并撤销在途调用,避免卸载后仍有定时器与迟到提交。

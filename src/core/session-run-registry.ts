@@ -23,6 +23,8 @@ export interface SessionRunState {
 	/** 失败锁存：failed 置位；done 不清除（同一排空周期内失败过则终局不提示完成）；stopped 清空。failed 保留队列（待继续派发），stopped 清空队列（用户取消）。 */
 	failLatch: boolean;
 	updatedAt: number;
+	/** 非当前会话期间的在途事件；切回时按序重放后清空 */
+	bufferedEvents: unknown[];
 }
 
 /** 默认并发上限。 */
@@ -68,6 +70,7 @@ export class SessionRunRegistry {
 				abortController: null,
 				queue: [],
 				failLatch: false,
+				bufferedEvents: [],
 				updatedAt: Date.now(),
 			};
 			this.runs.set(sessionId, s);
@@ -117,6 +120,8 @@ export class SessionRunRegistry {
 		s.runId = `r${this.runSeq}`;
 		s.status = placement;
 		s.abortController = ac;
+		// 关键路径:新 run 开启新排空周期 — 上一周期的失败锁存不再抑制本周期终局提示。
+		s.failLatch = false;
 		s.updatedAt = Date.now();
 		return s.runId;
 	}
@@ -129,6 +134,7 @@ export class SessionRunRegistry {
 		if (status === 'failed') s.failLatch = true;
 		if (status === 'stopped') {
 			s.queue = [];
+			s.bufferedEvents = [];
 			s.failLatch = false;
 		}
 		s.abortController = null;
@@ -170,5 +176,47 @@ export class SessionRunRegistry {
 		s.queue = [];
 		if (n > 0) s.updatedAt = Date.now();
 		return n;
+	}
+
+	/** 缓存一个非当前会话期间到达的在途事件；切回时按序重放。 */
+	bufferEvent(sessionId: string, event: unknown): void {
+		const s = this.get(sessionId);
+		s.bufferedEvents.push(event);
+		s.updatedAt = Date.now();
+	}
+
+	/** 取出并清空该会话的全部缓冲事件（按缓存顺序）；无缓冲时返回空数组。 */
+	drainBufferedEvents(sessionId: string): unknown[] {
+		const s = this.get(sessionId);
+		if (s.bufferedEvents.length === 0) return [];
+		const out = s.bufferedEvents;
+		s.bufferedEvents = [];
+		s.updatedAt = Date.now();
+		return out;
+	}
+
+	/**
+	 * 排空终局可提示：无活跃 run、无排队、本周期无失败。
+	 * 关键路径:缓冲事件不计入判定 — 后台终局时缓冲必然非空（在途事件都被缓冲），
+	 * 计入则后台 Notice 永不触发。
+	 */
+	shouldNotifyDrain(sessionId: string): boolean {
+		const s = this.get(sessionId);
+		return !this.hasActiveRun(s.sessionId) && s.queue.length === 0 && !s.failLatch;
+	}
+
+	/** 卸载/重载兜底：中断全部活跃 run，返回被中断的会话 id（同步 abort，不等待收尾）。 */
+	abortAll(): string[] {
+		const out: string[] = [];
+		for (const s of this.runs.values()) {
+			if (this.hasActiveRun(s.sessionId)) {
+				s.abortController?.abort();
+				// 关键路径:只发 abort 信号不改状态，hasActiveRun 仍为真 —
+				// 卸载路径必须同步落到 stopped，否则在途循环的 token 守卫无法识别终局。
+				this.finishRun(s.sessionId, 'stopped');
+				out.push(s.sessionId);
+			}
+		}
+		return out;
 	}
 }
