@@ -1527,8 +1527,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				}, 2500);
 			}
 		} finally {
-			isCompacting = false;
-			compactingSessionId = null;
+			// 关键路径:只复位属主会话的忙态镜像 —— 后启动的压缩盖掉槽位时,先结束者不得清零仍在压的会话。
+			if (compactingSessionId === targetSessionId) {
+				isCompacting = false;
+				compactingSessionId = null;
+			}
 			if (compactAbort === controller) compactAbort = null;
 			compactControllers.delete(targetSessionId);
 			registry.unmarkCompacting(targetSessionId);
