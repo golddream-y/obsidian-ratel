@@ -359,9 +359,14 @@ export interface ChatStrings {
   'chat.day.yesterday': string;
   'chat.day.monthDay': string;
   'chat.day.yearMonthDay': string;
-  'chat.session.whenNow': string;
-  'chat.session.whenMinutes': string;
-  'chat.session.whenHours': string;
+  'chat.session.todayTime': string;
+  'chat.session.weekday0': string;
+  'chat.session.weekday1': string;
+  'chat.session.weekday2': string;
+  'chat.session.weekday3': string;
+  'chat.session.weekday4': string;
+  'chat.session.weekday5': string;
+  'chat.session.weekday6': string;
   'chat.mascot.aria.idle': string;
   'chat.mascot.aria.waiting': string;
   'chat.mascot.aria.thinking': string;

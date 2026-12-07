@@ -81,22 +81,30 @@ export function formatDayDividerLabel(ts: number, now: Date): ChatTimeLabel {
 }
 
 /**
- * 生成会话列表相对/日历时间 i18n 标签。
+ * 生成会话列表时间 i18n 标签（微信会话列表口径）。
  *
- * 与 now 同一本地日：相对（· / Nm / Nh）；否则复用 formatDayDividerLabel。
+ * 同一本地日：时分（`HH:mm`，补零）；昨天：昨天；2–6 个自然日前：星期X；
+ * 更早复用 formatDayDividerLabel（同年 M月D日 / 跨年 YYYY年M月D日）。
+ * 自然日差按本地零点对齐后四舍五入，避免昨天上午的消息在今天下午被算成星期X。
  *
  * @param updatedAt - 会话最后活动时间
  * @param nowMs - 参照时刻 epoch ms，默认 Date.now()
  * @returns i18n key 与插值参数
  */
 export function formatSessionWhen(updatedAt: number, nowMs: number = Date.now()): ChatTimeLabel {
-	const diff = nowMs - updatedAt;
+	const d = new Date(updatedAt);
 	if (ymdEq(localYmd(updatedAt), localYmd(nowMs))) {
-		if (diff < 60_000) return { key: 'chat.session.whenNow' };
-		if (diff < 3600_000) {
-			return { key: 'chat.session.whenMinutes', params: { n: Math.floor(diff / 60_000) } };
-		}
-		return { key: 'chat.session.whenHours', params: { n: Math.floor(diff / 3600_000) } };
+		return {
+			key: 'chat.session.todayTime',
+			params: {
+				hour: String(d.getHours()).padStart(2, '0'),
+				minute: String(d.getMinutes()).padStart(2, '0'),
+			},
+		};
+	}
+	const dayDiff = Math.round((startOfLocalDay(nowMs) - startOfLocalDay(updatedAt)) / 86_400_000);
+	if (dayDiff >= 2 && dayDiff <= 6) {
+		return { key: `chat.session.weekday${d.getDay()}` as StringKey };
 	}
 	return formatDayDividerLabel(updatedAt, new Date(nowMs));
 }

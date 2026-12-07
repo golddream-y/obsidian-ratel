@@ -69,10 +69,43 @@ describe('formatDayDividerLabel', () => {
 describe('formatSessionWhen', () => {
 	const now = new Date(2026, 8, 17, 12, 0, 0, 0).getTime();
 
-	it('formatSessionWhen - 当天 3 小时前 - hours', () => {
-		expect(formatSessionWhen(now - 3 * 3600_000, now)).toEqual({
-			key: 'chat.session.whenHours',
-			params: { n: 3 },
+	it('formatSessionWhen - 当天早上 - 时分补零', () => {
+		expect(formatSessionWhen(local(2026, 9, 17, 9, 5), now)).toEqual({
+			key: 'chat.session.todayTime',
+			params: { hour: '09', minute: '05' },
+		});
+	});
+
+	it('formatSessionWhen - 当天中午 - 时分', () => {
+		expect(formatSessionWhen(local(2026, 9, 17, 11, 42), now)).toEqual({
+			key: 'chat.session.todayTime',
+			params: { hour: '11', minute: '42' },
+		});
+	});
+
+	it('formatSessionWhen - 昨天深夜到今天凌晨 - 按自然日算昨天', () => {
+		const afterMidnight = new Date(2026, 8, 17, 0, 30, 0, 0).getTime();
+		expect(formatSessionWhen(local(2026, 9, 16, 23, 30), afterMidnight)).toEqual({
+			key: 'chat.day.yesterday',
+		});
+	});
+
+	it('formatSessionWhen - 2 天前 - 星期X', () => {
+		expect(formatSessionWhen(local(2026, 9, 15, 18), now)).toEqual({
+			key: 'chat.session.weekday2',
+		});
+	});
+
+	it('formatSessionWhen - 6 天前 - 星期X', () => {
+		expect(formatSessionWhen(local(2026, 9, 11, 8), now)).toEqual({
+			key: 'chat.session.weekday5',
+		});
+	});
+
+	it('formatSessionWhen - 7 天前 - 回落到月日', () => {
+		expect(formatSessionWhen(local(2026, 9, 10, 8), now)).toEqual({
+			key: 'chat.day.monthDay',
+			params: { month: 9, day: 10 },
 		});
 	});
 
