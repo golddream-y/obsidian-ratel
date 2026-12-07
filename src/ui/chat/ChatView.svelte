@@ -2837,7 +2837,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		overflow: hidden;
 		max-height: 160px;
 		pointer-events: none;
-		color: var(--text-normal);
 		z-index: 0;
 	}
 
