@@ -18,6 +18,7 @@
 ## 活跃 Spec(设计 / 架构文档)
 
 | ID | 文件 | 状态 | 创建日期 | 备注 |
+| S-LLM-OUTPUT | [2026-12-08-llm-output-limit-design.md](specs/2026-12-08-llm-output-limit-design.md) | Draft | 2026-12-08 | REQ-1-LLM-001 设计正文（方案 A：档案级可空值 + 省略默认）；PRD 见 docs/prd/llm-output-limit.md；**待用户评审（连同需求确认一起）** |
 |---|---|---|---|---|
 | S-ADAPTIVE-INDEX | [2026-11-02-adaptive-indexing.md](specs/2026-11-02-adaptive-indexing.md) | Active | 2026-11-02 | BUG-1-INDEX-PERF-001；[总体架构](../architecture/proposals/2026-11-02-index-runtime.md)与 spec 自审通过；2026-11-02 确定交付目标「索引期间 Obsidian 能正常使用」，M1 线程与可靠性、M2 自适应后置，验收分正确性/流畅度/效率三组；关联 P-ADAPTIVE-INDEX，**M1 代码已完成，宿主验收待执行** |
 | S-SHARDED-INDEX | [2026-11-04-sharded-index.md](specs/2026-11-04-sharded-index.md) | Confirmed | 2026-11-04 | BUG-1-INDEX-PERF-001 后续；分片向量索引（按路径哈希路由，片数自适应 8–64），解决 231 MB `index.json` 整份重写导致的写入放大与主线程点击卡顿；替代 S-ADAPTIVE-INDEX 的「单份 `index.json`」存储前提；**不做物理合并**，查询为片内扫描 + 跨片 k 路归并；**已实现**：分片写入、旧单份一次性迁移、跨片归并、会话与两条装配路径均已落地（11826cc、217c7e2、a5d39aa、7f10197、3f756d7、e0c7bd9），2026-11-05 收尾修复分片代际已提交状态与清库形状；100 篇档写量 363.6 KB / 100 次（同负载单份布局 2691 KB）；设计状态保持 Confirmed，待用户最终验收；复盘见 [2026-11-05 复盘](plans/2026-11-05-sharded-index-retrospective.md) |
