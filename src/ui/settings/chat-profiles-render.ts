@@ -28,6 +28,7 @@ import {
 	projectProfileToSettings,
 	createChatProfile,
 	copyChatProfile,
+	readProfileWindow,
 	syncChatWindow,
 	writeStoredProfileModel,
 	writeStoredProfileWindow,
@@ -40,9 +41,10 @@ import {
 	listCatalogModels,
 	filterCatalogProviders,
 	listCatalogProviders,
-	lookupCatalogLimits,
+	lookupCatalogCost,
 	providerSearchAlias,
 	modelPickValue,
+	type CatalogCost,
 	type CatalogProviderRow,
 	type ModelsDevCatalog,
 } from "../../settings/model-catalog";
@@ -763,11 +765,24 @@ function renderProviderFields(
 	}
 	const modelIds = listCatalogModels(catalog, providerId);
 	const picked = modelPickValue(modelIds, profile.model);
-	new Setting(host)
-		.setName(tNow("settings.chatProfiles.model.name"))
+	// 单价只进选项文字，value 仍是模型 id，选择行为不变。
+	const costs = new Map<string, CatalogCost>();
+	for (const id of modelIds) {
+		const cost = lookupCatalogCost(catalog, providerId, id);
+		if (cost) costs.set(id, cost);
+	}
+	const modelSetting = new Setting(host).setName(
+		tNow("settings.chatProfiles.model.name"),
+	);
+	if (costs.size > 0) {
+		modelSetting.setDesc(tNow("settings.chatProfiles.model.costHint"));
+	}
+	modelSetting
 		.addDropdown((drop) => {
 			const modelOptions: Record<string, string> = {};
-			for (const id of modelIds) modelOptions[id] = id;
+			for (const id of modelIds) {
+				modelOptions[id] = modelOptionLabel(id, costs.get(id));
+			}
 			modelOptions[CATALOG_MODEL_HAND] = tNow(
 				"settings.chatProfiles.model.hand",
 			);
@@ -793,6 +808,33 @@ function renderProviderFields(
 	if (picked === CATALOG_MODEL_HAND) showHandModel(host, plugin, profile);
 	// 低频项放最后:绝大多数端点不需要自定义请求头。
 	addCustomHeadersSetting(plugin, host, profile);
+}
+
+/**
+ * 单价保留最多三位小数；非法值返回 null，由调用方决定是否展示。
+ *
+ * 名单里存在 0.003 这类小单价，固定两位小数会显示成 0，因此按三位截断再去尾零。
+ */
+function usdUnitPrice(price: number | undefined): string | null {
+	if (typeof price !== "number" || !Number.isFinite(price) || price < 0)
+		return null;
+	return String(Math.round(price * 1000) / 1000);
+}
+
+/**
+ * 下拉选项文字：模型 id 后附每百万 tokens 的美元单价。
+ * 输入或输出缺一侧就不凑数，避免把未知价格显示成 0。
+ */
+function modelOptionLabel(id: string, cost: CatalogCost | undefined): string {
+	if (!cost) return id;
+	const input = usdUnitPrice(cost.input);
+	const output = usdUnitPrice(cost.output);
+	if (input === null || output === null) return id;
+	return tNow("settings.chatProfiles.model.costOption", {
+		model: id,
+		input,
+		output,
+	});
 }
 
 /** 把供应商写进这一套，并让当前对话字段跟上。 */
@@ -1101,11 +1143,10 @@ function renderConnectionTestRow(
 /**
  * 渲染上下文窗口一行(当前套展开区末行)。
  *
- * 四种情形:
- * - windowUserSet:用户改小过 — 「此配置的上限是 N」+ 数字框;
- * - 查表命中 — 「这个模型的窗口是 N」+「改得更小」按钮(不出现档位下拉);
- * - 断网无名单 — 离线说明 + 数字框,可先手填,联网后自动校正;
- * - 名单无此模型 — 按供应商文档填写的说明 + 数字框。
+ * 设计要点:
+ * - 渲染路径只读名单，不写设置：名单上限只作提示，用户保存的值原样保留
+ * - 只有用户改数字或点「改得更小」才落盘
+ * - 查不到时按断网 / 名单无此模型分别说明，数字框始终保留
  */
 function renderProfileWindow(
 	plugin: RatelVaultPlugin,
@@ -1116,161 +1157,82 @@ function renderProfileWindow(
 		tNow("settings.chatProfiles.window.heading"),
 	);
 	setting.settingEl.dataset.profileWindow = "1";
-	const active = profileIsActive(plugin, profile);
-	const windowTokens = active
-		? plugin.settings.chatModelMaxTokens
-		: profile.chatModelMaxTokens;
-
-	if (profile.windowUserSet) {
-		const baseDesc =
-			tNow("settings.chatProfiles.window.userSet", {
-				tokens: windowTokens.toLocaleString(),
-			}) +
-			"\n" +
-			tNow("settings.chatProfiles.window.userSetHint");
-		setting.setDesc(baseDesc);
-		addWindowNumberInput(setting, plugin, profile);
-		if (!active) return;
-		void (async () => {
-			const catalog = plugin.modelsDevCatalog
-				? await plugin.modelsDevCatalog.ensureCatalog()
-				: null;
-			const result = await syncChatWindow(plugin.settings, {
-				catalog,
-				clearOnMiss: false,
-			});
-			if (!setting.settingEl.isConnected || !result.output) return;
-			setting.setDesc(
-				baseDesc +
-					"\n" +
-					tNow("settings.chatProfiles.window.output", {
-						tokens: result.output.toLocaleString(),
-					}),
-			);
-		})();
-		return;
-	}
-
-	// 查表是异步的:先渲染 loading,结果回来后原位补 desc 与控件
+	// 查表是异步的:数字框先画出来,名单结果回来只原位补提示,不阻塞用户修改
 	setting.setDesc(tNow("settings.chatProfiles.window.loading"));
+	addWindowNumberInput(setting, plugin, profile);
 	void (async () => {
 		const catalog = plugin.modelsDevCatalog
 			? await plugin.modelsDevCatalog.ensureCatalog()
 			: null;
-		if (!active) {
-			paintStoredWindow(setting, plugin, profile, catalog);
-			return;
-		}
-		const result = await syncChatWindow(plugin.settings, {
-			catalog,
-			// 仅展示:查不到保留旧值(不落盘),避免打开设置就清空
-			clearOnMiss: false,
-		});
-		// 关键路径:查到且值变化才落盘;saveSettings 会触发整页重渲染,本元素随之重建
-		if (result.changed) {
-			await persistProfileEdit(plugin);
-		}
 		if (!setting.settingEl.isConnected) return;
-		if (result.tokens != null) {
-			const found = result.tokens;
-			let desc =
+		const view = readProfileWindow(plugin.settings, profile, catalog);
+		const desc: string[] = [
+			view.tokens > 0
+				? tNow("settings.chatProfiles.window.current", {
+						tokens: view.tokens.toLocaleString(),
+					})
+				: tNow("settings.chatProfiles.window.unset"),
+		];
+		if (view.limit != null) {
+			desc.push(
 				tNow("settings.chatProfiles.window.found", {
-					tokens: found.toLocaleString(),
-				}) +
-				"\n" +
-				tNow("settings.chatProfiles.window.foundHint");
-			if (result.output) {
-				desc +=
-					"\n" +
+					tokens: view.limit.toLocaleString(),
+				}),
+				tNow("settings.chatProfiles.window.foundHint"),
+			);
+			if (view.output) {
+				desc.push(
 					tNow("settings.chatProfiles.window.output", {
-						tokens: result.output.toLocaleString(),
-					});
+						tokens: view.output.toLocaleString(),
+					}),
+				);
 			}
-			setting.setDesc(desc);
-			setting.addButton((btn) => {
-				btn.setButtonText(tNow("settings.chatProfiles.window.shrink"));
-				btn.onClick(async () => {
-					await applySettingValue(
-						plugin,
-						"chatModelMaxTokens",
-						Math.floor(found / 2),
-					);
-					await persistProfileEdit(plugin);
-				});
-			});
 		} else {
-			// 断网(catalog=null)与名单无此模型是两回事:各自给说明,数字框都保留
-			setting.setDesc(
+			// 断网(catalog=null)与名单无此模型是两回事,各自给说明
+			desc.push(
 				catalog
 					? tNow("settings.chatProfiles.window.unknown", {
-							model: plugin.settings.chatModel,
+							model: profile.model,
 						})
 					: tNow("settings.chatProfiles.window.offline"),
 			);
-			addWindowNumberInput(setting, plugin, profile);
+		}
+		setting.setDesc(desc.join("\n"));
+		if (view.limit != null) {
+			addWindowShrinkButton(setting, plugin, profile, view.tokens);
 		}
 	})();
 }
 
 /**
- * 非当前套的窗口只读这一套自己的数字，查表不写全局上限。
+ * 「改得更小」— 以用户当前保存的值为基准减半，只有点击才落盘。
+ *
+ * 关键路径:名单上限只作提示，减半对象是用户自己的值，避免把上限又写回来。
  *
  * @param setting - 窗口那一行
  * @param plugin - 插件
  * @param profile - 正在编辑的那一套
- * @param catalog - 已加载名单;null 表示断网无名单
+ * @param current - 用户当前保存的窗口
  */
-function paintStoredWindow(
+function addWindowShrinkButton(
 	setting: Setting,
 	plugin: RatelVaultPlugin,
 	profile: ChatProfile,
-	catalog: ModelsDevCatalog | null,
+	current: number,
 ): void {
-	if (!setting.settingEl.isConnected) return;
-	const found = catalog
-		? lookupCatalogLimits(
-				catalog,
-				profile.providerId || "custom",
-				profile.model,
-			)
-		: undefined;
-	if (found) {
-		let desc =
-			tNow("settings.chatProfiles.window.found", {
-				tokens: found.context.toLocaleString(),
-			}) +
-			"\n" +
-			tNow("settings.chatProfiles.window.foundHint");
-		if (found.output > 0) {
-			desc +=
-				"\n" +
-				tNow("settings.chatProfiles.window.output", {
-					tokens: found.output.toLocaleString(),
-				});
-		}
-		setting.setDesc(desc);
-		setting.addButton((btn) => {
-			btn.setButtonText(tNow("settings.chatProfiles.window.shrink"));
-			btn.onClick(async () => {
-				writeStoredProfileWindow(
-					profile,
-					Math.floor(found.context / 2),
-					true,
-				);
-				await persistProfileEdit(plugin);
-			});
+	if (current <= CUSTOM_TOKEN_MIN) return;
+	setting.addButton((btn) => {
+		btn.setButtonText(tNow("settings.chatProfiles.window.shrink"));
+		btn.onClick(async () => {
+			const next = Math.max(CUSTOM_TOKEN_MIN, Math.floor(current / 2));
+			if (profileIsActive(plugin, profile)) {
+				await applySettingValue(plugin, "chatModelMaxTokens", next);
+			} else {
+				writeStoredProfileWindow(profile, next, true);
+			}
+			await persistProfileEdit(plugin);
 		});
-		return;
-	}
-	// 断网与名单无此模型分开提示,数字框都保留
-	setting.setDesc(
-		catalog
-			? tNow("settings.chatProfiles.window.unknown", {
-					model: profile.model,
-				})
-			: tNow("settings.chatProfiles.window.offline"),
-	);
-	addWindowNumberInput(setting, plugin, profile);
+	});
 }
 
 /** 窗口数字框 — min/max 与旧高级页一致,写入走 chatModelMaxTokens 分支(含大于查到值的钳制) */

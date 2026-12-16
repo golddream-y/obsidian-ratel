@@ -131,14 +131,16 @@ export interface SettingsStrings {
   'settings.chatProfiles.apiBase.placeholder': string;
   'settings.chatProfiles.model.name': string;
   'settings.chatProfiles.model.handDesc': string;
+  'settings.chatProfiles.model.costHint': string;
+  'settings.chatProfiles.model.costOption': string;
   'settings.chatProfiles.window.heading': string;
   'settings.chatProfiles.window.loading': string;
+  'settings.chatProfiles.window.current': string;
+  'settings.chatProfiles.window.unset': string;
   'settings.chatProfiles.window.found': string;
   'settings.chatProfiles.window.foundHint': string;
   'settings.chatProfiles.window.unknown': string;
   'settings.chatProfiles.window.offline': string;
-  'settings.chatProfiles.window.userSet': string;
-  'settings.chatProfiles.window.userSetHint': string;
   'settings.chatProfiles.window.shrink': string;
   'settings.chatProfiles.window.output': string;
   'settings.chatProfiles.model.hand': string;

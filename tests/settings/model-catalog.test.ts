@@ -8,6 +8,7 @@ import {
 	filterCatalogProviders,
 	listCatalogModels,
 	listCatalogProviders,
+	lookupCatalogCost,
 	lookupCatalogLimits,
 	modelPickValue,
 	type ModelsDevCatalog,
@@ -22,12 +23,15 @@ const catalog: ModelsDevCatalog = {
 			'deepseek-v4-flash': {
 				id: 'deepseek-v4-flash',
 				limit: { context: 1_000_000, output: 393_216 },
+				cost: { input: 0.15, output: 0.6, cache_read: 0.003 },
 				tool_call: true,
 				status: 'deprecated',
 			},
 			'image-only': {
 				id: 'image-only',
 				limit: { context: 0, output: 0 },
+				// 关键路径:负数是非法单价,应被当作缺失
+				cost: { input: -1, output: 0 },
 				tool_call: false,
 			},
 		},
@@ -40,6 +44,7 @@ const catalog: ModelsDevCatalog = {
 			'deepseek-v4-flash': {
 				id: 'deepseek-v4-flash',
 				limit: { context: 524_288, output: 8_192 },
+				cost: { input: 0.07, output: 0.28 },
 				tool_call: true,
 			},
 		},
@@ -80,6 +85,30 @@ describe('lookupCatalogLimits', () => {
 
 	it('lookupCatalogLimits - context 为 0 - 视为未命中', () => {
 		expect(lookupCatalogLimits(catalog, 'deepseek', 'image-only')).toBeUndefined();
+	});
+});
+
+describe('lookupCatalogCost', () => {
+	it('lookupCatalogCost - 名单给了基础单价 - 返回 input 与 output', () => {
+		const cost = lookupCatalogCost(catalog, 'deepseek', 'deepseek-v4-flash');
+		expect(cost?.input).toBe(0.15);
+		expect(cost?.output).toBe(0.6);
+	});
+
+	it('lookupCatalogCost - 同一模型 id 两家供应商 - 各自单价不串用', () => {
+		expect(lookupCatalogCost(catalog, 'deepseek', 'deepseek-v4-flash')?.input).toBe(0.15);
+		expect(lookupCatalogCost(catalog, 'reseller', 'deepseek-v4-flash')?.input).toBe(0.07);
+	});
+
+	it('lookupCatalogCost - 名单无此模型或未给 cost - 返回 undefined', () => {
+		expect(lookupCatalogCost(catalog, 'deepseek', 'missing')).toBeUndefined();
+		expect(lookupCatalogCost(catalog, 'openai', 'gpt-5.4')).toBeUndefined();
+	});
+
+	it('lookupCatalogCost - 负数单价 - 按缺失处理，其余保留', () => {
+		const cost = lookupCatalogCost(catalog, 'deepseek', 'image-only');
+		expect(cost?.input).toBeUndefined();
+		expect(cost?.output).toBe(0);
 	});
 });
 
