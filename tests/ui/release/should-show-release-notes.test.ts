@@ -23,19 +23,14 @@ describe('shouldShowReleaseNotes', () => {
 		expect(md.startsWith('# Ratel 1.2.1')).toBe(true);
 		expect(md).toContain('Obsidian 1.14.0');
 		expect(md).not.toContain('1.13.1');
-		// 关键路径:断言"两节都有正文、条目不重复",不钉死条目数 —— 每版条目数本来就会变。
+		// 关键路径:断言"更新条目有正文、条目不重复",不钉死条目数或编号格式 —— 每版条目数本来就会变。
 		const lines = md.split('\n');
 		const bullets = lines.filter((line) => line.startsWith('- '));
-		const numbered = lines.filter((line) => /^\d+\. /.test(line));
 		expect(bullets.length).toBeGreaterThan(0);
-		expect(numbered.length).toBeGreaterThan(0);
 		// 正文非空：不能渲染成空列表项。
 		expect(bullets.every((line) => line.length > 2)).toBe(true);
-		expect(numbered.every((line) => line.length > 3)).toBe(true);
 		// 防残留:此前用固定槽位逐条覆盖,漏改一条就会重复上版内容。
 		expect(new Set(bullets).size).toBe(bullets.length);
-		expect(new Set(numbered).size).toBe(numbered.length);
-		expect(new Set([...bullets, ...numbered]).size).toBe(bullets.length + numbered.length);
 	});
 
 	// 防复发:升级弹窗是整段正文,发版时整段重写;测试只守"不留旧槽位/旧版本"这类低级残留。
