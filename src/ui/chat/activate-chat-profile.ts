@@ -19,6 +19,32 @@ export interface ActivateChatProfileOptions {
 }
 
 /**
+ * 切换核心：写回当前四字段 → 按名单同步窗口 → 查不到时给一次提示。
+ *
+ * 不落盘、不重建 LLM、不提示「已切换」。顶栏菜单与设置页经 activateChatProfile 调用，
+ * 删除当前套时也走这里（S-CHAT-PROFILE-DELETE），保证只有一条切换链路。
+ *
+ * @param plugin - 插件实例
+ * @param profileId - 目标套 id（须存在于 chatProfiles）
+ */
+export async function applyChatProfileSwitch(
+	plugin: RatelVaultPlugin,
+	profileId: string,
+): Promise<void> {
+	const profile = plugin.settings.chatProfiles.find((p) => p.id === profileId);
+	if (!profile) return;
+	switchChatProfile(plugin.settings, profileId);
+	const catalog = plugin.modelsDevCatalog ? await plugin.modelsDevCatalog.ensureCatalog() : null;
+	const result = await syncChatWindow(plugin.settings, {
+		catalog,
+		clearOnMiss: true,
+	});
+	if (!result.applied && !result.skipped) {
+		new Notice(tNow('settings.notice.contextLengthUnknown', { model: profile.model }), 5000);
+	}
+}
+
+/**
  * 切换 active 套配置:写回当前四字段、按映射表同步窗口、持久化并重建 LLM。
  *
  * 顶栏菜单与设置页「设为当前」共用本函数,两条路径步骤同序:
@@ -41,15 +67,7 @@ export async function activateChatProfile(
 	if (!profileSelectNeedsSwitch(plugin.settings, profileId)) return;
 	const alreadyActive = profileId === plugin.settings.activeChatProfileId;
 
-	switchChatProfile(plugin.settings, profileId);
-	const catalog = plugin.modelsDevCatalog ? await plugin.modelsDevCatalog.ensureCatalog() : null;
-	const result = await syncChatWindow(plugin.settings, {
-		catalog,
-		clearOnMiss: true,
-	});
-	if (!result.applied && !result.skipped) {
-		new Notice(tNow('settings.notice.contextLengthUnknown', { model: profile.model }), 5000);
-	}
+	await applyChatProfileSwitch(plugin, profileId);
 	// 关键路径:设置页在 Modal 内切套时抑制设置 Tab 整体重绘,本地改由 onActivated 重绘当前页。
 	const saveOptions = options?.refreshSettingsTab === false ? { refreshSettingsTab: false } : undefined;
 	await plugin.saveSettings(saveOptions);

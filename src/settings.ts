@@ -97,6 +97,11 @@ export interface RatelVaultSettings {
 	/** 多套对话配置;activeChatProfileId 指向当前这套 */
 	chatProfiles: import('./settings/chat-profiles').ChatProfile[];
 	activeChatProfileId: string;
+	/**
+	 * 每个供应商已发放过的最大密钥序号(键为供应商 slug)。
+	 * 关键路径:删除配置不回退,避免新配置复用被删配置的钥匙串槽位读到残留密钥(S-CHAT-PROFILE-DELETE)。
+	 */
+	chatKeySerialHighWater?: Record<string, number>;
 
 	// Embedding
 	embedProvider: 'local' | 'api';
@@ -250,6 +255,7 @@ export const DEFAULT_SETTINGS: RatelVaultSettings = {
 	modelRegistryUrl: '',
 	chatProfiles: [],
 	activeChatProfileId: '',
+	chatKeySerialHighWater: {},
 
 	embedProvider: 'local',
 	embedLocalModel: 'Xenova/bge-small-zh-v1.5',

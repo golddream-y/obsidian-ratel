@@ -12,6 +12,9 @@ node_modules
 # They should be uploaded to GitHub releases instead.
 dist/
 
+# Release zips built locally for install verification
+ratel-vault-*.zip
+
 # Test tmp directories (created by vector-vectra + integration tests)
 tests/tmp/
 

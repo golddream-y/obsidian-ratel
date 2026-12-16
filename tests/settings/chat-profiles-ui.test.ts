@@ -15,6 +15,7 @@ import {
 	deleteChatProfile,
 	inferChatProvider,
 	migrateChatProviderIds,
+	readProfileWindow,
 	syncChatWindow,
 	writeStoredProfileModel,
 	type ChatProfile,
@@ -126,16 +127,19 @@ describe('新建与复制配置', () => {
 });
 
 describe('deleteChatProfile', () => {
-	it('删除当前这套 - 拒绝', () => {
-		const s = base();
-		expect(() => deleteChatProfile(s as never, 'p1')).toThrow();
-	});
-
 	it('删除非当前套 - 从列表移除', () => {
 		const s = base();
 		s.chatProfiles.push({ id: 'p2', name: 'B', apiBase: 'https://b', model: 'm2', contextLengthPreset: '128k', chatModelMaxTokens: 128_000 });
 		deleteChatProfile(s as never, 'p2');
 		expect(s.chatProfiles.map((p) => p.id)).toEqual(['p1']);
+	});
+
+	it('删除当前套 - 只做数组移除 - 是否允许与切到哪套由删除计划判定', () => {
+		const s = base();
+		// 关键路径(S-CHAT-PROFILE-DELETE):这层不再抛错;先切相邻套由 planChatProfileDeletion 与编排负责。
+		deleteChatProfile(s as never, 'p1');
+		expect(s.chatProfiles).toHaveLength(0);
+		expect(s.activeChatProfileId).toBe('p1');
 	});
 });
 
@@ -252,6 +256,51 @@ describe('syncChatWindow - 窗口一行查表写入', () => {
 		expect(second.tokens).toBe(524_288);
 		expect(second.output).toBe(8192);
 		expect(s.chatModelMaxTokens).toBe(524_288);
+	});
+});
+
+describe('readProfileWindow - 窗口一行只读展示', () => {
+	it('当前套 - 名单窗口与用户值不同 - 保留用户值并把名单上限作为提示', () => {
+		const s = base();
+		const before = JSON.stringify(s);
+		const view = readProfileWindow(
+			s as never,
+			s.chatProfiles[0]!,
+			catalogOf('acme', 'm1', 1_048_576, 393_216),
+		);
+		expect(view).toEqual({
+			tokens: 256_000,
+			limit: 1_048_576,
+			output: 393_216,
+		});
+		// 关键路径:渲染路径不得改写设置或这一套自己的窗口
+		expect(JSON.stringify(s)).toBe(before);
+	});
+
+	it('非当前套 - 用这一套自己的窗口，不读全局值', () => {
+		const s = base();
+		s.chatProfiles.push({
+			id: 'p2',
+			name: 'B',
+			apiBase: 'https://b',
+			model: 'm2',
+			providerId: 'acme',
+			contextLengthPreset: 'custom',
+			chatModelMaxTokens: 8_000,
+		});
+		const view = readProfileWindow(
+			s as never,
+			s.chatProfiles[1]!,
+			catalogOf('acme', 'm2', 1_048_576),
+		);
+		expect(view.tokens).toBe(8_000);
+		expect(view.limit).toBe(1_048_576);
+	});
+
+	it('断网无名单 - 只返回用户值，不给上限提示', () => {
+		const s = base();
+		const view = readProfileWindow(s as never, s.chatProfiles[0]!, null);
+		expect(view).toEqual({ tokens: 256_000 });
 	});
 });
 

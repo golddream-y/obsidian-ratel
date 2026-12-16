@@ -28,6 +28,8 @@ const PRIVILEGE_ESCALATION_KEYS = [
 	'hostAccessEnabled',
 	'chatProfiles',
 	'activeChatProfileId',
+	// 关键路径(S-CHAT-PROFILE-DELETE):密钥序号高水位只由插件内部维护,agent 不得改写
+	'chatKeySerialHighWater',
 	// 嵌套 key 形态同样拒绝
 	'toolPermissions.delete_note',
 	'promptOverrides.agent.base',
