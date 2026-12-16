@@ -407,7 +407,9 @@
   }
   .row-note .why { color: var(--text); }
 
-  /* 本轮改动 1：行内删除收成低对比图标，悬停 / 键盘聚焦才转危险色 */
+  /* 本轮改动 1 / 4：行内删除是低对比图标，且默认不显示（占位保留，避免行内跳动）；
+     行悬停或行内键盘聚焦时淡入为灰，图标自身悬停/聚焦才转危险色。
+     隐藏用 opacity + pointer-events，不用 display/visibility，Tab 顺序与 aria 标签都保留。 */
   .icon-btn {
     appearance: none;
     display: inline-flex;
@@ -421,22 +423,51 @@
     background: transparent;
     color: var(--text-faint);
     cursor: pointer;
-    transition: color 0.12s ease, background 0.12s ease;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
   }
   .icon-btn svg { width: 15px; height: 15px; display: block; }
-  .icon-btn:hover:not(:disabled),
-  .icon-btn.is-demo-hover:not(:disabled) {
+  .icon-btn:hover:not(:disabled) {
     color: var(--danger);
     background: var(--danger-soft);
   }
-  .icon-btn:focus-visible,
-  .icon-btn.is-demo-focus {
+  .icon-btn:focus-visible {
     color: var(--danger);
     background: var(--danger-soft);
     outline: 2px solid var(--danger);
     outline-offset: 1px;
   }
-  .icon-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+  .icon-btn:disabled { cursor: not-allowed; }
+
+  /* 出现时机：行悬停 / 行内任意子元素获得焦点 / 图标自己被键盘聚焦 */
+  .profile-row:hover .icon-btn,
+  .profile-row:focus-within .icon-btn,
+  .icon-btn:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .profile-row:hover .icon-btn:disabled,
+  .profile-row:focus-within .icon-btn:disabled {
+    opacity: 0.35;
+    pointer-events: none;
+  }
+
+  /* 触屏兜底：无悬停设备常显为 42% 灰（原型用工具条「触屏」开关模拟） */
+  body.touch .icon-btn:not(:disabled) { opacity: 0.42; pointer-events: auto; }
+
+  /* 静态截图用：模拟行悬停 / 行聚焦 / 图标自身悬停 */
+  .profile-row.is-demo-hover .icon-btn,
+  .profile-row.is-demo-focus .icon-btn { opacity: 1; pointer-events: auto; }
+  .profile-row.is-demo-hover .icon-btn:disabled,
+  .profile-row.is-demo-focus .icon-btn:disabled { opacity: 0.35; pointer-events: none; }
+  .icon-btn.is-demo-danger:not(:disabled) {
+    opacity: 1;
+    pointer-events: auto;
+    color: var(--danger);
+    background: var(--danger-soft);
+  }
+  .profile-row.is-demo-focus .row-main { outline: 2px solid var(--accent); outline-offset: 2px; }
 
   /* 本轮改动 2：详情页底部独立「危险操作」区，小号文字入口 */
   .danger-zone {
@@ -491,6 +522,16 @@
   .chg-list li { font-size: 12px; color: var(--text-muted); line-height: 1.55; }
   .chg-list .chg { margin-left: 0; margin-right: 5px; }
   .chg-list b { color: var(--text); font-weight: 600; }
+  .touch-note {
+    margin-top: 12px;
+    padding: 9px 10px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: var(--text-muted);
+  }
+  .touch-note b { display: block; margin-bottom: 3px; font-size: 11px; color: var(--text); }
 
   /* 按钮 */
   .btn {
@@ -739,6 +780,10 @@
           <button type="button" data-val="keep" aria-pressed="false">不设为当前</button>
         </div>
       </div>
+      <label class="ctl" style="cursor:pointer" title="模拟无悬停设备：列表删除图标常显为 42% 灰">
+        <input type="checkbox" id="touchToggle">
+        触屏（无悬停）<span class="chg" title="本轮改动 5：触屏无悬停时删除图标常显">改5</span>
+      </label>
       <label class="ctl" style="cursor:pointer">
         <input type="checkbox" id="failToggle">
         模拟落盘失败
@@ -781,11 +826,19 @@
   <!-- 右：当前场景 + 五个待定项 -->
   <aside class="pw-notes" aria-label="设计说明与待定项">
     <div class="notes-block">
-      <div class="panel-label">本轮改动 · 入口收敛</div>
+      <div class="panel-label">本轮改动 · 入口再收敛</div>
       <ul class="chg-list">
         <li>
+          <span class="chg">改4</span><b>列表删除图标默认不显示。</b>
+          行悬停或行内键盘聚焦才淡入，出现时仍是灰（text-faint）；图标自身悬停/聚焦才转危险色 + 淡红底。<b>本轮新改</b>
+        </li>
+        <li>
+          <span class="chg">改5</span><b>触屏兜底：无悬停设备常显 42% 灰。</b>
+          工具条「触屏（无悬停）」可模拟。原因见下方「触屏说明」。<b>本轮新改</b>
+        </li>
+        <li>
           <span class="chg">改1</span><b>列表行删除：文字按钮 → 低对比图标。</b>
-          默认与行内次要文字同灰，无边框无底色；悬停或键盘聚焦才转危险色并给淡红底，图标位置仍在查看旁边。
+          26px 图标，位置在「查看」右侧；席位一直保留，图标出现时行内不跳动。
         </li>
         <li>
           <span class="chg">改2</span><b>详情页删除：移出「配置操作」。</b>
@@ -793,15 +846,17 @@
         </li>
         <li>
           <span class="chg">改3</span><b>复制配置与删除不再同排。</b>
-          「配置操作」只留复制，权重不变，避免两套操作挤在同一行。
+          「配置操作」只留复制，权重不变。
         </li>
         <li>
           <b>未改：</b>二次确认（含「删除后切换到 Y」与默认焦点）、8 秒撤销、落盘失败回滚、唯一一套禁用、目标套未配置警示，状态机与文案均未动。
         </li>
-        <li>
-          <b>备选：</b>列表行改「更多 ⋯」菜单。多一次点击、要处理浮层定位与移动端，暂未采用；如需更克制可再评估。
-        </li>
       </ul>
+      <div class="touch-note">
+        <b>触屏说明（需你定）</b>
+        隐藏用 opacity + pointer-events，不用 display:none：Tab 顺序、aria-label、读屏可达都不变，键盘聚焦时 `:focus-within` / `:focus-visible` 会让图标出现。
+        但触屏上「点行 = 进详情」，行聚焦几乎触发不到，只靠行聚焦会让人找不到删除入口。所以原型额外给了常显兜底（改5），也可改成「行内长按 / 右侧 ⋯」。
+      </div>
     </div>
     <div class="notes-block">
       <div class="panel-label">当前场景</div>
@@ -889,6 +944,8 @@ const S = {
   pendingUndo: null,        // { profile, index, wasActive, targetId }
   demoFocusId: null,
   demoHoverId: null,
+  demoIconHoverId: null,
+  touch: false,
   header: null,             // { model, from, note }
   flashId: null,
   returnFocus: null,        // { action: 'delete'|'detail-delete', id }
@@ -909,14 +966,15 @@ const SCENARIOS = [
     setup() {
       S.profiles = canon();
       S.activeId = 'p1';
-      S.demoFocusId = 'p2';
-      S.demoHoverId = 'p3';
+      S.demoHoverId = 'p2';
+      S.demoIconHoverId = 'p3';
+      S.demoFocusId = 'p4';
     },
     points: [
-      '每行操作区：查看（进二级页）+ 低对比垃圾桶图标；图标默认与行内次要文字同灰，不抢行名。',
-      '悬停或键盘聚焦才转危险色并加淡红底；本图第二行是焦点态，第三行是悬停态。',
+      '默认：行内只有「查看」，删除图标不显示（占位保留，行内不会跳动、不会误触）。',
+      '行悬停 → 图标淡入为灰（第二行）；鼠标移到图标上 → 转危险色 + 淡红底（第三行）。',
+      '键盘：Tab 依次到行名、查看、删除图标；行内任一元素聚焦时图标出现（第四行是行聚焦演示），图标自身聚焦时转危险色并给危险色焦点环。',
       '仍是一步直达删除，不做隐藏手势；当前套「当前」标记与行底色不变。',
-      '键盘：Tab 依次到行名、查看、删除图标，Enter / 空格触发；焦点环用危险色。',
     ],
   },
   {
@@ -924,11 +982,12 @@ const SCENARIOS = [
     setup() {
       S.profiles = clone([P.p1]);
       S.activeId = 'p1';
+      S.demoHoverId = 'p1';
     },
     points: [
-      '只剩一套时删除图标禁用：保持灰、不可点，行下补原因并用 aria-describedby 关联。',
-      '禁用态不转危险色，避免「看起来能点」；title 与行下说明给出同一句原因。',
-      '唯一一套若是未配置的空套，说明文案相同：仍然不允许删。',
+      '默认行内同样不显示删除图标；这里是行悬停 / 行聚焦后才出现的禁用态。',
+      '唯一一套时图标禁用：保持灰、不可点、不转危险色，行下补原因并用 aria-describedby 关联。',
+      '键盘：行内聚焦即能看到它；禁用按钮本身不进 Tab 序列，原因靠行下说明与 aria-describedby。',
     ],
   },
   {
@@ -1188,11 +1247,12 @@ function renderListPage() {
   const only = S.profiles.length === 1;
   const rows = S.profiles.map((p) => {
     const current = p.id === S.activeId;
-    const focusDelete = S.demoFocusId === p.id;
-    const hoverDelete = S.demoHoverId === p.id;
+    const focusRow = !S.touch && S.demoFocusId === p.id;
+    const hoverRow = !S.touch && S.demoHoverId === p.id;
+    const dangerIcon = !S.touch && S.demoIconHoverId === p.id;
     const flash = S.flashId === p.id;
     return `
-      <div class="profile-row${current ? ' is-current' : ''}"
+      <div class="profile-row${current ? ' is-current' : ''}${hoverRow ? ' is-demo-hover' : ''}${focusRow ? ' is-demo-focus' : ''}"
            data-row-id="${p.id}">
         <button class="row-main" type="button" data-open-id="${p.id}"
           aria-label="查看「${p.name}」${current ? '，当前使用中' : ''}">
@@ -1201,13 +1261,12 @@ function renderListPage() {
         </button>
         <div class="row-actions">
           <button class="btn" type="button" data-open-id="${p.id}">查看</button>
-          <button class="icon-btn${focusDelete ? ' is-demo-focus' : ''}${hoverDelete ? ' is-demo-hover' : ''}"
+          <button class="icon-btn${dangerIcon ? ' is-demo-danger' : ''}"
             type="button"
             data-delete-id="${p.id}"
             title="${only ? '唯一一套配置不能删除' : `删除「${p.name}」`}"
             ${only ? 'disabled aria-describedby="only-hint"' : ''}
             aria-label="删除「${p.name}」">${trashIcon}</button>
-          ${S.scenario === 'list-default' && p.id === 'p1' ? chg(1, '列表删除改成低对比图标，悬停/聚焦才转危险色') : ''}
         </div>
       </div>
       ${only ? `<div class="row-note" id="only-hint">
@@ -1217,7 +1276,8 @@ function renderListPage() {
   }).join('');
 
   return `
-    <h2 class="group-heading">已保存的配置</h2>
+    <h2 class="group-heading">已保存的配置${S.scenario === 'list-default' || S.scenario === 'list-single'
+      ? chg(4, '删除图标默认隐藏，行悬停或行内键盘聚焦才淡入') : ''}</h2>
     ${renderBanner()}
     <div class="setting-items" role="list" aria-label="已保存的配置">${rows}</div>
     <button class="add-item" type="button">＋ 新建配置</button>
@@ -1656,6 +1716,11 @@ document.getElementById('failToggle').addEventListener('change', (ev) => {
   S.failSave = ev.target.checked;
 });
 
+document.getElementById('touchToggle').addEventListener('change', (ev) => {
+  S.touch = ev.target.checked;
+  document.body.classList.toggle('touch', S.touch);
+});
+
 document.getElementById('resetBtn').addEventListener('click', () => {
   applyScenario(S.scenario);
 });
@@ -1676,6 +1741,7 @@ function resetState() {
   S.header = null;
   S.demoFocusId = null;
   S.demoHoverId = null;
+  S.demoIconHoverId = null;
   S.flashId = null;
   S.returnFocus = null;
   S.failSave = false;
@@ -1706,6 +1772,13 @@ function boot() {
 
   const undo = params.get('undo');
   if (undo === 'keep' || undo === 'restore') S.undoMode = undo;
+
+  S.touch = params.get('touch') === '1';
+  if (S.touch) {
+    document.body.classList.add('touch');
+    const t = document.getElementById('touchToggle');
+    if (t) t.checked = true;
+  }
 
   document.querySelectorAll('[data-ctl="theme"] button')
     .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.val === S.theme)));
