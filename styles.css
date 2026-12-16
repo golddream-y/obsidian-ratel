@@ -152,6 +152,92 @@
 	margin-top: 2px;
 }
 
+/* ==================== 对话配置删除（S-CHAT-PROFILE-DELETE） ==================== */
+.ratel-chat-profile-row {
+	cursor: pointer;
+}
+/* 整行是一个可聚焦按钮：键盘 Tab 落到行上，回车进详情。 */
+.ratel-chat-profile-row:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: -2px;
+	border-radius: var(--radius-s);
+}
+.ratel-chat-profile-row .setting-item-control {
+	gap: 2px;
+}
+.ratel-chat-profile-active {
+	margin-left: 6px;
+	color: var(--text-accent);
+	font-size: var(--font-ui-smaller);
+}
+/* 行尾 › 只提示「可点」，弱化到不抢名称与模型的视线。 */
+.ratel-chat-profile-chevron {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	color: var(--text-faint);
+}
+.ratel-chat-profile-chevron svg {
+	width: 16px;
+	height: 16px;
+}
+/* 行尾「⋯」：隐藏时保留席位、不接收指针；行悬停或行内有焦点时淡入。 */
+.ratel-chat-profile-row .extra-setting-button.ratel-chat-profile-more {
+	opacity: 0;
+	pointer-events: none;
+	color: var(--text-faint);
+	transition: opacity 120ms ease, color 120ms ease;
+}
+.ratel-chat-profile-row:hover .ratel-chat-profile-more,
+.ratel-chat-profile-row:focus-within .ratel-chat-profile-more {
+	opacity: 1;
+	pointer-events: auto;
+}
+.ratel-chat-profile-row .ratel-chat-profile-more:hover,
+.ratel-chat-profile-row .ratel-chat-profile-more:focus-visible {
+	color: var(--text-normal);
+}
+/* 详情页底部危险区：小号文字入口 + 11px 说明。 */
+.ratel-chat-profile-danger-heading .setting-item-name {
+	color: var(--text-error);
+	font-size: var(--font-ui-small);
+}
+.ratel-chat-profile-danger .setting-item-info {
+	display: none;
+}
+.ratel-chat-profile-danger .ratel-chat-profile-danger-link {
+	font-size: var(--font-ui-small);
+}
+.ratel-chat-profile-danger-note .setting-item-name {
+	display: none;
+}
+.ratel-chat-profile-danger-note .setting-item-control {
+	display: none;
+}
+.ratel-chat-profile-danger-note .setting-item-description {
+	font-size: 11px;
+	line-height: 1.5;
+}
+/* 只给读屏存在的文字：可见文案保持简短，配置名仍能被读出来。 */
+.ratel-sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	margin: -1px;
+	padding: 0;
+	overflow: hidden;
+	clip: rect(0 0 0 0);
+	white-space: nowrap;
+	border: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+	.ratel-chat-profile-row .extra-setting-button.ratel-chat-profile-more {
+		transition: none;
+	}
+}
+
 /* ==================== 钥匙串 checklist ==================== */
 .ratel-secret-checklist {
 	margin: 0.25em 0 0;

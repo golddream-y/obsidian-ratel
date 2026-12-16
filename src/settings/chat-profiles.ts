@@ -88,6 +88,7 @@ export function normalizeChatProfiles(
 	if (raw?.chatProfiles != null && Array.isArray(raw.chatProfiles)) {
 		migrateChatProviderIds(settings);
 		assignChatKeySerials(settings.chatProfiles ?? []);
+		syncChatKeySerialHighWater(settings);
 		return;
 	}
 	const profile: ChatProfile = {
@@ -119,13 +120,18 @@ export function migrateChatProviderIds(settings: RatelVaultSettings): void {
 /**
  * 同一供应商下下一个没用过的序号。
  *
+ * 关键路径(S-CHAT-PROFILE-DELETE):起点同时受高水位约束。删除一套后原序号不会被回收,
+ * 否则新配置会落到被删配置的钥匙串槽位上,读到残留密钥。
+ *
  * @param profiles - 已有配置
  * @param providerId - 供应商 id
+ * @param highWater - 每个供应商已发放过的最大序号;缺省时只按当前占用分配
  * @returns 从 1 起的序号
  */
 export function nextChatKeySerial(
 	profiles: Array<{ providerId?: string; keySerial?: number }>,
 	providerId: string,
+	highWater?: Record<string, number>,
 ): number {
 	const slug = providerSecretSlug(providerId);
 	const used = new Set(
@@ -134,9 +140,44 @@ export function nextChatKeySerial(
 			.map((profile) => profile.keySerial)
 			.filter((serial): serial is number => typeof serial === 'number' && serial > 0),
 	);
-	let n = 1;
+	const issued = highWater?.[slug];
+	let n = Math.max(typeof issued === 'number' && issued > 0 ? issued : 0, 0) + 1;
 	while (used.has(n)) n += 1;
 	return n;
+}
+
+/** 读取密钥序号高水位;旧 data.json 没有该字段时按空对象处理。 */
+export function chatKeySerialHighWater(settings: RatelVaultSettings): Record<string, number> {
+	if (!settings.chatKeySerialHighWater) settings.chatKeySerialHighWater = {};
+	return settings.chatKeySerialHighWater;
+}
+
+/**
+ * 把这一套的序号记进高水位。只抬不降。
+ *
+ * @param settings - 插件设置
+ * @param profile - 刚分配到序号的配置
+ */
+export function bumpChatKeySerialHighWater(
+	settings: RatelVaultSettings,
+	profile: { providerId?: string; keySerial?: number },
+): void {
+	const serial = profile.keySerial;
+	if (typeof serial !== 'number' || serial <= 0) return;
+	const slug = providerSecretSlug(profile.providerId || 'custom');
+	const highWater = chatKeySerialHighWater(settings);
+	if ((highWater[slug] ?? 0) < serial) highWater[slug] = serial;
+}
+
+/**
+ * 加载时用现有配置把高水位抬到实际最大值。旧库没有高水位字段时不会退化成从 1 重发。
+ *
+ * @param settings - 已合并的设置
+ */
+export function syncChatKeySerialHighWater(settings: RatelVaultSettings): void {
+	for (const profile of settings.chatProfiles ?? []) {
+		bumpChatKeySerialHighWater(settings, profile);
+	}
 }
 
 /**
@@ -188,10 +229,15 @@ export function createChatProfile(settings: RatelVaultSettings, name: string): C
 		providerId: LOCAL_PROVIDER_CUSTOM,
 		// 未选模型时只给最小手动窗口，选模型后再按名单填写。
 		contextLengthPreset: 'custom', chatModelMaxTokens: CUSTOM_TOKEN_MIN,
-		keySerial: nextChatKeySerial(settings.chatProfiles, LOCAL_PROVIDER_CUSTOM),
+		keySerial: nextChatKeySerial(
+			settings.chatProfiles,
+			LOCAL_PROVIDER_CUSTOM,
+			settings.chatKeySerialHighWater,
+		),
 		allowLegacyKeyFallback: false,
 	};
 	settings.chatProfiles = [...settings.chatProfiles, profile];
+	bumpChatKeySerialHighWater(settings, profile);
 	return profile;
 }
 
@@ -209,18 +255,23 @@ export function copyChatProfile(settings: RatelVaultSettings, sourceId: string, 
 	if (!source) return undefined;
 	const profile: ChatProfile = {
 		...source, id: newChatProfileId(), name,
-		keySerial: nextChatKeySerial(settings.chatProfiles, source.providerId || LOCAL_PROVIDER_CUSTOM),
+		keySerial: nextChatKeySerial(
+			settings.chatProfiles,
+			source.providerId || LOCAL_PROVIDER_CUSTOM,
+			settings.chatKeySerialHighWater,
+		),
 		allowLegacyKeyFallback: false,
 	};
 	settings.chatProfiles = [...settings.chatProfiles, profile];
+	bumpChatKeySerialHighWater(settings, profile);
 	return profile;
 }
 
-/** 删除一套。当前这套拒绝删除。 */
+/**
+ * 从列表移除一套。是否允许删、删后切到哪套由 `planChatProfileDeletion` 判定；
+ * 这里只做数组操作，不碰当前 id 与全局字段。
+ */
 export function deleteChatProfile(settings: RatelVaultSettings, id: string): void {
-	if (settings.activeChatProfileId === id) {
-		throw new Error('不能删除正在使用的配置，请先切换到另一个');
-	}
 	settings.chatProfiles = settings.chatProfiles.filter((p) => p.id !== id);
 }
 
@@ -316,6 +367,43 @@ export async function syncChatWindow(
 		return { applied: false, skipped: false, changed };
 	}
 	return { applied: false, skipped: false, changed: false };
+}
+
+/** 窗口一行只读视图：用户保存的值与名单提示分开，渲染路径据此展示而不写设置。 */
+export interface ProfileWindowView {
+	/** 这一套实际保存的窗口 token 数 */
+	tokens: number;
+	/** 名单给出的窗口上限，仅作提示 */
+	limit?: number;
+	/** 名单给出的单次输出上限，仅作提示 */
+	output?: number;
+}
+
+/**
+ * 读窗口一行要展示的数字，只读名单，不写 settings 或 profile。
+ *
+ * 修复: 打开详情页曾调用 syncChatWindow 把名单值写进设置，默认 256k 因此被静默改成 1M；
+ * 渲染路径只读本函数，名单上限只作提示，用户值保持不变。
+ *
+ * @param settings - 插件设置；当前套以全局四字段为准
+ * @param profile - 正在查看的那一套
+ * @param catalog - 已加载名单；null 表示断网无名单
+ * @returns 用户保存的窗口；命中名单时附带上限与单次输出
+ */
+export function readProfileWindow(
+	settings: RatelVaultSettings,
+	profile: ChatProfile,
+	catalog: ModelsDevCatalog | null,
+): ProfileWindowView {
+	const active = settings.activeChatProfileId === profile.id;
+	const tokens = active ? settings.chatModelMaxTokens : profile.chatModelMaxTokens;
+	const providerId = profile.providerId || inferChatProvider(profile.apiBase);
+	const limits = catalog ? lookupCatalogLimits(catalog, providerId, profile.model) : undefined;
+	return {
+		tokens,
+		...(limits ? { limit: limits.context } : {}),
+		...(limits && limits.output > 0 ? { output: limits.output } : {}),
+	};
 }
 
 /**
@@ -428,7 +516,8 @@ export function ensureOwnKeySerial(settings: RatelVaultSettings, profile: ChatPr
 			.filter((serial): serial is number => typeof serial === 'number' && serial > 0),
 	);
 	if (profile.keySerial && profile.keySerial > 0 && !used.has(profile.keySerial)) return;
-	profile.keySerial = nextChatKeySerial(others, providerId);
+	profile.keySerial = nextChatKeySerial(others, providerId, settings.chatKeySerialHighWater);
+	bumpChatKeySerialHighWater(settings, profile);
 }
 
 /**
