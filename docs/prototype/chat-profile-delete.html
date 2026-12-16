@@ -304,6 +304,8 @@
     padding: 20px 24px 24px;
     overflow: auto;
   }
+  /* 二级页字段多一行密钥小字，给 Modal 多留一点高度 */
+  .is-detail-page .obs-modal { height: min(760px, calc(100vh - 90px)); }
 
   /* 二级页 */
   .page-head {
@@ -471,8 +473,8 @@
 
   /* 本轮改动 2：详情页底部独立「危险操作」区，小号文字入口 */
   .danger-zone {
-    margin-top: 24px;
-    padding-top: 14px;
+    margin-top: 18px;
+    padding-top: 12px;
     border-top: 1px solid var(--border);
   }
   .danger-zone-head {
@@ -500,6 +502,14 @@
   }
   .danger-link:hover { text-decoration: underline; }
   .danger-link:focus-visible { outline: 2px solid var(--danger); outline-offset: 2px; }
+  .danger-help {
+    margin: 9px 0 0;
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--text-faint);
+    max-width: 62ch;
+  }
+  .danger-help .mono { font-size: 10.5px; }
 
   /* 改动标记：与黄色待定项图钉区分 */
   .chg {
@@ -641,16 +651,12 @@
     line-height: 1.6;
   }
   .confirm-extra.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+  .confirm-extra .warn-line { margin-top: 4px; font-size: 11.5px; color: var(--warn); }
   .confirm-actions {
     display: flex;
     justify-content: flex-end;
     gap: 8px;
     margin-top: 18px;
-  }
-  .confirm-hint {
-    margin: 12px 0 0;
-    font-size: 11px;
-    color: var(--text-faint);
   }
 
   /* ── Notice ─────────────────────────────────────────────────── */
@@ -826,30 +832,34 @@
   <!-- 右：当前场景 + 五个待定项 -->
   <aside class="pw-notes" aria-label="设计说明与待定项">
     <div class="notes-block">
-      <div class="panel-label">本轮改动 · 入口再收敛</div>
+      <div class="panel-label">本轮改动 · 弹窗文案收口</div>
       <ul class="chg-list">
         <li>
-          <span class="chg">改4</span><b>列表删除图标默认不显示。</b>
-          行悬停或行内键盘聚焦才淡入，出现时仍是灰（text-faint）；图标自身悬停/聚焦才转危险色 + 淡红底。<b>本轮新改</b>
+          <span class="chg">改6</span><b>确认弹窗只留必要信息。</b>
+          正文一句「配置与相关设置会一起移除，8 秒内可撤销」；只有删当前套才多一行「删除后将切换到「Y」」；非当前套不再写「当前套不会改变」。<b>本轮新改</b>
         </li>
         <li>
-          <span class="chg">改5</span><b>触屏兜底：无悬停设备常显 42% 灰。</b>
-          工具条「触屏（无悬停）」可模拟。原因见下方「触屏说明」。<b>本轮新改</b>
+          <span class="chg">改7</span><b>密钥残留说明移出弹窗。</b>
+          改到详情页「危险操作」入口下方 11px 小字（见 09）。<b>本轮新改</b>
         </li>
         <li>
-          <span class="chg">改1</span><b>列表行删除：文字按钮 → 低对比图标。</b>
-          26px 图标，位置在「查看」右侧；席位一直保留，图标出现时行内不跳动。
+          <span class="chg">改8</span><b>标注不进界面。</b>
+          「Esc 取消 · 默认焦点在取消」与①–⑤编号已从弹窗删除，只保留在右侧「当前场景」说明里；按钮、焦点与 Esc 行为未变。<b>本轮新改</b>
         </li>
         <li>
-          <span class="chg">改2</span><b>详情页删除：移出「配置操作」。</b>
-          改为页面底部独立「危险操作」区：小号文字入口、无填充无边框，默认就是危险色但只有 12px。
+          <span class="chg">改4</span><b>列表删除图标默认不显示（上一轮）。</b>
+          行悬停或行内键盘聚焦才淡入，仍是灰；图标自身悬停/聚焦才转危险色。
         </li>
         <li>
-          <span class="chg">改3</span><b>复制配置与删除不再同排。</b>
-          「配置操作」只留复制，权重不变。
+          <span class="chg">改5</span><b>触屏兜底（上一轮）。</b>
+          无悬停设备常显 42% 灰；工具条「触屏（无悬停）」可模拟，风险见下方触屏说明。
         </li>
         <li>
-          <b>未改：</b>二次确认（含「删除后切换到 Y」与默认焦点）、8 秒撤销、落盘失败回滚、唯一一套禁用、目标套未配置警示，状态机与文案均未动。
+          <span class="chg">改1–3</span><b>入口形态（首轮）。</b>
+          行内低对比图标、详情页底部独立危险区、复制与删除分开。
+        </li>
+        <li>
+          <b>未改：</b>二次确认的按钮与顺序（取消默认焦点、危险主按钮、删当前套时为「删除并切换」）、8 秒撤销、落盘失败回滚、唯一一套禁用、目标套未配置警示。
         </li>
       </ul>
       <div class="touch-note">
@@ -998,9 +1008,9 @@ const SCENARIOS = [
       buildConfirm('p2', 'list');
     },
     points: [
-      '标题带配置名，正文说明会影响什么；删除是危险主按钮，取消是默认焦点。',
-      'Esc 关闭等同于取消，焦点回到触发删除的那一行按钮。',
-      '当前套没被选中时，弹窗不出现「删除后切换」的行。',
+      '标题「删除「X」？」，正文只有一句：配置与相关设置会一起移除，8 秒内可撤销。',
+      '非当前套不再写「当前套不会改变」，也不出现「删除后切换」行和密钥说明。',
+      '标注（不画进界面）：Esc 等同取消，默认焦点在「取消」，取消后焦点回到触发删除的那一行。',
     ],
   },
   {
@@ -1011,9 +1021,9 @@ const SCENARIOS = [
       buildConfirm('p1', 'list');
     },
     points: [
-      '额外一行写明「删除后切换到「复杂文案」」，避免用户删完才发现对话换了模型。',
+      '只有删当前套才多一行「删除后将切换到「复杂文案」」，不再解释模型细节。<span class="pin" title="待定项 4" aria-label="待定项 4">4</span>',
       '目标套按列表顺序取下一套；这里是已配置的那套，所以只给切换结果，不报警。',
-      '危险主按钮仍是「删除并切换」，动词写清后果。',
+      '危险主按钮仍是「删除并切换」，动词写清后果；密钥说明不在这里，移到详情页危险区下方小字。',
     ],
   },
   {
@@ -1175,7 +1185,7 @@ const SCENARIOS = [
     points: [
       '删除从「配置操作」移到底部独立「危险操作」区；复制配置独占上方一块，两者不再同排。',
       '入口是小号文字（12px）、无填充无边框，默认危险色；悬停加下划线，聚焦给危险色描边。',
-      '危险区用一条分隔线 + 小标题标出，说明放在入口上方，键盘顺序在复制之后。',
+      '密钥说明从确认弹窗移到这里：入口下方 11px 小字，说明只请求移除条目、钥匙串可能仍有副本。',
       '删除确认后回到列表（而不是留在已失效的详情页），并在列表给撤销。',
     ],
   },
@@ -1338,15 +1348,17 @@ function renderDetailPage() {
     </div>
     <div class="danger-zone">
       <div class="danger-zone-head">危险操作${S.scenario === 'detail' ? chg(2, '详情页删除移到底部独立危险操作区，改成小号文字入口') : ''}</div>
-      <p class="danger-zone-desc">
-        删除后回到列表，地址、模型和窗口设置一起删除。本插件保存的密钥条目会请求移除，
-        但钥匙串里可能仍有副本。${pin(5)}
-      </p>
+      <p class="danger-zone-desc">删除后回到列表，地址、模型和窗口设置会一起移除。</p>
       <button class="danger-link" type="button" data-action="detail-delete">删除此配置</button>
+      <p class="danger-help">
+        本插件保存的密钥条目${p.keyName ? `（<span class="mono">${p.keyName}</span>）` : ''}会请求移除；
+        系统钥匙串里可能仍有副本，需要在钥匙串里自行确认。${pin(5)}
+      </p>
     </div>`;
 }
 
 function renderContent() {
+  document.body.classList.toggle('is-detail-page', S.page === 'detail');
   contentEl.innerHTML = S.page === 'detail' ? renderDetailPage() : renderListPage();
 }
 
@@ -1383,26 +1395,20 @@ function renderConfirm() {
 
   const extra = target ? `
     <div class="confirm-extra${targetEmpty ? ' warn' : ''}">
-      <div>删除后将切换到「<b>${target.name}</b>」<span style="color:var(--text-muted)">（列表里相邻的下一套）</span>${pin(4)}</div>
-      <div style="margin-top:4px;color:${targetEmpty ? 'var(--warn)' : 'var(--text-muted)'};font-size:11.5px">
-        ${targetEmpty
-          ? '「' + target.name + '」还没有配置模型，切换后对话可能无法发送。'
-          : '当前对话会立即改用这套配置的模型：' + target.model}
-      </div>
+      <div>删除后将切换到「<b>${target.name}</b>」</div>
+      ${targetEmpty ? `<div class="warn-line">「${target.name}」还没有配置模型，切换后对话可能无法发送。</div>` : ''}
     </div>` : '';
 
   modalLayer.innerHTML = `
     <div class="overlay" data-role="overlay">
       <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmDesc">
         <h3 id="confirmTitle">删除「${p.name}」？</h3>
-        <p id="confirmDesc">这套配置会从列表移除，地址、模型和窗口设置一起删除。${c.wasActive ? '' : '当前套不会改变。'}</p>
-        <p style="font-size:11.5px">本插件保存的密钥条目 <span class="mono">${p.keyName || '—'}</span> 会请求移除；系统钥匙串里可能仍有副本。${pin(5)}</p>
+        <p id="confirmDesc">配置与相关设置会一起移除，8 秒内可撤销。</p>
         ${extra}
         <div class="confirm-actions">
           <button class="btn" type="button" data-action="cancel" id="confirmCancel">取消</button>
           <button class="btn mod-destructive" type="button" data-action="confirm" id="confirmOk">${target ? '删除并切换' : '删除'}</button>
         </div>
-        <p class="confirm-hint">Esc 取消 · 默认焦点在「取消」</p>
       </div>
     </div>`;
 }
