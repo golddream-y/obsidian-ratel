@@ -126,16 +126,19 @@ describe('新建与复制配置', () => {
 });
 
 describe('deleteChatProfile', () => {
-	it('删除当前这套 - 拒绝', () => {
-		const s = base();
-		expect(() => deleteChatProfile(s as never, 'p1')).toThrow();
-	});
-
 	it('删除非当前套 - 从列表移除', () => {
 		const s = base();
 		s.chatProfiles.push({ id: 'p2', name: 'B', apiBase: 'https://b', model: 'm2', contextLengthPreset: '128k', chatModelMaxTokens: 128_000 });
 		deleteChatProfile(s as never, 'p2');
 		expect(s.chatProfiles.map((p) => p.id)).toEqual(['p1']);
+	});
+
+	it('删除当前套 - 只做数组移除 - 是否允许与切到哪套由删除计划判定', () => {
+		const s = base();
+		// 关键路径(S-CHAT-PROFILE-DELETE):这层不再抛错;先切相邻套由 planChatProfileDeletion 与编排负责。
+		deleteChatProfile(s as never, 'p1');
+		expect(s.chatProfiles).toHaveLength(0);
+		expect(s.activeChatProfileId).toBe('p1');
 	});
 });
 

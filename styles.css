@@ -152,6 +152,100 @@
 	margin-top: 2px;
 }
 
+/* ==================== 对话配置删除（S-CHAT-PROFILE-DELETE） ==================== */
+.ratel-chat-profile-row {
+	cursor: pointer;
+}
+/* 名称区是一个按钮：整列可点，键盘 Tab 有明确落点。 */
+.ratel-chat-profile-open {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 2px;
+	width: 100%;
+	margin: 0;
+	padding: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: inherit;
+	font: inherit;
+	text-align: left;
+	cursor: pointer;
+}
+.ratel-chat-profile-open:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 2px;
+	border-radius: var(--radius-s);
+}
+.ratel-chat-profile-open .setting-item-name,
+.ratel-chat-profile-open .setting-item-description {
+	padding: 0;
+	line-height: 1.4;
+}
+.ratel-chat-profile-active {
+	margin-left: 6px;
+	color: var(--text-accent);
+	font-size: var(--font-ui-smaller);
+}
+/* 行尾「⋯」：隐藏时保留席位、不接收指针；行悬停或行内有焦点时淡入。 */
+.ratel-chat-profile-row .extra-setting-button.ratel-chat-profile-more {
+	opacity: 0;
+	pointer-events: none;
+	color: var(--text-faint);
+	transition: opacity 120ms ease, color 120ms ease;
+}
+.ratel-chat-profile-row:hover .ratel-chat-profile-more,
+.ratel-chat-profile-row:focus-within .ratel-chat-profile-more {
+	opacity: 1;
+	pointer-events: auto;
+}
+.ratel-chat-profile-row .ratel-chat-profile-more:hover,
+.ratel-chat-profile-row .ratel-chat-profile-more:focus-visible {
+	color: var(--text-normal);
+}
+/* 详情页底部危险区：小号文字入口 + 11px 说明。 */
+.ratel-chat-profile-danger-heading .setting-item-name {
+	color: var(--text-error);
+	font-size: var(--font-ui-small);
+}
+.ratel-chat-profile-danger .setting-item-info {
+	display: none;
+}
+.ratel-chat-profile-danger .ratel-chat-profile-danger-link {
+	font-size: var(--font-ui-small);
+}
+.ratel-chat-profile-danger-note .setting-item-name {
+	display: none;
+}
+.ratel-chat-profile-danger-note .setting-item-control {
+	display: none;
+}
+.ratel-chat-profile-danger-note .setting-item-description {
+	font-size: 11px;
+	line-height: 1.5;
+}
+/* 删除提示里的撤销按钮。 */
+.ratel-notice-action {
+	margin-left: 10px;
+	padding: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+	color: var(--text-accent);
+	font-size: inherit;
+	font-weight: 600;
+	cursor: pointer;
+}
+.ratel-notice-action:hover {
+	text-decoration: underline;
+}
+@media (prefers-reduced-motion: reduce) {
+	.ratel-chat-profile-row .extra-setting-button.ratel-chat-profile-more {
+		transition: none;
+	}
+}
+
 /* ==================== 钥匙串 checklist ==================== */
 .ratel-secret-checklist {
 	margin: 0.25em 0 0;

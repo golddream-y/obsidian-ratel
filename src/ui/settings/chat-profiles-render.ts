@@ -23,7 +23,6 @@ import {
 } from "../../settings/chat-headers";
 import {
 	assignStoredProfileProvider,
-	deleteChatProfile,
 	inferChatProvider,
 	projectProfileToSettings,
 	createChatProfile,
@@ -32,6 +31,9 @@ import {
 	writeStoredProfileModel,
 	writeStoredProfileWindow,
 } from "../../settings/chat-profiles";
+import { planChatProfileDeletion } from "../../settings/chat-profile-delete";
+import { requestChatProfileDelete } from "./chat-profile-delete-actions";
+import { renderChatProfileRow } from "./chat-profile-row";
 import { activateChatProfile } from "../chat/activate-chat-profile";
 import {
 	CATALOG_MODEL_HAND,
@@ -48,7 +50,6 @@ import {
 } from "../../settings/model-catalog";
 import { applySettingValue } from "../../settings/settings-apply";
 import {
-	deleteChatProfileSecret,
 	readChatProfileSecret,
 	requiresChatApiKey,
 	resolveChatApiKey,
@@ -182,7 +183,11 @@ async function commitProfileModel(
 }
 
 /**
- * 已保存配置列表。点一行进入这一套的二级页。加号新建空配置，复制入口放在具体配置页。
+ * 已保存配置列表。点行进入这一套的二级页。加号新建空配置，复制入口放在具体配置页。
+ *
+ * 关键路径(S-CHAT-PROFILE-DELETE):不再用框架的 `onDelete` —— 它在每行放常驻删除按钮,
+ * 还绑 Delete/Backspace 直达删除,既不符合「低频、要确认」的交互,也绕过了撤销。
+ * 行改为 render:名称仍是进详情的入口,行尾「⋯」菜单里才是删除。
  */
 export function buildChatProfileList(
 	app: App,
@@ -221,34 +226,21 @@ export function buildChatProfileList(
 				).open();
 			},
 		},
-		onDelete: (index) => {
-			const profile = plugin.settings.chatProfiles[index];
-			if (!profile) return;
-			try {
-				deleteChatProfile(plugin.settings, profile.id);
-			} catch {
-				new Notice(
-					tNow("settings.chatProfiles.deleteActiveBlocked"),
-					5000,
-				);
-				void plugin.saveSettings();
-				return;
-			}
-			deleteChatProfileSecret(app, profile.id, profile);
-			void plugin.saveSettings();
-			new Notice(
-				tNow("settings.chatProfiles.deleted", { name: profile.name }),
-				3000,
-			);
-		},
 		items: profiles.map((profile) => ({
-			type: "page" as const,
 			name: profile.name,
 			desc: profile.model || tNow("settings.chatProfiles.unconfigured"),
-			...(profile.id === plugin.settings.activeChatProfileId
-				? { displayValue: tNow("settings.chatProfiles.activeMark") }
-				: {}),
-			page: () => new ChatProfileSettingPage(app, plugin, profile.id),
+			render: (setting) =>
+				renderChatProfileRow(plugin, profile, setting, {
+					onOpen: () => {
+						if (openProfilePage(app, plugin, profile.id)) return;
+						new Notice(
+							tNow("settings.chatProfiles.openUnavailable"),
+							5000,
+						);
+					},
+					onDelete: () =>
+						requestChatProfileDelete(app, plugin, profile.id),
+				}),
 		})),
 	};
 }
@@ -342,6 +334,8 @@ export class ChatProfileSettingPage extends SettingPage {
 				const root = this.plugin.settingTab?.containerEl;
 				if (root) this.writeListRow(root);
 			},
+			// 删除成功后这一套已经不存在，直接退回列表；hide() 会重画列表行。
+			() => this.hide(),
 		);
 	}
 
@@ -434,6 +428,8 @@ export class ChatProfileSettingPage extends SettingPage {
 
 /**
  * 渲染某一套的字段：名字、提供商、地址、密钥、模型、窗口。
+ *
+ * @param onDeleted - 删除成功后回到列表；由页面传入
  */
 function renderProfileDetail(
 	app: App,
@@ -442,6 +438,7 @@ function renderProfileDetail(
 	profile: ChatProfile,
 	onChooseProvider: () => void,
 	onLabelsChanged?: () => void,
+	onDeleted?: () => void,
 ): void {
 	const detail = root.createDiv({ cls: "ratel-chat-profile-detail" });
 
@@ -591,6 +588,54 @@ function renderProfileDetail(
 				).open();
 			});
 		});
+
+	renderDangerZone(app, plugin, detail, profile, onDeleted);
+}
+
+/**
+ * 详情页底部的「危险操作」区。
+ *
+ * 设计要点(S-CHAT-PROFILE-DELETE):入口与列表行「⋯」菜单走同一个确认弹窗;
+ * 只剩一套时禁用并说明,不提供「重置为空白配置」的替代路径;
+ * 说明文字只讲密钥可能残留,不承诺彻底清除。
+ */
+function renderDangerZone(
+	app: App,
+	plugin: RatelVaultPlugin,
+	detail: HTMLElement,
+	profile: ChatProfile,
+	onDeleted?: () => void,
+): void {
+	const plan = planChatProfileDeletion(plugin.settings, profile.id);
+	const heading = new Setting(detail).setName(
+		tNow("settings.chatProfiles.danger.heading"),
+	);
+	heading.setHeading();
+	heading.settingEl.addClass("ratel-chat-profile-danger-heading");
+
+	// 入口是文字按钮,不是常驻的大按钮;危险动作确认后才真正执行。
+	const actionRow = new Setting(detail);
+	actionRow.settingEl.addClass("ratel-chat-profile-danger");
+	actionRow.addButton((btn) => {
+		btn.setButtonText(tNow("settings.chatProfiles.danger.delete"));
+		btn.buttonEl.addClass("ratel-chat-profile-danger-link");
+		if (!plan.ok) {
+			btn.setDisabled(true);
+			return;
+		}
+		btn.setDestructive();
+		btn.onClick(() =>
+			requestChatProfileDelete(app, plugin, profile.id, { onDeleted }),
+		);
+	});
+
+	// 说明另起一行,11px 小字写在入口下方。
+	const noteRow = new Setting(detail).setDesc(
+		plan.ok
+			? tNow("settings.chatProfiles.danger.keyResidue")
+			: tNow("settings.chatProfiles.danger.onlyOne"),
+	);
+	noteRow.settingEl.addClass("ratel-chat-profile-danger-note");
 }
 
 /**
