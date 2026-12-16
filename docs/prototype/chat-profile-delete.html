@@ -455,29 +455,6 @@
     pointer-events: none;
   }
 
-  /* 触屏（无悬停）：不常显图标，改用行尾「⋯」菜单 */
-  body.touch .icon-btn { display: none; }
-  .row-more {
-    display: none;
-    appearance: none;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    padding: 0 0 6px;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--text-muted);
-    font-size: 16px;
-    line-height: 1;
-    cursor: pointer;
-  }
-  body.touch .row-more { display: inline-flex; }
-  .row-more:hover { background: var(--surface-3); }
-  .row-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-  .row-more[aria-expanded="true"] { background: var(--surface-3); color: var(--text); }
-
   /* 静态截图用：模拟行悬停 / 行聚焦 / 图标自身悬停 */
   .profile-row.is-demo-hover .icon-btn,
   .profile-row.is-demo-focus .icon-btn { opacity: 1; pointer-events: auto; }
@@ -552,16 +529,6 @@
   .chg-list li { font-size: 12px; color: var(--text-muted); line-height: 1.55; }
   .chg-list .chg { margin-left: 0; margin-right: 5px; }
   .chg-list b { color: var(--text); font-weight: 600; }
-  .touch-note {
-    margin-top: 12px;
-    padding: 9px 10px;
-    border: 1px dashed var(--border-strong);
-    border-radius: 6px;
-    font-size: 11.5px;
-    line-height: 1.6;
-    color: var(--text-muted);
-  }
-  .touch-note b { display: block; margin-bottom: 3px; font-size: 11px; color: var(--text); }
 
   /* 按钮 */
   .btn {
@@ -678,41 +645,6 @@
     gap: 8px;
     margin-top: 18px;
   }
-
-  /* 触屏「⋯」菜单（渲染到 body 层，避免被设置卡片裁切） */
-  .ctx-menu {
-    position: fixed;
-    z-index: 200;
-    min-width: 196px;
-    max-width: 260px;
-    padding: 4px;
-    background: var(--modal-bg);
-    border: 1px solid var(--border-strong);
-    border-radius: 8px;
-    box-shadow: var(--shadow);
-  }
-  .ctx-item {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    width: 100%;
-    padding: 8px 10px;
-    border: 0;
-    border-radius: 6px;
-    background: transparent;
-    color: var(--text);
-    font: inherit;
-    font-size: 12.5px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .ctx-item.danger { color: var(--danger); }
-  .ctx-item:hover,
-  .ctx-item:focus-visible { background: var(--danger-soft); outline: none; }
-  .ctx-item:focus-visible { outline: 2px solid var(--danger); outline-offset: -2px; }
-  .ctx-item[aria-disabled="true"] { color: var(--text-faint); cursor: not-allowed; }
-  .ctx-item[aria-disabled="true"]:hover { background: transparent; }
-  .ctx-note { font-size: 11px; color: var(--text-muted); }
 
   /* ── Notice ─────────────────────────────────────────────────── */
   .notice-layer {
@@ -841,10 +773,6 @@
           <button type="button" data-val="keep" aria-pressed="false">不设为当前</button>
         </div>
       </div>
-      <label class="ctl" style="cursor:pointer" title="模拟无悬停设备：列表删除图标常显为 42% 灰">
-        <input type="checkbox" id="touchToggle">
-        触屏（无悬停）<span class="chg" title="本轮改动 5：触屏无悬停时删除图标常显">改5</span>
-      </label>
       <label class="ctl" style="cursor:pointer">
         <input type="checkbox" id="failToggle">
         模拟落盘失败
@@ -890,27 +818,23 @@
       <div class="panel-label">本轮改动 · 弹窗文案收口</div>
       <ul class="chg-list">
         <li>
-          <span class="chg">改6</span><b>确认弹窗只留必要信息。</b>
+          <span class="chg">改5</span><b>确认弹窗只留必要信息。</b>
           正文一句「配置与相关设置会一起移除，8 秒内可撤销」；只有删当前套才多一行「删除后将切换到「Y」」；非当前套不再写「当前套不会改变」。<b>本轮新改</b>
         </li>
         <li>
-          <span class="chg">改7</span><b>密钥残留说明移出弹窗。</b>
+          <span class="chg">改6</span><b>密钥残留说明移出弹窗。</b>
           改到详情页「危险操作」入口下方 11px 小字（见 09）。<b>本轮新改</b>
         </li>
         <li>
-          <span class="chg">改8</span><b>标注不进界面。</b>
+          <span class="chg">改7</span><b>标注不进界面。</b>
           「Esc 取消 · 默认焦点在取消」与①–⑤编号已从弹窗删除，只保留在右侧「当前场景」说明里；按钮、焦点与 Esc 行为未变。<b>本轮新改</b>
         </li>
         <li>
-          <span class="chg">改4</span><b>列表删除图标默认不显示（上一轮）。</b>
+          <span class="chg">改4</span><b>列表删除图标默认不显示。</b>
           行悬停或行内键盘聚焦才淡入，仍是灰；图标自身悬停/聚焦才转危险色。
         </li>
         <li>
-          <span class="chg">改5</span><b>触屏兜底（上一轮）。</b>
-          无悬停设备常显 42% 灰；工具条「触屏（无悬停）」可模拟，风险见下方触屏说明。
-        </li>
-        <li>
-          <span class="chg">改1–3</span><b>入口形态（首轮）。</b>
+          <span class="chg">改1–3</span><b>入口形态。</b>
           行内低对比图标、详情页底部独立危险区、复制与删除分开。
         </li>
         <li>
