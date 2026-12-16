@@ -678,8 +678,8 @@
   .ctx-menu {
     position: fixed;
     z-index: 200;
-    min-width: 190px;
-    max-width: 260px;
+    min-width: 150px;
+    max-width: 240px;
     padding: 4px;
     background: var(--modal-bg);
     border: 1px solid var(--border-strong);
@@ -892,7 +892,7 @@
         </li>
         <li>
           <span class="chg">改4</span><b>列表行收成「整行 + ⋯」。</b>
-          去掉行内「查看」，整行点击进详情，行尾 › 提示可点击；「⋯」在 › 左侧，行悬停或键盘聚焦才出现，点它不触发进详情，菜单里放「删除「X」」。<b>本轮新改</b>
+          去掉行内「查看」，整行点击进详情，行尾 › 提示可点击；「⋯」在 › 左侧，行悬停或键盘聚焦才出现，点它不触发进详情，菜单里只写「删除」，aria-label 仍带配置名。<b>本轮新改</b>
         </li>
         <li>
           <span class="chg">改1–3</span><b>入口形态。</b>
@@ -1239,7 +1239,7 @@ const SCENARIOS = [
       S.menu = { id: 'p2' };
     },
     points: [
-      '菜单只有一个「删除「复杂文案」」项，带配置名与 aria-label；低频动作不占行内常驻位置。',
+      '菜单只有一个「删除」项，可见文字不带配置名；aria-label 仍是「删除「复杂文案」」供读屏。',
       '菜单贴着「⋯」按钮右下对齐，越界时自动上翻；点击外部、Esc、Tab 都关闭。',
       '键盘：Tab 到「⋯」→ Enter 打开并聚焦菜单项 → Esc 关闭并把焦点送回「⋯」。',
       '菜单里只放删除；后续如要加「复制配置 / 设为当前」，沿用同一个菜单，不回到行内堆按钮。',
@@ -1478,7 +1478,7 @@ function renderMenu() {
         data-menu-delete="${p.id}"
         aria-label="删除「${p.name}」"
         ${only ? 'aria-disabled="true"' : ''}>
-        <span>删除「${p.name}」</span>
+        <span>删除</span>
         ${only ? '<span class="ctx-note">唯一一套配置不能删除</span>' : ''}
       </button>
     </div>`;
