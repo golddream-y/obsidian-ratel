@@ -360,11 +360,13 @@
   .mono { font-family: var(--mono); font-size: 11.5px; }
 
   .profile-row {
+    position: relative;
     display: flex;
     align-items: center;
     gap: 12px;
     padding: 10px 13px;
     border-top: 1px solid var(--border);
+    cursor: pointer;
   }
   .setting-items > .profile-row:first-child { border-top: 0; }
   .profile-row.is-current { background: var(--accent-soft); }
@@ -380,6 +382,13 @@
     padding: 2px 0;
     cursor: pointer;
     border-radius: 4px;
+  }
+  /* 整行可点：把行名按钮的命中区铺满整行 */
+  .row-main::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 3px;
   }
   .row-main:hover .si-name { color: var(--accent); }
   .row-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -398,7 +407,24 @@
     0% { box-shadow: 0 0 0 2px var(--accent); }
     100% { box-shadow: 0 0 0 8px transparent; }
   }
-  .row-actions { display: flex; gap: 4px; flex: none; align-items: center; }
+  .row-actions {
+    position: relative;
+    z-index: 1;            /* 浮在整行点击层之上，点「⋯」不触发进详情 */
+    display: flex;
+    gap: 2px;
+    flex: none;
+    align-items: center;
+  }
+  .row-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    color: var(--text-faint);
+    pointer-events: none;
+  }
+  .row-chevron svg { width: 14px; height: 14px; display: block; }
+  .profile-row:hover .row-chevron { color: var(--text-muted); }
   .row-note {
     padding: 0 13px 11px 13px;
     font-size: 11.5px;
@@ -747,9 +773,8 @@
     color: var(--text-muted);
   }
   .narrow .obs-settings-content { padding: 16px 14px 20px; }
-  .narrow .profile-row { display: block; row-gap: 0; }
   .narrow .row-main { width: 100%; }
-  .narrow .row-actions { width: 100%; justify-content: flex-end; margin-top: 8px; }
+  .narrow .row-actions { gap: 4px; }
   .narrow .setting-item { flex-wrap: wrap; row-gap: 8px; }
   .narrow .si-main { flex: 1 1 62%; }
   .narrow .topbar-mock { max-width: 392px; flex-wrap: wrap; }
@@ -866,8 +891,8 @@
           「Esc 取消 · 默认焦点在取消」与①–⑤编号已从弹窗删除，只保留在右侧「当前场景」说明里；按钮、焦点与 Esc 行为未变。<b>本轮新改</b>
         </li>
         <li>
-          <span class="chg">改4</span><b>行尾「⋯」菜单取代行内垃圾桶。</b>
-          行内不再常驻删除按钮；「⋯」只在行悬停或键盘聚焦时出现，菜单里放「删除「X」」，行点击仍进详情。<b>本轮新改</b>
+          <span class="chg">改4</span><b>列表行收成「整行 + ⋯」。</b>
+          去掉行内「查看」，整行点击进详情，行尾 › 提示可点击；「⋯」在 › 左侧，行悬停或键盘聚焦才出现，点它不触发进详情，菜单里放「删除「X」」。<b>本轮新改</b>
         </li>
         <li>
           <span class="chg">改1–3</span><b>入口形态。</b>
@@ -877,9 +902,9 @@
           <b>未改：</b>二次确认的按钮与顺序（取消默认焦点、危险主按钮、删当前套时为「删除并切换」）、8 秒撤销、落盘失败回滚、唯一一套禁用、目标套未配置警示。
         </li>
       </ul>
-      <div class="touch-note">
+      <div class="side-note">
         <b>入口取舍</b>
-        删除是低频动作，所以不做常驻按钮：行内只留「查看」，删除收进「⋯」。代价是多一次点击、且要先知道「⋯」在哪，所以「⋯」在行悬停/聚焦时出现而不是永久隐藏；菜单项目前只有删除，可扩展。
+        删除是低频动作，所以不做常驻按钮：整行点击即可进详情（行尾 › 提示可点），删除收进「⋯」。代价是多一次点击、且要先知道「⋯」在哪，所以「⋯」在行悬停/聚焦时出现而不是永久隐藏；菜单项目前只有删除，可扩展。
       </div>
     </div>
     <div class="notes-block">
@@ -996,10 +1021,10 @@ const SCENARIOS = [
       S.demoFocusId = 'p4';
     },
     points: [
-      '默认：行内只有「查看」，没有删除入口（占位保留，行内不会跳动、不会误触）。',
-      '行悬停 → 行尾出现「⋯」（第二行）；它是中性灰，不预先染危险色。',
-      '键盘：Tab 依次到行名、查看、「⋯」；行内任一元素聚焦时「⋯」出现（第四行是行聚焦），「⋯」自身聚焦时给焦点环（第三行）。',
-      '低频删除收进菜单，行点击仍直接进详情；当前套「当前」标记与行底色不变。',
+      '行内不再有「查看」：整行可点进详情，行尾 › 提示可点击；「⋯」默认隐藏。',
+      '行悬停 →「⋯」出现在 › 左侧（第二行）；它是中性灰，不预先染危险色。',
+      '键盘：Tab 依次到整行（行名按钮）和「⋯」；行内任一元素聚焦时「⋯」出现（第四行是行聚焦），「⋯」自身聚焦时给焦点环（第三行）。',
+      '点「⋯」只开菜单、不进详情；低频删除收进菜单，当前套「当前」标记与行底色不变。',
     ],
   },
   {
@@ -1237,6 +1262,8 @@ const notePointsEl = document.getElementById('notePoints');
 
 const pin = (n, large) => `<span class="pin${large ? ' pin-lg' : ''}" title="待定项 ${n}" aria-label="待定项 ${n}">${n}</span>`;
 const chg = (n, text) => `<span class="chg" title="本轮改动 ${n}：${text}">改${n}</span>`;
+const chevronIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+  stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"></path></svg>`;
 const modelText = (p) => (p.model
   ? `<span class="mono">${p.model}</span>`
   : `<span style="color:var(--text-faint)">尚未配置模型</span>`);
@@ -1296,13 +1323,13 @@ function renderListPage() {
           <span class="si-desc">${modelText(p)}</span>
         </button>
         <div class="row-actions">
-          <button class="btn" type="button" data-open-id="${p.id}">查看</button>
           <button class="row-more${focusMore ? ' is-demo-focus' : ''}" type="button"
             data-more-id="${p.id}"
             aria-haspopup="menu"
             aria-expanded="${menuOpen}"
             aria-label="更多操作「${p.name}」"
             title="更多操作">⋯</button>
+          <span class="row-chevron" aria-hidden="true">${chevronIcon}</span>
         </div>
       </div>
       ${only ? `<div class="row-note" id="only-hint">
