@@ -11,6 +11,7 @@ import type { ChatProfile } from "../../settings/chat-profiles";
 import {
 	buildChatProfileMenuItems,
 	planChatProfileDeletion,
+	type ChatProfileMenuItemSpec,
 } from "../../settings/chat-profile-delete";
 import { tNow } from "../../i18n";
 
@@ -78,7 +79,12 @@ export function renderChatProfileRow(
 		btn.extraSettingsEl.setAttribute("aria-label", moreLabel);
 		btn.extraSettingsEl.setAttribute("aria-haspopup", "menu");
 		btn.onClick(() => {
-			openProfileMenu(btn.extraSettingsEl, canDelete, actions.onDelete);
+			openProfileMenu(
+				btn.extraSettingsEl,
+				canDelete,
+				profile.name,
+				actions.onDelete,
+			);
 		});
 	});
 
@@ -109,17 +115,19 @@ export function renderChatProfileRow(
  *
  * @param anchor - 「⋯」按钮，菜单贴它下沿展开
  * @param canDelete - 是否允许删除（只剩一套时为 false）
+ * @param profileName - 配置名，只用于删除项的读屏名称
  * @param onDelete - 菜单「删除」的回调
  */
 function openProfileMenu(
 	anchor: HTMLElement,
 	canDelete: boolean,
+	profileName: string,
 	onDelete: () => void,
 ): void {
 	const menu = new Menu();
-	for (const spec of buildChatProfileMenuItems(canDelete)) {
+	for (const spec of buildChatProfileMenuItems(canDelete, profileName)) {
 		menu.addItem((item) => {
-			item.setTitle(spec.title);
+			item.setTitle(menuTitle(spec));
 			if (spec.warning) item.setWarning(true);
 			if (spec.disabled) item.setDisabled(true);
 			if (spec.action === "delete") item.onClick(() => onDelete());
@@ -127,4 +135,16 @@ function openProfileMenu(
 	}
 	const rect = anchor.getBoundingClientRect();
 	menu.showAtPosition({ x: rect.left, y: rect.bottom + 4 });
+}
+
+/**
+ * 菜单项标题。可见文字只写「删除」，配置名放进仅读屏可见的节点，
+ * 这样读到的是「删除「X」」，看到的仍是短菜单。
+ */
+function menuTitle(spec: ChatProfileMenuItemSpec): string | DocumentFragment {
+	if (!spec.ariaLabel) return spec.title;
+	const title = createFragment();
+	title.createSpan({ text: spec.title, attr: { "aria-hidden": "true" } });
+	title.createSpan({ cls: "ratel-sr-only", text: spec.ariaLabel });
+	return title;
 }

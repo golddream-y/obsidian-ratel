@@ -401,16 +401,34 @@ describe('删除确认文案', () => {
 });
 
 describe('行尾菜单项', () => {
-	it('菜单项 - 可删除 - 只有一项危险色删除', () => {
-		expect(buildChatProfileMenuItems(true)).toEqual([
-			{ title: '删除', action: 'delete', warning: true },
+	it('菜单项 - 可删除 - 可见只写删除、读屏名带配置名且为危险色', () => {
+		expect(buildChatProfileMenuItems(true, '甲')).toEqual([
+			{
+				title: '删除',
+				ariaLabel: '删除「甲」',
+				action: 'delete',
+				warning: true,
+			},
 		]);
 	});
 
 	it('菜单项 - 只剩一套 - 删除置灰并补说明项', () => {
-		expect(buildChatProfileMenuItems(false)).toEqual([
-			{ title: '删除', action: 'delete', warning: true, disabled: true },
+		expect(buildChatProfileMenuItems(false, '甲')).toEqual([
+			{
+				title: '删除',
+				ariaLabel: '删除「甲」',
+				action: 'delete',
+				warning: true,
+				disabled: true,
+			},
 			{ title: '至少保留一套配置', disabled: true },
 		]);
+	});
+
+	it('菜单项 - 可见文字不含配置名 - 长名字不撑宽菜单', () => {
+		const [item] = buildChatProfileMenuItems(true, '一个很长的配置名字');
+		expect(item!.title).toBe('删除');
+		expect(item!.title).not.toContain('一个很长的配置名字');
+		expect(item!.ariaLabel).toBe('删除「一个很长的配置名字」');
 	});
 });

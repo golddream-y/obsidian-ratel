@@ -75,6 +75,7 @@ export interface SettingsStrings {
   'settings.chatProfiles.setActive': string;
   'settings.chatProfiles.rename': string;
   'settings.chatProfiles.delete': string;
+  'settings.chatProfiles.deleteA11y': string;
   'settings.chatProfiles.activeMark': string;
   'settings.chatProfiles.createAction': string;
   'settings.chatProfiles.createPromptTitle': string;

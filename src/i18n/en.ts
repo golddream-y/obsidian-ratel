@@ -85,6 +85,7 @@ export const en: Strings = {
   'settings.chatProfiles.setActive': 'Use this profile',
   'settings.chatProfiles.rename': 'Rename',
   'settings.chatProfiles.delete': 'Delete',
+  'settings.chatProfiles.deleteA11y': 'Delete “{name}”',
   'settings.chatProfiles.activeMark': 'active',
   'settings.chatProfiles.createAction': "New setup",
   'settings.chatProfiles.createPromptTitle': "New setup name",

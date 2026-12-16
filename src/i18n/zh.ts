@@ -81,6 +81,7 @@ const settingsZh: SettingsStrings = {
   'settings.chatProfiles.setActive': '设为当前',
   'settings.chatProfiles.rename': '改名',
   'settings.chatProfiles.delete': '删除',
+  'settings.chatProfiles.deleteA11y': '删除「{name}」',
   'settings.chatProfiles.activeMark': '当前',
   'settings.chatProfiles.createAction': "新建配置",
   'settings.chatProfiles.createPromptTitle': "新配置名称",
