@@ -106,6 +106,7 @@ const settingsZh: SettingsStrings = {
   'settings.chatProfiles.deleted': '已删除「{name}」',
   'settings.chatProfiles.deletedSwitched': '已删除「{name}」，已切换到「{active}」',
   'settings.chatProfiles.moreActions': '「{name}」更多操作',
+  'settings.chatProfiles.openRow': '打开「{name}」',
   'settings.chatProfiles.deleteOnlyOneHint': '至少保留一套配置',
   'settings.chatProfiles.deleteConfirm.title': '删除「{name}」？',
   'settings.chatProfiles.deleteConfirm.body': '配置与相关设置会一起移除，8 秒内可撤销。',

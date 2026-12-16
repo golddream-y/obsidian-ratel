@@ -1,11 +1,11 @@
 /**
  * @file src/ui/settings/chat-profile-row.ts
- * @description 「已保存的配置」列表行 — 名称进详情、行尾「⋯」菜单
+ * @description 「已保存的配置」列表行 — 整行进详情、行尾 › 提示可点、悬停/聚焦出现「⋯」菜单
  * @module ui/settings/chat-profile-row
  * @depends obsidian, ../../main, ../../settings/chat-profiles, ../../settings/chat-profile-delete, ../../i18n
  */
 
-import { Menu, Setting } from "obsidian";
+import { Menu, Setting, setIcon } from "obsidian";
 import type RatelVaultPlugin from "../../main";
 import type { ChatProfile } from "../../settings/chat-profiles";
 import {
@@ -26,10 +26,11 @@ export interface ChatProfileRowActions {
  * 渲染一套配置的列表行。
  *
  * 设计要点(S-CHAT-PROFILE-DELETE):
- * - 名称本身是按钮:鼠标点行、键盘 Tab 到名称再回车都能进详情。
- * - 行尾「⋯」只在行悬停或行内有焦点时显形(CSS 控制),隐藏时仍占位并保留 Tab 顺序;
- *   `aria-label` 带配置名,读屏不会只听到「更多操作」。
- * - 删除低频,不进常驻图标:菜单里一项「删除」,用危险色。
+ * - 整行可点进详情:鼠标点行任意空白、键盘聚焦到行后回车都走同一条路。
+ * - 行尾一个向右的 › 提示「可点」,只作视觉提示,不单独接收点击。
+ * - 「⋯」在 › 左侧,行悬停或行内有焦点时显形;隐藏时仍占位并保留 Tab 顺序,
+ *   `aria-label` 带配置名。点「⋯」只开菜单,不触发行点击。
+ * - 删除低频,菜单里才是删除项,用危险色。
  *
  * @param plugin - 插件实例（读当前套、判断是否可删）
  * @param profile - 这一行的配置
@@ -43,38 +44,28 @@ export function renderChatProfileRow(
 	actions: ChatProfileRowActions,
 ): void {
 	const row = setting.settingEl;
+	const active = profile.id === plugin.settings.activeChatProfileId;
 	row.addClass("ratel-chat-profile-row");
-	if (profile.id === plugin.settings.activeChatProfileId) {
-		row.addClass("is-active");
-	}
+	if (active) row.addClass("is-active");
+	row.tabIndex = 0;
+	row.setAttribute("role", "button");
+	row.setAttribute(
+		"aria-label",
+		tNow("settings.chatProfiles.openRow", { name: profile.name }),
+	);
 
-	// 名称区整体是一个按钮:既保留「点行进详情」,又给键盘一个明确的落点。
-	const info = setting.infoEl;
-	info.empty();
-	const open = info.createEl("button", {
-		cls: "ratel-chat-profile-open",
-		attr: { type: "button" },
-	});
-	open.createDiv({ cls: "setting-item-name", text: profile.name });
-	const desc = open.createDiv({ cls: "setting-item-description" });
-	desc.createSpan({
-		text: profile.model || tNow("settings.chatProfiles.unconfigured"),
-	});
-	if (profile.id === plugin.settings.activeChatProfileId) {
+	setting.setName(profile.name);
+	const desc = createFragment();
+	desc.appendText(
+		profile.model || tNow("settings.chatProfiles.unconfigured"),
+	);
+	if (active) {
 		desc.createSpan({
 			cls: "ratel-chat-profile-active",
 			text: tNow("settings.chatProfiles.activeMark"),
 		});
 	}
-	open.addEventListener("click", () => actions.onOpen());
-
-	// 鼠标点在行的空白处也算进详情;两个按钮自己的点击不重复触发。
-	row.addEventListener("click", (evt) => {
-		const target = evt.target as HTMLElement | null;
-		if (target?.closest(".ratel-chat-profile-open")) return;
-		if (target?.closest(".extra-setting-button")) return;
-		actions.onOpen();
-	});
+	setting.setDesc(desc);
 
 	const canDelete = planChatProfileDeletion(plugin.settings, profile.id).ok;
 	const moreLabel = tNow("settings.chatProfiles.moreActions", {
@@ -89,6 +80,27 @@ export function renderChatProfileRow(
 		btn.onClick(() => {
 			openProfileMenu(btn.extraSettingsEl, canDelete, actions.onDelete);
 		});
+	});
+
+	// 向右的 › 跟在「⋯」右侧,纯视觉提示:告诉用户这一行可以点进去。
+	const chevron = setting.controlEl.createSpan({
+		cls: "ratel-chat-profile-chevron",
+	});
+	chevron.setAttribute("aria-hidden", "true");
+	setIcon(chevron, "chevron-right");
+
+	row.addEventListener("click", (evt) => {
+		const target = evt.target as HTMLElement | null;
+		// 关键路径:点「⋯」只开菜单,不能顺带进详情。
+		if (target?.closest(".extra-setting-button")) return;
+		actions.onOpen();
+	});
+	row.addEventListener("keydown", (evt) => {
+		// 「⋯」自己处理键盘激活;行只在自身获得焦点时响应回车/空格。
+		if (evt.target !== row) return;
+		if (evt.key !== "Enter" && evt.key !== " ") return;
+		evt.preventDefault();
+		actions.onOpen();
 	});
 }
 

@@ -100,6 +100,7 @@ export interface SettingsStrings {
   'settings.chatProfiles.deleted': string;
   'settings.chatProfiles.deletedSwitched': string;
   'settings.chatProfiles.moreActions': string;
+  'settings.chatProfiles.openRow': string;
   'settings.chatProfiles.deleteOnlyOneHint': string;
   'settings.chatProfiles.deleteConfirm.title': string;
   'settings.chatProfiles.deleteConfirm.body': string;

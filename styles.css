@@ -156,37 +156,32 @@
 .ratel-chat-profile-row {
 	cursor: pointer;
 }
-/* 名称区是一个按钮：整列可点，键盘 Tab 有明确落点。 */
-.ratel-chat-profile-open {
-	display: flex;
-	flex-direction: column;
-	align-items: flex-start;
-	gap: 2px;
-	width: 100%;
-	margin: 0;
-	padding: 0;
-	border: none;
-	background: transparent;
-	box-shadow: none;
-	color: inherit;
-	font: inherit;
-	text-align: left;
-	cursor: pointer;
-}
-.ratel-chat-profile-open:focus-visible {
+/* 整行是一个可聚焦按钮：键盘 Tab 落到行上，回车进详情。 */
+.ratel-chat-profile-row:focus-visible {
 	outline: 2px solid var(--interactive-accent);
-	outline-offset: 2px;
+	outline-offset: -2px;
 	border-radius: var(--radius-s);
 }
-.ratel-chat-profile-open .setting-item-name,
-.ratel-chat-profile-open .setting-item-description {
-	padding: 0;
-	line-height: 1.4;
+.ratel-chat-profile-row .setting-item-control {
+	gap: 2px;
 }
 .ratel-chat-profile-active {
 	margin-left: 6px;
 	color: var(--text-accent);
 	font-size: var(--font-ui-smaller);
+}
+/* 行尾 › 只提示「可点」，弱化到不抢名称与模型的视线。 */
+.ratel-chat-profile-chevron {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 16px;
+	height: 16px;
+	color: var(--text-faint);
+}
+.ratel-chat-profile-chevron svg {
+	width: 16px;
+	height: 16px;
 }
 /* 行尾「⋯」：隐藏时保留席位、不接收指针；行悬停或行内有焦点时淡入。 */
 .ratel-chat-profile-row .extra-setting-button.ratel-chat-profile-more {

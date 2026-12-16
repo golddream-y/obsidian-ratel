@@ -110,6 +110,7 @@ export const en: Strings = {
   'settings.chatProfiles.deleted': 'Deleted “{name}”',
   'settings.chatProfiles.deletedSwitched': 'Deleted “{name}” and switched to “{active}”',
   'settings.chatProfiles.moreActions': 'More actions for “{name}”',
+  'settings.chatProfiles.openRow': 'Open “{name}”',
   'settings.chatProfiles.deleteOnlyOneHint': 'Keep at least one setup',
   'settings.chatProfiles.deleteConfirm.title': 'Delete “{name}”?',
   'settings.chatProfiles.deleteConfirm.body': 'The setup and its related settings will be removed. You can undo within 8 seconds.',
