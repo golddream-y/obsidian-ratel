@@ -111,10 +111,6 @@ export interface SettingsStrings {
   'settings.chatProfiles.deleteConfirm.confirm': string;
   'settings.chatProfiles.deleteConfirm.confirmSwitch': string;
   'settings.chatProfiles.deleteFailed': string;
-  'settings.chatProfiles.undo': string;
-  'settings.chatProfiles.undoRestored': string;
-  'settings.chatProfiles.undoRestoredRowOnly': string;
-  'settings.chatProfiles.undoFailed': string;
   'settings.chatProfiles.openUnavailable': string;
   'settings.chatProfiles.danger.heading': string;
   'settings.chatProfiles.danger.delete': string;

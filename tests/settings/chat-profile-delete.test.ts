@@ -1,6 +1,6 @@
 /**
  * @file tests/settings/chat-profile-delete.test.ts
- * @description 对话配置删除 — 计划、切相邻、落盘回滚、撤销两种结果、序号高水位与确认文案
+ * @description 对话配置删除 — 计划、切相邻、立即落盘、失败回滚、序号高水位与确认文案
  * @module tests/settings/chat-profile-delete
  */
 
@@ -8,12 +8,10 @@ import { describe, it, expect, vi } from 'vitest';
 import {
 	buildChatProfileDeleteConfirmText,
 	buildChatProfileMenuItems,
-	deleteChatProfileWithUndo,
+	deleteChatProfileAndSave,
 	planChatProfileDeletion,
 	restoreChatProfileSnapshot,
 	snapshotChatProfileSettings,
-	undoChatProfileDeletion,
-	type ChatProfileDeletionUndo,
 } from '../../src/settings/chat-profile-delete';
 import {
 	copyChatProfile,
@@ -109,14 +107,14 @@ describe('planChatProfileDeletion', () => {
 	});
 });
 
-describe('deleteChatProfileWithUndo', () => {
+describe('deleteChatProfileAndSave', () => {
 	it('删当前套 - 先切到相邻下一套再移除 - 四字段跟着换', async () => {
 		const settings = makeSettings(threeProfiles(), 'p2');
 		const switchTo = makeSwitchTo(settings);
 		const save = vi.fn(async () => {});
 		const clearSecret = vi.fn();
 
-		const outcome = await deleteChatProfileWithUndo(settings, 'p2', {
+		const outcome = await deleteChatProfileAndSave(settings, 'p2', {
 			switchTo,
 			save,
 			clearSecret,
@@ -131,14 +129,13 @@ describe('deleteChatProfileWithUndo', () => {
 		expect(clearSecret).toHaveBeenCalledWith(
 			expect.objectContaining({ id: 'p2' }),
 		);
-		expect(outcome.undo).toMatchObject({ index: 1, wasActive: true });
 	});
 
 	it('删非当前套 - 不切套 - 当前 id 与四字段不变', async () => {
 		const settings = makeSettings(threeProfiles(), 'p2');
 		const switchTo = makeSwitchTo(settings);
 
-		const outcome = await deleteChatProfileWithUndo(settings, 'p1', {
+		const outcome = await deleteChatProfileAndSave(settings, 'p1', {
 			switchTo,
 			save: async () => {},
 		});
@@ -155,7 +152,7 @@ describe('deleteChatProfileWithUndo', () => {
 		const switchTo = makeSwitchTo(settings);
 		const save = vi.fn(async () => {});
 
-		const outcome = await deleteChatProfileWithUndo(settings, 'p1', {
+		const outcome = await deleteChatProfileAndSave(settings, 'p1', {
 			switchTo,
 			save,
 		});
@@ -175,7 +172,7 @@ describe('deleteChatProfileWithUndo', () => {
 		const clearSecret = vi.fn();
 		const onRollback = vi.fn();
 
-		const outcome = await deleteChatProfileWithUndo(settings, 'p2', {
+		const outcome = await deleteChatProfileAndSave(settings, 'p2', {
 			switchTo,
 			save: async () => {
 				throw new Error('磁盘只读');
@@ -198,6 +195,18 @@ describe('deleteChatProfileWithUndo', () => {
 		expect(onRollback).toHaveBeenCalledTimes(1);
 	});
 
+	it('删除结果 - 不含撤销记录 - 删除立即生效', async () => {
+		const settings = makeSettings(threeProfiles(), 'p2');
+		const outcome = await deleteChatProfileAndSave(settings, 'p2', {
+			switchTo: makeSwitchTo(settings),
+			save: async () => {},
+		});
+
+		expect(outcome.ok).toBe(true);
+		expect(outcome).not.toHaveProperty('undo');
+		expect(Object.keys(outcome)).not.toContain('undo');
+	});
+
 	it('快照/恢复 - 独立对象 - 后续改动不污染快照', () => {
 		const settings = makeSettings(threeProfiles(), 'p1');
 		const snapshot = snapshotChatProfileSettings(settings);
@@ -206,88 +215,6 @@ describe('deleteChatProfileWithUndo', () => {
 		restoreChatProfileSnapshot(settings, snapshot);
 		expect(settings.chatProfiles[0]!.name).toBe('甲');
 		expect(settings.chatModel).toBe('model-a');
-	});
-});
-
-describe('undoChatProfileDeletion', () => {
-	/** 删除当前套（乙 → 丙）并返回撤销记录。 */
-	async function deleteActiveForUndo(
-		settings: RatelVaultSettings,
-	): Promise<ChatProfileDeletionUndo> {
-		const outcome = await deleteChatProfileWithUndo(settings, 'p2', {
-			switchTo: makeSwitchTo(settings),
-			save: async () => {},
-		});
-		if (!outcome.undo) throw new Error('撤销记录缺失');
-		return outcome.undo;
-	}
-
-	it('撤销 - 窗口内未发生其它切套 - 恢复为当前套与原位置', async () => {
-		const settings = makeSettings(threeProfiles(), 'p2');
-		const undo = await deleteActiveForUndo(settings);
-		const restoreSecret = vi.fn();
-		const afterRestore = vi.fn();
-
-		const outcome = await undoChatProfileDeletion(settings, undo, {
-			save: async () => {},
-			restoreSecret,
-			afterRestore,
-		});
-
-		expect(outcome).toBe('active');
-		expect(settings.chatProfiles.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
-		expect(settings.activeChatProfileId).toBe('p2');
-		expect(settings.chatModel).toBe('model-b');
-		expect(restoreSecret).toHaveBeenCalledWith(
-			expect.objectContaining({ id: 'p2' }),
-		);
-		expect(afterRestore).toHaveBeenCalledTimes(1);
-	});
-
-	it('撤销 - 窗口内切过别的套 - 只恢复行并保留当前套', async () => {
-		const settings = makeSettings(threeProfiles(), 'p2');
-		const undo = await deleteActiveForUndo(settings);
-		switchChatProfile(settings, 'p1');
-
-		const outcome = await undoChatProfileDeletion(settings, undo, {
-			save: async () => {},
-		});
-
-		expect(outcome).toBe('row');
-		expect(settings.chatProfiles.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
-		expect(settings.activeChatProfileId).toBe('p1');
-		expect(settings.chatModel).toBe('model-a');
-	});
-
-	it('撤销 - 删的是非当前套 - 只恢复行不改当前套', async () => {
-		const settings = makeSettings(threeProfiles(), 'p2');
-		const deleted = await deleteChatProfileWithUndo(settings, 'p1', {
-			switchTo: makeSwitchTo(settings),
-			save: async () => {},
-		});
-
-		const outcome = await undoChatProfileDeletion(settings, deleted.undo!, {
-			save: async () => {},
-		});
-
-		expect(outcome).toBe('row');
-		expect(settings.chatProfiles.map((p) => p.id)).toEqual(['p1', 'p2', 'p3']);
-		expect(settings.activeChatProfileId).toBe('p2');
-	});
-
-	it('撤销落盘失败 - 列表回到撤销前且不改当前套', async () => {
-		const settings = makeSettings(threeProfiles(), 'p2');
-		const undo = await deleteActiveForUndo(settings);
-
-		const outcome = await undoChatProfileDeletion(settings, undo, {
-			save: async () => {
-				throw new Error('磁盘只读');
-			},
-		});
-
-		expect(outcome).toBe('failed');
-		expect(settings.chatProfiles.map((p) => p.id)).toEqual(['p1', 'p3']);
-		expect(settings.activeChatProfileId).toBe('p3');
 	});
 });
 
@@ -301,7 +228,7 @@ describe('密钥序号高水位', () => {
 		expect(second.keySerial).toBe(2);
 
 		switchChatProfile(settings, second.id);
-		await deleteChatProfileWithUndo(settings, second.id, {
+		await deleteChatProfileAndSave(settings, second.id, {
 			switchTo: async () => {},
 			save: async () => {},
 		});
@@ -309,30 +236,6 @@ describe('密钥序号高水位', () => {
 		const third = createChatProfile(settings, '丙');
 		expect(third.keySerial).toBe(3);
 		expect(settings.chatKeySerialHighWater?.custom).toBe(3);
-	});
-
-	it('撤销不回退高水位 - 恢复的配置保留原序号', async () => {
-		const settings = makeSettings([], '');
-		const first = createChatProfile(settings, '甲');
-		const second = createChatProfile(settings, '乙');
-		switchChatProfile(settings, second.id);
-		const deleted = await deleteChatProfileWithUndo(settings, second.id, {
-			switchTo: async (id) => {
-				switchChatProfile(settings, id);
-			},
-			save: async () => {},
-		});
-		expect(settings.chatKeySerialHighWater?.custom).toBe(2);
-
-		await undoChatProfileDeletion(settings, deleted.undo!, {
-			save: async () => {},
-		});
-
-		expect(settings.chatKeySerialHighWater?.custom).toBe(2);
-		expect(
-			settings.chatProfiles.find((item) => item.id === second.id)?.keySerial,
-		).toBe(2);
-		expect(first.keySerial).toBe(1);
 	});
 
 	it('复制配置 - 也受高水位约束', () => {
@@ -371,7 +274,7 @@ describe('删除确认文案', () => {
 			wasActive: false,
 		});
 		expect(text.title).toBe('删除「甲」？');
-		expect(text.lines).toEqual(['配置与相关设置会一起移除，8 秒内可撤销。']);
+		expect(text.lines).toEqual(['配置与相关设置会一起移除。']);
 		expect(text.cancel).toBe('取消');
 		expect(text.confirm).toBe('删除');
 	});
@@ -383,7 +286,7 @@ describe('删除确认文案', () => {
 			nextActiveName: '乙',
 		});
 		expect(text.lines).toEqual([
-			'配置与相关设置会一起移除，8 秒内可撤销。',
+			'配置与相关设置会一起移除。',
 			'删除后将切换到「乙」。',
 		]);
 		expect(text.confirm).toBe('删除并切换');

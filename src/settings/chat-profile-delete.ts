@@ -1,16 +1,12 @@
 /**
  * @file src/settings/chat-profile-delete.ts
- * @description 对话配置删除 — 删除计划、快照回滚、撤销、确认文案与行菜单项定义
+ * @description 对话配置删除 — 删除计划、快照回滚、确认文案与行菜单项定义
  * @module settings/chat-profile-delete
  * @depends settings, settings/chat-profiles, ui/tokens/context-length-presets, i18n
  */
 
 import type { RatelVaultSettings } from '../settings';
-import {
-	deleteChatProfile,
-	switchChatProfile,
-	type ChatProfile,
-} from './chat-profiles';
+import { deleteChatProfile, type ChatProfile } from './chat-profiles';
 import type { ContextLengthPresetId } from '../ui/tokens/context-length-presets';
 import { tNow } from '../i18n';
 
@@ -133,20 +129,10 @@ export interface DeleteChatProfileDeps {
 	onRollback?: () => void;
 }
 
-/** 撤销记录 — 配置对象、原位置、原是否当前套、删除后接任的当前套。 */
-export interface ChatProfileDeletionUndo {
-	profile: ChatProfile;
-	index: number;
-	wasActive: boolean;
-	/** 删除完成后处于当前的那套；撤销时当前仍是它才把恢复的套设回当前 */
-	activeAfterDelete: string;
-}
-
 /** 删除结果。失败时 plan.ok 仍为 true，表示「计划允许但执行失败」。 */
 export interface DeleteChatProfileOutcome {
 	ok: boolean;
 	plan: ChatProfileDeletionPlan;
-	undo?: ChatProfileDeletionUndo;
 	error?: unknown;
 }
 
@@ -154,14 +140,14 @@ export interface DeleteChatProfileOutcome {
  * 执行删除：切换 → 移除 → 落盘 → 尽力清密钥。
  *
  * 关键路径:先切换再移除 —— 查窗口要读到接任套；清密钥放在落盘成功之后 ——
- * 落盘失败时钥匙串没被动过，不需要补偿。
+ * 落盘失败时钥匙串没被动过，不需要补偿。删除立即生效，不保留撤销记录。
  *
  * @param settings - 插件设置
  * @param id - 要删除的配置 id
  * @param deps - 切换、落盘与清理依赖
  * @returns 删除结果；失败时内存已回滚
  */
-export async function deleteChatProfileWithUndo(
+export async function deleteChatProfileAndSave(
 	settings: RatelVaultSettings,
 	id: string,
 	deps: DeleteChatProfileDeps,
@@ -182,64 +168,7 @@ export async function deleteChatProfileWithUndo(
 	}
 
 	deps.clearSecret?.(removed);
-	return {
-		ok: true,
-		plan,
-		undo: {
-			profile: removed,
-			index: plan.index ?? 0,
-			wasActive: plan.wasActive === true,
-			activeAfterDelete: settings.activeChatProfileId,
-		},
-	};
-}
-
-/** 撤销依赖 — 落盘、密钥快照回写与界面外补偿。 */
-export interface UndoChatProfileDeleteDeps {
-	save: () => Promise<void>;
-	/** 把删除前读到的密钥写回原槽位；没有快照时不提供 */
-	restoreSecret?: (profile: ChatProfile) => void;
-	/** 恢复后的界面外补偿（如重建 LLM） */
-	afterRestore?: () => void;
-}
-
-/** 撤销结果：恢复为当前套 / 只插回行 / 落盘失败。 */
-export type UndoChatProfileDeleteOutcome = 'active' | 'row' | 'failed';
-
-/**
- * 撤销一次删除。
- *
- * 关键路径:只有「删的是当前套」且「窗口内没有发生其它切套」时才恢复为当前套；
- * 否则只把行插回原位置，并保留用户后来选的当前套。
- *
- * @param settings - 插件设置
- * @param undo - deleteChatProfileWithUndo 返回的撤销记录
- * @param deps - 落盘与密钥回写依赖
- * @returns 撤销结果
- */
-export async function undoChatProfileDeletion(
-	settings: RatelVaultSettings,
-	undo: ChatProfileDeletionUndo,
-	deps: UndoChatProfileDeleteDeps,
-): Promise<UndoChatProfileDeleteOutcome> {
-	const before = settings.chatProfiles;
-	const profiles = [...before];
-	const index = Math.min(Math.max(undo.index, 0), profiles.length);
-	profiles.splice(index, 0, cloneChatProfile(undo.profile));
-	settings.chatProfiles = profiles;
-
-	const restoreAsActive = undo.wasActive && settings.activeChatProfileId === undo.activeAfterDelete;
-	if (restoreAsActive) switchChatProfile(settings, undo.profile.id);
-	try {
-		await deps.save();
-	} catch {
-		settings.chatProfiles = before;
-		if (restoreAsActive) switchChatProfile(settings, undo.activeAfterDelete);
-		return 'failed';
-	}
-	deps.restoreSecret?.(undo.profile);
-	deps.afterRestore?.();
-	return restoreAsActive ? 'active' : 'row';
+	return { ok: true, plan };
 }
 
 /** 确认弹窗文案。 */

@@ -278,7 +278,11 @@ export class ChatProfileSettingPage extends SettingPage {
 		const profile = this.plugin.settings.chatProfiles.find(
 			(item) => item.id === this.profileId,
 		);
-		if (!profile) return;
+		if (!profile) {
+			// 关键路径:这一套已被删除时不再渲染一页空白,直接退回列表。
+			this.hide();
+			return;
+		}
 		if (!this.listSnapshot) {
 			this.listSnapshot = { name: profile.name, model: profile.model };
 		}

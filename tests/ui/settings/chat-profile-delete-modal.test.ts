@@ -1,27 +1,32 @@
 /**
  * @file tests/ui/settings/chat-profile-delete-modal.test.ts
- * @description 删除确认弹窗 — 标题/正文/按钮文案与取消默认焦点
+ * @description 删除确认弹窗 — 宿主 Modal 结构、标题/正文/按钮文案与取消默认焦点
  * @module tests/ui/settings/chat-profile-delete-modal
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { App } from 'obsidian';
 
-// 关键路径:node 环境没有 DOM,Modal/Setting 用最小桩;只验证文案装配与焦点，
+// 关键路径:node 环境没有 DOM,Modal/ButtonComponent 用最小桩;只验证结构装配与焦点，
 // 不验证真实弹窗外观（那部分属于 Sandbox 预览库的真实入口验证）。
 const captured = vi.hoisted(() => ({
 	modals: [] as Array<{
 		titleEl: { setText: ReturnType<typeof vi.fn> };
-		contentEl: { empty: ReturnType<typeof vi.fn>; addClass: ReturnType<typeof vi.fn> };
+		contentEl: {
+			empty: ReturnType<typeof vi.fn>;
+			addClass: ReturnType<typeof vi.fn>;
+			createEl: ReturnType<typeof vi.fn>;
+			createDiv: ReturnType<typeof vi.fn>;
+		};
 		closed: boolean;
 	}>,
 	buttons: [] as Array<{
 		text: string;
 		destructive: boolean;
-		buttonEl: { focus: ReturnType<typeof vi.fn> };
-		handler: (() => void) | null;
+		buttonEl: { focus: ReturnType<typeof vi.fn> };		handler: (() => void) | null;
 	}>,
-	descs: [] as unknown[],
+	paragraphs: [] as Array<{ text: string; cls?: string }>,
+	buttonContainers: [] as Array<{ cls?: string }>,
 }));
 
 vi.mock('obsidian', () => {
@@ -30,6 +35,9 @@ vi.mock('obsidian', () => {
 		destructive = false;
 		buttonEl = { focus: vi.fn() };
 		handler: (() => void) | null = null;
+		constructor(_el: unknown) {
+			captured.buttons.push(this);
+		}
 		setButtonText(text: string) {
 			this.text = text;
 			return this;
@@ -43,21 +51,19 @@ vi.mock('obsidian', () => {
 			return this;
 		}
 	}
-	class FakeSetting {
-		constructor(_el: unknown) {}
-		setDesc(desc: unknown) {
-			captured.descs.push(desc);
-			return this;
-		}
-		addButton(cb: (btn: FakeButton) => void) {
-			const btn = new FakeButton();
-			cb(btn);
-			captured.buttons.push(btn);
-			return this;
-		}
-	}
 	class FakeModal {
-		contentEl = { empty: vi.fn(), addClass: vi.fn() };
+		contentEl = {
+			empty: vi.fn(),
+			addClass: vi.fn(),
+			createEl: (_tag: string, opts?: { text?: string; cls?: string }) => {
+				captured.paragraphs.push({ text: opts?.text ?? '', cls: opts?.cls });
+				return {};
+			},
+			createDiv: (opts?: { cls?: string }) => {
+				captured.buttonContainers.push({ cls: opts?.cls });
+				return {};
+			},
+		};
 		titleEl = { setText: vi.fn() };
 		closed = false;
 		constructor(_app: unknown) {
@@ -75,7 +81,11 @@ vi.mock('obsidian', () => {
 	class FakeNotice {
 		constructor(_message: unknown, _duration?: number) {}
 	}
-	return { Modal: FakeModal, Setting: FakeSetting, Notice: FakeNotice };
+	return {
+		Modal: FakeModal,
+		ButtonComponent: FakeButton,
+		Notice: FakeNotice,
+	};
 });
 
 import { showChatProfileDeleteConfirm } from '../../../src/ui/settings/chat-profile-delete-modal';
@@ -92,14 +102,15 @@ describe('ChatProfileDeleteConfirmModal', () => {
 	beforeEach(() => {
 		captured.modals.length = 0;
 		captured.buttons.length = 0;
-		captured.descs.length = 0;
+		captured.paragraphs.length = 0;
+		captured.buttonContainers.length = 0;
 	});
 
 	afterEach(() => {
 		vi.useRealTimers();
 	});
 
-	it('删当前套 - 标题正文与「删除并切换」按钮 - 取消默认获得焦点', () => {
+	it('删当前套 - 标题正文与「删除并切换」按钮 - 取消默认获得焦点 - 不提供撤销', () => {
 		vi.useFakeTimers();
 		const text = buildChatProfileDeleteConfirmText({
 			profileName: '甲',
@@ -112,14 +123,20 @@ describe('ChatProfileDeleteConfirmModal', () => {
 
 		const modal = captured.modals.at(-1)!;
 		expect(modal.titleEl.setText).toHaveBeenCalledWith('删除「甲」？');
-		expect(captured.descs).toEqual([
-			'配置与相关设置会一起移除，8 秒内可撤销。',
+		// 正文只走普通段落:交给宿主 Modal 排版,不套设置行。
+		expect(captured.paragraphs.map((item) => item.text)).toEqual([
+			'配置与相关设置会一起移除。',
 			'删除后将切换到「乙」。',
 		]);
+		// 按钮放在宿主标准的 modal-button-container 里,宽度与间距由主题给。
+		expect(captured.buttonContainers.at(-1)?.cls).toBe('modal-button-container');
+
 		const { cancel, confirm } = lastButtons();
+		expect(captured.buttons).toHaveLength(2);
 		expect(cancel.text).toBe('取消');
 		expect(confirm.text).toBe('删除并切换');
 		expect(confirm.destructive).toBe(true);
+		expect(captured.buttons.some((btn) => btn.text === '撤销')).toBe(false);
 
 		// 关键路径:焦点必须落在取消上,危险按钮不接收默认回车。
 		vi.runAllTimers();
