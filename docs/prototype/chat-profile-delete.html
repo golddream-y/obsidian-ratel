@@ -1,0 +1,1593 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ratel · 模型配置删除 — 低保真原型</title>
+<style>
+  /* ── 基础令牌：跟随 Obsidian 深浅主题的近似取值 ───────────────── */
+  :root {
+    --font: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --pin-bg: #f3c552;
+    --pin-ink: #2b1d00;
+    --pin-ring: rgba(243, 197, 82, 0.35);
+  }
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --bg-app: #111112;
+    --surface-1: #232323;
+    --surface-2: #1e1e1e;
+    --surface-3: #2c2c2c;
+    --modal-bg: #1c1c1c;
+    --nav-bg: #232323;
+    --text: #dadada;
+    --text-muted: #a2a2a2;
+    --text-faint: #777;
+    --border: #3a3a3a;
+    --border-strong: #4b4b4b;
+    --accent: #8a5cf5;
+    --accent-soft: rgba(138, 92, 245, 0.16);
+    --accent-border: rgba(138, 92, 245, 0.45);
+    --danger: #ee6a78;
+    --danger-soft: rgba(238, 106, 120, 0.14);
+    --danger-border: rgba(238, 106, 120, 0.42);
+    --warn: #d8a54a;
+    --warn-soft: rgba(216, 165, 74, 0.12);
+    --warn-border: rgba(216, 165, 74, 0.38);
+    --ok: #58bd8b;
+    --btn-bg: #2f2f2f;
+    --btn-hover: #383838;
+    --notice-bg: #2b2b2b;
+    --shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  }
+  html[data-theme="light"] {
+    color-scheme: light;
+    --bg-app: #e9e9ec;
+    --surface-1: #ffffff;
+    --surface-2: #fbfbfc;
+    --surface-3: #f1f1f3;
+    --modal-bg: #ffffff;
+    --nav-bg: #f7f7f8;
+    --text: #2e3338;
+    --text-muted: #6a7077;
+    --text-faint: #969ba1;
+    --border: #e4e4e7;
+    --border-strong: #d2d2d7;
+    --accent: #7852ee;
+    --accent-soft: rgba(120, 82, 238, 0.1);
+    --accent-border: rgba(120, 82, 238, 0.4);
+    --danger: #cf3646;
+    --danger-soft: rgba(207, 54, 70, 0.08);
+    --danger-border: rgba(207, 54, 70, 0.35);
+    --warn: #9a6b12;
+    --warn-soft: rgba(154, 107, 18, 0.09);
+    --warn-border: rgba(154, 107, 18, 0.3);
+    --ok: #2c7d56;
+    --btn-bg: #ffffff;
+    --btn-hover: #f2f2f4;
+    --notice-bg: #2b2b2b;
+    --shadow: 0 18px 48px rgba(0, 0, 0, 0.16);
+  }
+
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0;
+    font-family: var(--font);
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text);
+    background: var(--bg-app);
+  }
+  button { font: inherit; }
+
+  /* ── 外壳：场景清单 / 画布 / 待定项 ──────────────────────────── */
+  .pw-shell {
+    display: grid;
+    grid-template-columns: 226px minmax(0, 1fr) 336px;
+    min-height: 100vh;
+  }
+  .pw-scenarios, .pw-notes {
+    padding: 18px 16px 32px;
+    background: var(--surface-2);
+    overflow: auto;
+  }
+  .pw-scenarios { border-right: 1px solid var(--border); }
+  .pw-notes { border-left: 1px solid var(--border); }
+  .pw-canvas {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 28px 24px;
+    min-width: 0;
+  }
+  .panel-label {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--text-faint);
+    margin-bottom: 10px;
+  }
+  .pw-toolbar {
+    grid-column: 1 / -1;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px 18px;
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface-1);
+    position: sticky;
+    top: 0;
+    z-index: 30;
+  }
+  .brand { font-size: 13px; font-weight: 600; }
+  .brand span { color: var(--text-faint); font-weight: 400; margin-left: 8px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px 16px; margin-left: auto; align-items: center; }
+  .ctl { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); }
+  .ctl > span { white-space: nowrap; }
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--border-strong);
+    border-radius: 7px;
+    overflow: hidden;
+  }
+  .seg button {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12px;
+    padding: 5px 9px;
+    cursor: pointer;
+  }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  .seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+
+  /* ── 场景清单 ───────────────────────────────────────────────── */
+  .sc-item {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    padding: 8px 9px;
+    margin-bottom: 3px;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-size: 12.5px;
+  }
+  .sc-item:hover { background: var(--surface-3); color: var(--text); }
+  .sc-item[aria-current="true"] {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--text);
+  }
+  .sc-item .sc-no { font-family: var(--mono); font-size: 11px; color: var(--text-faint); }
+  .sc-item[aria-current="true"] .sc-no { color: var(--accent); }
+  .sc-item:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+  /* ── 注释面板 ───────────────────────────────────────────────── */
+  .notes-block + .notes-block { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
+  .notes-block h3 { margin: 0 0 8px; font-size: 13.5px; font-weight: 600; }
+  .notes-block ul { margin: 0; padding-left: 16px; font-size: 12px; color: var(--text-muted); }
+  .notes-block li { margin-bottom: 5px; }
+  .open-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .open-list li { font-size: 12px; color: var(--text-muted); line-height: 1.55; }
+  .open-list b { color: var(--text); font-weight: 600; display: inline; }
+  .open-list .ask { color: var(--text); margin: 3px 0 0; }
+  .open-list .ask::before { content: "需确认 · "; color: var(--warn); }
+
+  /* ── 批注图钉 ───────────────────────────────────────────────── */
+  .pin {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    margin-left: 5px;
+    border-radius: 50%;
+    background: var(--pin-bg);
+    color: var(--pin-ink);
+    font-size: 10px;
+    font-weight: 700;
+    font-family: var(--font);
+    line-height: 1;
+    vertical-align: 1px;
+    box-shadow: 0 0 0 2px var(--pin-ring);
+    cursor: help;
+    flex: none;
+  }
+  .pin-lg { width: 18px; height: 18px; font-size: 11px; }
+
+  /* ── 顶栏模型名（示意） ─────────────────────────────────────── */
+  .topbar-mock[hidden] { display: none; }
+  .topbar-mock {
+    width: 100%;
+    max-width: 940px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 8px;
+    background: var(--surface-2);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+  .topbar-mock .tb-label { letter-spacing: 0.04em; color: var(--text-faint); white-space: nowrap; }
+  .model-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    border: 1px solid var(--border-strong);
+    color: var(--text);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .model-chip.changed { border-color: var(--accent-border); background: var(--accent-soft); }
+  .model-chip .chip-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--ok); }
+  .tb-note { color: var(--text-muted); font-size: 11.5px; min-width: 0; }
+
+  /* ── Obsidian 设置 Modal ────────────────────────────────────── */
+  .obs-modal {
+    width: 100%;
+    max-width: 940px;
+    height: min(700px, calc(100vh - 140px));
+    display: flex;
+    flex-direction: column;
+    background: var(--modal-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    box-shadow: var(--shadow);
+    overflow: hidden;
+  }
+  .obs-modal-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+  }
+  .obs-modal-head .t { font-size: 13.5px; font-weight: 600; }
+  .obs-modal-head .x {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 16px;
+    line-height: 1;
+    padding: 4px 6px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .obs-modal-head .x:hover { background: var(--surface-3); color: var(--text); }
+  .obs-modal-main { display: flex; min-height: 0; flex: 1; }
+  .obs-settings-nav {
+    width: 190px;
+    flex: none;
+    padding: 12px 8px;
+    background: var(--nav-bg);
+    border-right: 1px solid var(--border);
+  }
+  .nav-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 9px;
+    border-radius: 6px;
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .nav-item.on { background: var(--surface-3); color: var(--text); font-weight: 600; }
+  .nav-item .nav-ico { width: 14px; text-align: center; opacity: 0.75; font-size: 11px; }
+  .obs-settings-content {
+    flex: 1;
+    min-width: 0;
+    padding: 20px 24px 24px;
+    overflow: auto;
+  }
+
+  /* 二级页 */
+  .page-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border);
+  }
+  .back-btn {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 15px;
+    line-height: 1;
+    padding: 5px 7px;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .back-btn:hover { background: var(--surface-3); color: var(--text); }
+  .page-title { margin: 0; font-size: 15px; font-weight: 600; }
+  .page-sub { margin-left: auto; font-size: 11.5px; color: var(--text-faint); }
+
+  /* 列表 */
+  .group-heading {
+    margin: 0 0 9px;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--text-muted);
+  }
+  .setting-items {
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface-1);
+    overflow: hidden;
+  }
+  .setting-item {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 13px;
+    border-top: 1px solid var(--border);
+  }
+  .setting-items > .setting-item:first-child { border-top: 0; }
+  .si-main { flex: 1; min-width: 0; }
+  .si-name { font-size: 13.5px; display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+  .si-desc { display: block; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+  .si-desc.warn { color: var(--warn); }
+  .mono { font-family: var(--mono); font-size: 11.5px; }
+
+  .profile-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 13px;
+    border-top: 1px solid var(--border);
+  }
+  .setting-items > .profile-row:first-child { border-top: 0; }
+  .profile-row.is-current { background: var(--accent-soft); }
+  .row-main {
+    flex: 1;
+    min-width: 0;
+    display: block;
+    text-align: left;
+    appearance: none;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    padding: 2px 0;
+    cursor: pointer;
+    border-radius: 4px;
+  }
+  .row-main:hover .si-name { color: var(--accent); }
+  .row-main:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .badge-current {
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 6px;
+    border-radius: 999px;
+    color: var(--accent);
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+  }
+  .badge-flash { animation: flash 1.6s ease-out 1; }
+  .mode-shot .badge-flash { box-shadow: 0 0 0 2px var(--accent); }
+  @keyframes flash {
+    0% { box-shadow: 0 0 0 2px var(--accent); }
+    100% { box-shadow: 0 0 0 8px transparent; }
+  }
+  .row-actions { display: flex; gap: 4px; flex: none; align-items: center; }
+  .row-note {
+    padding: 0 13px 11px 13px;
+    font-size: 11.5px;
+    color: var(--text-muted);
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+  }
+  .row-note .why { color: var(--text); }
+
+  /* 按钮 */
+  .btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 6px 11px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--btn-bg);
+    color: var(--text);
+    font-size: 12.5px;
+    line-height: 1.3;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--btn-hover); }
+  .btn.mod-cta { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.mod-cta:hover { filter: brightness(1.08); }
+  .btn.mod-destructive { background: var(--danger); border-color: var(--danger); color: #fff; }
+  .btn.mod-destructive:hover { filter: brightness(1.08); }
+  .btn.mod-danger-ghost {
+    color: var(--danger);
+    border-color: transparent;
+    background: transparent;
+  }
+  .btn.mod-danger-ghost:hover { background: var(--danger-soft); }
+  .btn:disabled { opacity: 0.42; cursor: not-allowed; }
+  .btn:disabled:hover { background: var(--btn-bg); }
+  .btn:focus-visible, .demo-focus {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .add-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    margin-top: 9px;
+    padding: 10px 13px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 8px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .add-item:hover { color: var(--text); border-color: var(--accent-border); background: var(--accent-soft); }
+  .toggle {
+    flex: none;
+    font-size: 11.5px;
+    padding: 2px 10px;
+    border-radius: 999px;
+    border: 1px solid var(--border-strong);
+    color: var(--text-muted);
+  }
+  .toggle.on { color: var(--accent); border-color: var(--accent-border); background: var(--accent-soft); }
+
+  /* 提示条 / 错误条 */
+  .banner {
+    display: flex;
+    gap: 9px;
+    padding: 10px 12px;
+    margin-bottom: 12px;
+    border: 1px solid;
+    border-radius: 8px;
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  .banner .b-ico { font-weight: 700; flex: none; }
+  .banner.error { border-color: var(--danger-border); background: var(--danger-soft); color: var(--danger); }
+  .banner.warn { border-color: var(--warn-border); background: var(--warn-soft); color: var(--warn); }
+  .banner strong { display: block; color: inherit; }
+  .banner .b-sub { color: var(--text-muted); }
+
+  /* ── 确认弹窗 ───────────────────────────────────────────────── */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
+    display: grid;
+    place-items: center;
+    padding: 24px;
+    background: rgba(0, 0, 0, 0.5);
+  }
+  .confirm-card {
+    width: min(430px, 100%);
+    padding: 20px 22px 18px;
+    background: var(--modal-bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 11px;
+    box-shadow: var(--shadow);
+  }
+  .confirm-card h3 { margin: 0 0 10px; font-size: 15px; font-weight: 600; }
+  .confirm-card p { margin: 0 0 8px; font-size: 12.5px; color: var(--text-muted); line-height: 1.6; }
+  .confirm-card .obj { color: var(--text); font-weight: 600; }
+  .confirm-extra {
+    margin-top: 12px;
+    padding: 9px 11px;
+    border-left: 2px solid var(--accent);
+    background: var(--accent-soft);
+    border-radius: 0 6px 6px 0;
+    font-size: 12px;
+    color: var(--text);
+    line-height: 1.6;
+  }
+  .confirm-extra.warn { border-left-color: var(--warn); background: var(--warn-soft); }
+  .confirm-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 18px;
+  }
+  .confirm-hint {
+    margin: 12px 0 0;
+    font-size: 11px;
+    color: var(--text-faint);
+  }
+
+  /* ── Notice ─────────────────────────────────────────────────── */
+  .notice-layer {
+    position: fixed;
+    right: 18px;
+    bottom: 18px;
+    z-index: 120;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(374px, calc(100vw - 36px));
+  }
+  .notice {
+    background: var(--notice-bg);
+    color: #eaeaea;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-left: 3px solid var(--ok);
+    border-radius: 8px;
+    padding: 11px 13px 9px;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+    font-size: 12.5px;
+    line-height: 1.5;
+  }
+  .notice.warn { border-left-color: var(--warn); }
+  .notice.error { border-left-color: var(--danger); }
+  .notice-head { display: flex; align-items: flex-start; gap: 8px; }
+  .notice-text { flex: 1; min-width: 0; }
+  .notice-sub { margin-top: 4px; font-size: 11px; color: #b4b4b4; line-height: 1.5; }
+  .notice-undo {
+    appearance: none;
+    flex: none;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: transparent;
+    color: #fff;
+    font-size: 12px;
+    padding: 4px 9px;
+    border-radius: 5px;
+    cursor: pointer;
+  }
+  .notice-undo:hover { background: rgba(255, 255, 255, 0.12); }
+  .notice-undo:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  .notice-progress {
+    height: 2px;
+    margin-top: 9px;
+    border-radius: 2px;
+    background: rgba(255, 255, 255, 0.14);
+    overflow: hidden;
+  }
+  .notice-progress i { display: block; height: 100%; background: var(--ok); transition: width 0.2s linear; }
+  .notice.warn .notice-progress i { background: var(--warn); }
+  .notice.error .notice-progress i { background: var(--danger); }
+  .notice-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 5px; font-size: 10.5px; color: #a6a6a6; }
+
+  /* ── 窄宽度 ─────────────────────────────────────────────────── */
+  .narrow .obs-modal { max-width: 392px; height: min(700px, calc(100vh - 130px)); }
+  .narrow .obs-settings-nav { display: none; }
+  .narrow .mobile-nav {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--border);
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .narrow .obs-settings-content { padding: 16px 14px 20px; }
+  .narrow .profile-row { display: block; row-gap: 0; }
+  .narrow .row-main { width: 100%; }
+  .narrow .row-actions { width: 100%; justify-content: flex-end; margin-top: 8px; }
+  .narrow .setting-item { flex-wrap: wrap; row-gap: 8px; }
+  .narrow .si-main { flex: 1 1 62%; }
+  .narrow .topbar-mock { max-width: 392px; flex-wrap: wrap; }
+  .narrow .row-note { padding-left: 13px; }
+  .mobile-nav { display: none; }
+
+  /* ── 截图模式 ───────────────────────────────────────────────── */
+  .mode-shot .pw-shell { grid-template-columns: minmax(0, 1fr); }
+  .mode-shot .pw-toolbar,
+  .mode-shot .pw-scenarios,
+  .mode-shot .pw-notes { display: none; }
+  .mode-shot .pw-canvas { min-height: 100vh; padding: 24px; gap: 10px; justify-content: flex-start; }
+  .shot-caption {
+    display: none;
+    width: 100%;
+    max-width: 940px;
+    font-size: 12px;
+    color: var(--text-muted);
+    letter-spacing: 0.02em;
+  }
+  .mode-shot .shot-caption { display: block; }
+  .shot-caption b { color: var(--text); font-weight: 600; }
+  .narrow .shot-caption { max-width: 392px; }
+
+  @media (max-width: 1180px) {
+    .pw-shell { grid-template-columns: 200px minmax(0, 1fr) 300px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+</style>
+</head>
+<body>
+<div class="pw-shell">
+  <!-- 顶部工具条（截图模式下隐藏） -->
+  <div class="pw-toolbar">
+    <div class="brand">Ratel · 模型配置删除<span>低保真原型 · 设置 Modal 二级页</span></div>
+    <div class="controls">
+      <div class="ctl">
+        <span>主题</span>
+        <div class="seg" data-ctl="theme">
+          <button type="button" data-val="dark" aria-pressed="true">深色</button>
+          <button type="button" data-val="light" aria-pressed="false">浅色</button>
+        </div>
+      </div>
+      <div class="ctl">
+        <span>宽度</span>
+        <div class="seg" data-ctl="width">
+          <button type="button" data-val="wide" aria-pressed="true">标准</button>
+          <button type="button" data-val="narrow" aria-pressed="false">窄</button>
+        </div>
+      </div>
+      <div class="ctl">
+        <span>撤销行为</span>
+        <div class="seg" data-ctl="undo">
+          <button type="button" data-val="restore" aria-pressed="true">恢复原当前套</button>
+          <button type="button" data-val="keep" aria-pressed="false">不设为当前</button>
+        </div>
+      </div>
+      <label class="ctl" style="cursor:pointer">
+        <input type="checkbox" id="failToggle">
+        模拟落盘失败
+      </label>
+      <button class="btn" type="button" id="resetBtn">重载当前场景</button>
+    </div>
+  </div>
+
+  <!-- 左：状态清单 -->
+  <aside class="pw-scenarios" aria-label="状态清单">
+    <div class="panel-label">状态清单 · 共 10 组</div>
+    <div id="scenarioList"></div>
+  </aside>
+
+  <!-- 中：画布 -->
+  <section class="pw-canvas">
+    <div class="shot-caption" id="shotCaption"></div>
+    <div class="topbar-mock" id="topbarMock" hidden></div>
+    <div class="obs-modal" role="dialog" aria-modal="false" aria-label="Ratel 设置">
+      <div class="obs-modal-head">
+        <div class="t">设置</div>
+        <button class="x" type="button" aria-label="关闭设置（示意）">✕</button>
+      </div>
+      <div class="mobile-nav">对话模型</div>
+      <div class="obs-modal-main">
+        <nav class="obs-settings-nav" aria-label="设置分组">
+          <div class="nav-item"><span class="nav-ico">◧</span>通用</div>
+          <div class="nav-item"><span class="nav-ico">◐</span>外观</div>
+          <div class="nav-item on"><span class="nav-ico">◈</span>对话模型</div>
+          <div class="nav-item"><span class="nav-ico">▤</span>笔记索引</div>
+          <div class="nav-item"><span class="nav-ico">◉</span>记忆与权限</div>
+          <div class="nav-item"><span class="nav-ico">⚙</span>高级</div>
+          <div class="nav-item"><span class="nav-ico">?</span>关于</div>
+        </nav>
+        <div class="obs-settings-content" id="content"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 右：当前场景 + 五个待定项 -->
+  <aside class="pw-notes" aria-label="设计说明与待定项">
+    <div class="notes-block">
+      <div class="panel-label">当前场景</div>
+      <h3 id="noteTitle"></h3>
+      <ul id="notePoints"></ul>
+    </div>
+    <div class="notes-block">
+      <div class="panel-label">五个待定项</div>
+      <p style="margin:0 0 12px;font-size:11.5px;color:var(--text-faint)">
+        页内黄色数字对应下列编号；只有相关状态才出现图钉。
+      </p>
+      <ol class="open-list">
+        <li>
+          <span class="pin pin-lg">1</span>
+          <b>撤销窗口 8 秒</b>
+          <p>原型按 8 秒倒计时展示：倒计时结束才视为最终删除，期间 Notice 上有「撤销」。8 秒要自定义 Notice 承载按钮与进度（Obsidian 默认 Notice 为纯文本、3–5 秒）。</p>
+          <p class="ask">8 秒是否够读完「删了哪一套」并点到撤销？备选：6 秒 / 10 秒，或改为列表顶部常驻撤销条。</p>
+        </li>
+        <li>
+          <span class="pin pin-lg">2</span>
+          <b>撤销是否恢复当前套</b>
+          <p>删的是当前套时，撤销有两种结果：A 恢复并把当前套切回被删的那套；B 只恢复行、当前套留在已切换的目标上，提示「已恢复，未设为当前」。工具条「撤销行为」可切换两种演示。</p>
+          <p class="ask">用户预期是「回到删除前」还是「保持现在的当前套」？B 更稳，A 更直觉，需定一个。</p>
+        </li>
+        <li>
+          <span class="pin pin-lg">3</span>
+          <b>唯一一套时：禁用还是可点提示</b>
+          <p>原型按决策做成禁用 + 行内说明（说明与按钮用 aria-describedby 关联，键盘可读到原因）。备选是按钮可点、点击后弹提示「至少保留一套，先新建一套」。</p>
+          <p class="ask">禁用更安全但「为什么不能点」只能靠说明；可点提示多一次点击但原因更显眼。取哪个？</p>
+        </li>
+        <li>
+          <span class="pin pin-lg">4</span>
+          <b>删当前套：切到相邻下一套</b>
+          <p>按列表顺序取下一套；被删的是末位时回退到上一套（原型已按此实现）。目标套未配置模型时，确认弹窗会加一行警示。</p>
+          <p class="ask">末位回退到上一套是否符合预期？目标套未配置时，是仍直接切过去，还是让用户在确认弹窗里选目标套？</p>
+        </li>
+        <li>
+          <span class="pin pin-lg">5</span>
+          <b>密钥不承诺彻底清除</b>
+          <p>删除只移除配置与钥匙串里对应条目的写入；系统钥匙串可能有副本、备份，或其他库同 label 的条目。文案避免「密钥已彻底删除」。</p>
+          <p class="ask">降级文案用「已移除本插件保存的密钥条目，其他副本需在钥匙串里自行确认」，还是干脆不提密钥？</p>
+        </li>
+      </ol>
+    </div>
+  </aside>
+</div>
+
+<div class="notice-layer" id="noticeLayer" role="status" aria-live="polite"></div>
+<div id="modalLayer"></div>
+
+<script>
+/* ─────────────────────────────────────────────────────────────
+   数据与状态
+   ───────────────────────────────────────────────────────────── */
+const P = {
+  p1: { id: 'p1', name: '工作 DeepSeek', provider: 'DeepSeek', model: 'deepseek-v4-flash',
+        base: 'https://api.deepseek.com', window: '1,000,000', keyName: 'ratel-chat-key-1' },
+  p2: { id: 'p2', name: '复杂文案', provider: 'DeepSeek', model: 'deepseek-v4-pro',
+        base: 'https://api.deepseek.com', window: '1,000,000', keyName: 'ratel-chat-key-2' },
+  p3: { id: 'p3', name: '备用接口', provider: '自定义', model: '',
+        base: 'https://example.com/v1', window: '—', keyName: 'ratel-chat-key-3' },
+  p4: { id: 'p4', name: '本地 Ollama', provider: 'Ollama（本地）', model: 'llama3.2',
+        base: 'http://localhost:11434/v1', window: '131,072', keyName: '' },
+};
+
+const clone = (list) => list.map((p) => ({ ...p }));
+const canon = () => clone([P.p1, P.p2, P.p3, P.p4]);
+/** 让「下一套」是未配置的那套，用来演示目标套未配置的提示 */
+const emptyNext = () => clone([P.p1, P.p3, P.p2, P.p4]);
+
+const S = {
+  theme: 'dark',
+  narrow: false,
+  undoMode: 'restore',      // restore | keep
+  failSave: false,
+  shot: false,
+  scenario: 'list-default',
+  profiles: [],
+  activeId: 'p1',
+  page: 'list',             // list | detail
+  detailId: null,
+  confirm: null,            // { id, index, wasActive, targetId, from }
+  banner: null,             // { tone, title, sub }
+  notice: null,             // { tone, text, sub, undo, remaining, pinned }
+  pendingUndo: null,        // { profile, index, wasActive, targetId }
+  demoFocusId: null,
+  header: null,             // { model, from, note }
+  flashId: null,
+  returnFocus: null,        // { action: 'delete'|'detail-delete', id }
+};
+
+const UNDO_SECONDS = 8;
+let noticeDeadline = 0;
+let noticeTimer = null;
+
+const byId = (id) => S.profiles.find((p) => p.id === id);
+
+/* ─────────────────────────────────────────────────────────────
+   场景定义
+   ───────────────────────────────────────────────────────────── */
+const SCENARIOS = [
+  {
+    id: 'list-default', no: '01', title: '列表默认',
+    setup() {
+      S.profiles = canon();
+      S.activeId = 'p1';
+      S.demoFocusId = 'p2';
+    },
+    points: [
+      '每行操作区：查看（进二级页）、删除，与行名并列，不做隐藏手势。',
+      '删除一律用危险色文字按钮；当前套有「当前」标记，行底色也随强调色。',
+      '键盘：Tab 可到每行名称与两个按钮，焦点环用强调色；Enter 进二级页。',
+      '本图焦点示例停在第二行的「删除」上。',
+    ],
+  },
+  {
+    id: 'list-single', no: '02', title: '只剩一套',
+    setup() {
+      S.profiles = clone([P.p1]);
+      S.activeId = 'p1';
+    },
+    points: [
+      '只剩一套时删除按钮禁用，行下补一句原因，并用 aria-describedby 关联。',
+      '不把「新建配置」做成唯一出路的高亮主按钮，避免抢走列表本身的注意力（待定项 3）。',
+      '唯一一套若是未配置的空套，说明文案相同：仍然不允许删。',
+    ],
+  },
+  {
+    id: 'confirm-other', no: '03', title: '确认弹窗 · 删非当前套',
+    setup() {
+      S.profiles = canon();
+      S.activeId = 'p1';
+      buildConfirm('p2', 'list');
+    },
+    points: [
+      '标题带配置名，正文说明会影响什么；删除是危险主按钮，取消是默认焦点。',
+      'Esc 关闭等同于取消，焦点回到触发删除的那一行按钮。',
+      '当前套没被选中时，弹窗不出现「删除后切换」的行。',
+    ],
+  },
+  {
+    id: 'confirm-active', no: '04', title: '确认弹窗 · 删当前套',
+    setup() {
+      S.profiles = canon();
+      S.activeId = 'p1';
+      buildConfirm('p1', 'list');
+    },
+    points: [
+      '额外一行写明「删除后切换到「复杂文案」」，避免用户删完才发现对话换了模型。',
+      '目标套按列表顺序取下一套；这里是已配置的那套，所以只给切换结果，不报警。',
+      '危险主按钮仍是「删除并切换」，动词写清后果。',
+    ],
+  },
+  {
+    id: 'confirm-active-empty', no: '04b', title: '确认弹窗 · 删当前套（目标未配置）',
+    setup() {
+      S.profiles = emptyNext();
+      S.activeId = 'p1';
+      buildConfirm('p1', 'list');
+    },
+    points: [
+      '目标套没有模型时，切换行转为警示色，并说明「切换后可能无法发送」。',
+      '不阻止删除：用户可能就是想删掉当前套、稍后再配下一套。',
+      '警示只说后果，不提供「先去配置」的跳转，避免把确认弹窗做成第二个设置页。',
+    ],
+  },
+  {
+    id: 'deleted-other', no: '05', title: '删除成功 · 非当前套',
+    setup() {
+      S.profiles = canon().filter((p) => p.id !== 'p2');
+      S.activeId = 'p1';
+      S.notice = {
+        tone: 'ok',
+        text: '已删除「复杂文案」',
+        sub: '8 秒内可撤销；当前套没有变化。',
+        undo: true,
+        remaining: UNDO_SECONDS,
+      };
+      S.pendingUndo = { profile: P.p2, index: 1, wasActive: false, targetId: 'p1' };
+    },
+    points: [
+      '行立即消失，不重绘整页；撤销期间保留原下标，撤销时插回原位。',
+      'Notice 带「撤销」按钮与倒计时进度，倒计时结束才算最终删除。',
+      '当前套标记不受影响，顶栏模型名不变。',
+    ],
+  },
+  {
+    id: 'deleted-active', no: '06', title: '删除成功 · 当前套',
+    setup() {
+      S.profiles = canon().filter((p) => p.id !== 'p1');
+      S.activeId = 'p2';
+      S.flashId = 'p2';
+      S.header = { model: 'deepseek-v4-pro', from: 'deepseek-v4-flash', note: '当前对话已改用这一套的模型' };
+      S.notice = {
+        tone: 'ok',
+        text: '已删除「工作 DeepSeek」，已切换到「复杂文案」',
+        sub: '8 秒内可撤销；撤销结果见待定项 2。',
+        undo: true,
+        remaining: UNDO_SECONDS,
+      };
+      S.pendingUndo = { profile: P.p1, index: 0, wasActive: true, targetId: 'p2' };
+    },
+    points: [
+      '当前标记整体迁移到目标套，目标行闪一下强调色，避免用户找不到「现在用的是哪套」。',
+      '顶栏模型名同时变化，示意条给出「原模型 → 新模型」，这段提示只在删除当前套时出现。',
+      '撤销入口与普通删除共用同一个 Notice 形态。',
+    ],
+  },
+  {
+    id: 'undo-restore', no: '07a', title: '撤销 · 恢复为当前套',
+    setup() {
+      S.profiles = canon();
+      S.activeId = 'p1';
+      S.notice = {
+        tone: 'ok',
+        text: '已恢复「工作 DeepSeek」，并设为当前',
+        sub: '列表位置与当前标记都已回到删除前。',
+        undo: false,
+        remaining: 0,
+        pins: [2],
+      };
+    },
+    points: [
+      '结果 A：行回到原下标，当前套也切回被删的那套，等于完全回滚。',
+      '撤销本身不产生新的密钥；恢复的是删除时保留的配置数据。',
+      '提示里明确说「并设为当前」，避免用户误以为当前套还停在临时切换的目标上。',
+    ],
+  },
+  {
+    id: 'undo-keep', no: '07b', title: '撤销 · 已恢复但未设为当前',
+    setup() {
+      S.profiles = canon();
+      S.activeId = 'p2';
+      S.header = { model: 'deepseek-v4-pro', from: 'deepseek-v4-flash', note: '当前对话仍是这一套的模型' };
+      S.notice = {
+        tone: 'ok',
+        text: '已恢复「工作 DeepSeek」，未设为当前',
+        sub: '它回到了原位置，当前套仍是「复杂文案」。',
+        undo: false,
+        remaining: 0,
+        pins: [2],
+      };
+    },
+    points: [
+      '结果 B：行回到原下标，但当前标记留在切换后的目标套上。',
+      '「已恢复，未设为当前」必须写进提示，否则用户会以为当前套也回来了。',
+      '两种结果由工具条切换，供评审时对比（待定项 2）。',
+    ],
+  },
+  {
+    id: 'save-failed', no: '08a', title: '失败回滚 · 落盘失败',
+    setup() {
+      S.profiles = canon();
+      S.activeId = 'p1';
+      S.failSave = true;
+      S.banner = {
+        tone: 'error',
+        title: '删除失败：设置未能保存，已恢复「复杂文案」',
+        sub: '它仍在原位置，当前套和密钥都没有变化。可以再试一次，或看控制台日志。',
+      };
+      S.notice = {
+        tone: 'error',
+        text: '删除失败，已回滚',
+        sub: '本次没有写入磁盘，列表与钥匙串保持原样。',
+        undo: false,
+        remaining: 0,
+      };
+      S.demoFocusId = 'p2';
+    },
+    points: [
+      '落盘失败：行回原位，列表上方给错误条，同时一条错误 Notice。',
+      '回滚要连行底色、当前标记、顶栏模型名一起还原，不能只插回一行。',
+      '文案把「没删成」与「删了但密钥可能残留」分开：这里说「没有写入磁盘」。',
+    ],
+  },
+  {
+    id: 'secret-residual', no: '08b', title: '降级 · 已删除但密钥可能残留',
+    setup() {
+      S.profiles = canon().filter((p) => p.id !== 'p1');
+      S.activeId = 'p2';
+      S.header = { model: 'deepseek-v4-pro', from: 'deepseek-v4-flash', note: '当前对话已改用这一套的模型' };
+      S.banner = {
+        tone: 'warn',
+        title: '「工作 DeepSeek」已删除',
+        sub: '本插件保存的密钥条目 ratel-chat-key-1 已请求移除；系统钥匙串里可能仍有副本或备份，需要你在钥匙串里自行确认。',
+      };
+      S.notice = {
+        tone: 'warn',
+        text: '已删除「工作 DeepSeek」，密钥可能仍有残留',
+        sub: '不承诺彻底清除：请到系统钥匙串确认 ratel-chat-key-1。',
+        undo: true,
+        remaining: UNDO_SECONDS,
+      };
+      S.pendingUndo = { profile: P.p1, index: 0, wasActive: true, targetId: 'p2' };
+    },
+    points: [
+      '配置删除成功，但密钥条目移除失败或无法确认时，走这条降级路径。',
+      '不写「密钥已彻底删除」，只写「已请求移除 + 可能残留 + 去哪确认」。',
+      '配置本身仍可撤销；密钥残留的提示在撤销后也应保留一次，避免被静默吞掉。',
+    ],
+  },
+  {
+    id: 'detail', no: '09', title: '二级页 · 详情删除与复制同区',
+    setup() {
+      S.profiles = canon();
+      S.activeId = 'p1';
+      S.page = 'detail';
+      S.detailId = 'p2';
+    },
+    points: [
+      '删除与「复制配置」同在一个「配置操作」区，不藏到页面底部单独一行。',
+      '删除是危险色文字按钮，右侧对齐；复制仍为普通按钮，两者权重拉开。',
+      '删除确认后回到列表（而不是留在已失效的详情页），并在列表给撤销。',
+    ],
+  },
+];
+
+/* ─────────────────────────────────────────────────────────────
+   渲染
+   ───────────────────────────────────────────────────────────── */
+const contentEl = document.getElementById('content');
+const noticeLayer = document.getElementById('noticeLayer');
+const modalLayer = document.getElementById('modalLayer');
+const topbarEl = document.getElementById('topbarMock');
+const shotCaption = document.getElementById('shotCaption');
+const scenarioListEl = document.getElementById('scenarioList');
+const noteTitleEl = document.getElementById('noteTitle');
+const notePointsEl = document.getElementById('notePoints');
+
+const pin = (n, large) => `<span class="pin${large ? ' pin-lg' : ''}" title="待定项 ${n}" aria-label="待定项 ${n}">${n}</span>`;
+const modelText = (p) => (p.model
+  ? `<span class="mono">${p.model}</span>`
+  : `<span style="color:var(--text-faint)">尚未配置模型</span>`);
+
+function renderScenarioList() {
+  scenarioListEl.innerHTML = SCENARIOS.map((sc) => `
+    <button class="sc-item" type="button" data-scenario="${sc.id}"
+      aria-current="${S.scenario === sc.id ? 'true' : 'false'}">
+      <span class="sc-no">${sc.no}</span><span>${sc.title}</span>
+    </button>`).join('');
+}
+
+function renderNote() {
+  const sc = SCENARIOS.find((s) => s.id === S.scenario) || SCENARIOS[0];
+  noteTitleEl.textContent = `${sc.no} ${sc.title}`;
+  notePointsEl.innerHTML = sc.points.map((p) => `<li>${p}</li>`).join('');
+  shotCaption.innerHTML = `<b>${sc.no}</b> · ${sc.title}${S.narrow ? ' · 窄宽度' : ''}${S.theme === 'light' ? ' · 浅色' : ' · 深色'}`;
+}
+
+function renderHeader() {
+  if (!S.header) {
+    topbarEl.hidden = true;
+    topbarEl.innerHTML = '';
+    return;
+  }
+  topbarEl.hidden = false;
+  topbarEl.innerHTML = `
+    <span class="tb-label">对话面板顶栏（示意）</span>
+    <span class="model-chip changed"><span class="chip-dot" aria-hidden="true"></span>${S.header.model}</span>
+    <span class="tb-note">原 ${S.header.from} · ${S.header.note}</span>`;
+}
+
+function renderBanner() {
+  if (!S.banner) return '';
+  const b = S.banner;
+  return `<div class="banner ${b.tone}" role="alert">
+    <span class="b-ico" aria-hidden="true">${b.tone === 'error' ? '!' : '△'}</span>
+    <span><strong>${b.title}</strong><span class="b-sub">${b.sub}</span></span>
+  </div>`;
+}
+
+function renderListPage() {
+  const only = S.profiles.length === 1;
+  const rows = S.profiles.map((p) => {
+    const current = p.id === S.activeId;
+    const focusDelete = S.demoFocusId === p.id;
+    const flash = S.flashId === p.id;
+    return `
+      <div class="profile-row${current ? ' is-current' : ''}"
+           data-row-id="${p.id}">
+        <button class="row-main" type="button" data-open-id="${p.id}"
+          aria-label="查看「${p.name}」${current ? '，当前使用中' : ''}">
+          <span class="si-name">${p.name}${current ? `<span class="badge-current${flash ? ' badge-flash' : ''}">当前</span>` : ''}</span>
+          <span class="si-desc">${modelText(p)}</span>
+        </button>
+        <div class="row-actions">
+          <button class="btn" type="button" data-open-id="${p.id}">查看</button>
+          <button class="btn mod-danger-ghost${focusDelete ? ' demo-focus' : ''}" type="button"
+            data-delete-id="${p.id}"
+            ${only ? 'disabled aria-describedby="only-hint" title="唯一一套配置不能删除"' : ''}
+            aria-label="删除「${p.name}」">删除</button>
+        </div>
+      </div>
+      ${only ? `<div class="row-note" id="only-hint">
+        <span class="why">唯一一套配置不能删除。</span>
+        <span>先新建一套，再删这一套。</span>${pin(3)}
+      </div>` : ''}`;
+  }).join('');
+
+  return `
+    <h2 class="group-heading">已保存的配置</h2>
+    ${renderBanner()}
+    <div class="setting-items" role="list" aria-label="已保存的配置">${rows}</div>
+    <button class="add-item" type="button">＋ 新建配置</button>
+    <h2 class="group-heading" style="margin-top:22px">对话</h2>
+    <div class="setting-items">
+      <div class="setting-item">
+        <div class="si-main">
+          <div class="si-name">自动压缩上下文</div>
+          <div class="si-desc">接近上限时压缩发给模型的内容，气泡都留着</div>
+        </div>
+        <span class="toggle on">开</span>
+      </div>
+    </div>`;
+}
+
+function renderDetailPage() {
+  const p = byId(S.detailId);
+  if (!p) return renderListPage();
+  const current = p.id === S.activeId;
+  return `
+    <div class="page-head">
+      <button class="back-btn" type="button" data-action="back" aria-label="返回已保存的配置">←</button>
+      <h2 class="page-title">${p.name}</h2>
+      <span class="page-sub">${current ? '当前使用中' : '未设为当前'}</span>
+    </div>
+    <div class="setting-items">
+      <div class="setting-item">
+        <div class="si-main"><div class="si-name">名称</div><div class="si-desc">显示在列表中的名称，不是提供商</div></div>
+        <span class="mono">${p.name}</span>
+      </div>
+      <div class="setting-item">
+        <div class="si-main"><div class="si-name">提供商</div><div class="si-desc mono">${p.base}</div></div>
+        <span class="mono">${p.provider}</span>
+      </div>
+      <div class="setting-item">
+        <div class="si-main"><div class="si-name">API 密钥</div>
+          <div class="si-desc">钥匙串名称 ${p.keyName || '—'}。保存在本机，可修改，不会写入库。</div></div>
+        <span class="mono" style="color:var(--text-faint)">••••••••</span>
+      </div>
+      <div class="setting-item">
+        <div class="si-main"><div class="si-name">模型</div><div class="si-desc">来自名单，也可手填</div></div>
+        <span class="mono">${p.model || '尚未配置'}</span>
+      </div>
+      <div class="setting-item">
+        <div class="si-main"><div class="si-name">上下文长度</div><div class="si-desc">按供应商和模型 id 查表</div></div>
+        <span class="mono">${p.window}</span>
+      </div>
+    </div>
+    <h2 class="group-heading" style="margin-top:20px">配置操作</h2>
+    <div class="setting-items">
+      <div class="setting-item">
+        <div class="si-main">
+          <div class="si-name">复制配置</div>
+          <div class="si-desc">复制模型、地址、窗口和密钥；副本不会自动设为当前</div>
+        </div>
+        <button class="btn" type="button" data-action="copy">复制配置</button>
+      </div>
+      <div class="setting-item">
+        <div class="si-main">
+          <div class="si-name">删除此配置</div>
+          <div class="si-desc">删除后返回列表。本插件保存的密钥条目会请求移除，但钥匙串里可能仍有副本。${pin(5)}</div>
+        </div>
+        <button class="btn mod-danger-ghost" type="button" data-action="detail-delete">删除此配置</button>
+      </div>
+    </div>`;
+}
+
+function renderContent() {
+  contentEl.innerHTML = S.page === 'detail' ? renderDetailPage() : renderListPage();
+}
+
+function renderNotice() {
+  if (!S.notice) {
+    noticeLayer.innerHTML = '';
+    return;
+  }
+  const n = S.notice;
+  const left = Math.max(0, n.remaining || 0);
+  const pct = n.undo ? Math.max(0, Math.min(100, (left / UNDO_SECONDS) * 100)) : 0;
+  noticeLayer.innerHTML = `
+    <div class="notice ${n.tone}" role="status">
+      <div class="notice-head">
+        <div class="notice-text">${n.text}${(n.pins || []).map((x) => pin(x)).join('')}${n.sub ? `<div class="notice-sub">${n.sub}</div>` : ''}</div>
+        ${n.undo ? '<button class="notice-undo" type="button" data-action="undo">撤销</button>' : ''}
+      </div>
+      ${n.undo ? `
+      <div class="notice-progress"><i style="width:${pct}%"></i></div>
+      <div class="notice-meta"><span>${left} 秒后不可撤销 ${pin(1)}${pin(2)}</span><span>撤销后回到原位</span></div>` : ''}
+    </div>`;
+}
+
+function renderConfirm() {
+  if (!S.confirm) {
+    modalLayer.innerHTML = '';
+    return;
+  }
+  const c = S.confirm;
+  const p = byId(c.id);
+  if (!p) { modalLayer.innerHTML = ''; return; }
+  const target = c.targetId ? byId(c.targetId) : null;
+  const targetEmpty = target && !target.model;
+
+  const extra = target ? `
+    <div class="confirm-extra${targetEmpty ? ' warn' : ''}">
+      <div>删除后将切换到「<b>${target.name}</b>」<span style="color:var(--text-muted)">（列表里相邻的下一套）</span>${pin(4)}</div>
+      <div style="margin-top:4px;color:${targetEmpty ? 'var(--warn)' : 'var(--text-muted)'};font-size:11.5px">
+        ${targetEmpty
+          ? '「' + target.name + '」还没有配置模型，切换后对话可能无法发送。'
+          : '当前对话会立即改用这套配置的模型：' + target.model}
+      </div>
+    </div>` : '';
+
+  modalLayer.innerHTML = `
+    <div class="overlay" data-role="overlay">
+      <div class="confirm-card" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmDesc">
+        <h3 id="confirmTitle">删除「${p.name}」？</h3>
+        <p id="confirmDesc">这套配置会从列表移除，地址、模型和窗口设置一起删除。${c.wasActive ? '' : '当前套不会改变。'}</p>
+        <p style="font-size:11.5px">本插件保存的密钥条目 <span class="mono">${p.keyName || '—'}</span> 会请求移除；系统钥匙串里可能仍有副本。${pin(5)}</p>
+        ${extra}
+        <div class="confirm-actions">
+          <button class="btn" type="button" data-action="cancel" id="confirmCancel">取消</button>
+          <button class="btn mod-destructive" type="button" data-action="confirm" id="confirmOk">${target ? '删除并切换' : '删除'}</button>
+        </div>
+        <p class="confirm-hint">Esc 取消 · 默认焦点在「取消」</p>
+      </div>
+    </div>`;
+}
+
+function render() {
+  renderScenarioList();
+  renderNote();
+  renderHeader();
+  renderContent();
+  renderNotice();
+  renderConfirm();
+  if (S.returnFocus) {
+    const sel = S.returnFocus.action === 'delete'
+      ? `[data-delete-id="${S.returnFocus.id}"]`
+      : '[data-action="detail-delete"]';
+    const el = document.querySelector(sel);
+    S.returnFocus = null;
+    if (el) requestAnimationFrame(() => el.focus());
+  }
+}
+
+/* ─────────────────────────────────────────────────────────────
+   删除流程
+   ───────────────────────────────────────────────────────────── */
+function buildConfirm(id, from) {
+  const index = S.profiles.findIndex((p) => p.id === id);
+  const p = S.profiles[index];
+  if (!p) return;
+  const wasActive = id === S.activeId;
+  let targetId = null;
+  if (wasActive) {
+    const next = S.profiles[index + 1] || S.profiles[index - 1];
+    targetId = next ? next.id : null;
+  }
+  S.confirm = { id, index, wasActive, targetId, from };
+}
+
+function requestDelete(id) {
+  if (S.profiles.length <= 1) return;
+  buildConfirm(id, S.page);
+  S.returnFocus = { action: 'delete', id };
+  render();
+  focusCancel();
+}
+
+function focusCancel() {
+  requestAnimationFrame(() => {
+    const cancel = document.getElementById('confirmCancel');
+    if (cancel) cancel.focus();
+  });
+}
+
+function cancelConfirm() {
+  const c = S.confirm;
+  S.confirm = null;
+  render();
+  if (c) {
+    S.returnFocus = { action: 'delete', id: c.id };
+    const el = document.querySelector(`[data-delete-id="${c.id}"]`);
+    if (el) el.focus();
+  }
+}
+
+function confirmDelete() {
+  const c = S.confirm;
+  if (!c) return;
+  const p = byId(c.id);
+  if (!p) { S.confirm = null; render(); return; }
+  S.confirm = null;
+  S.flashId = null;
+
+  // 落盘失败：行不下线，原地回滚 + 错误反馈
+  if (S.failSave) {
+    S.banner = {
+      tone: 'error',
+      title: `删除失败：设置未能保存，已恢复「${p.name}」`,
+      sub: '它仍在原位置，当前套和密钥都没有变化。可以再试一次，或看控制台日志。',
+    };
+    S.notice = {
+      tone: 'error',
+      text: '删除失败，已回滚',
+      sub: '本次没有写入磁盘，列表与钥匙串保持原样。',
+      undo: false,
+      remaining: 0,
+    };
+    if (c.from === 'detail') S.page = 'list';
+    render();
+    return;
+  }
+
+  finalizeUndo(); // 同一时间只保留一层撤销
+
+  S.profiles.splice(c.index, 1);
+  S.page = 'list';
+
+  if (c.wasActive) {
+    const target = byId(c.targetId);
+    S.activeId = c.targetId;
+    S.header = {
+      model: target ? (target.model || '尚未配置模型') : '',
+      from: p.model || '尚未配置模型',
+      note: target && target.model ? '当前对话已改用这一套的模型' : '目标套尚未配置模型',
+    };
+    S.flashId = c.targetId;
+  }
+
+  S.pendingUndo = {
+    profile: p,
+    index: c.index,
+    wasActive: c.wasActive,
+    targetId: c.targetId,
+  };
+
+  S.notice = {
+    tone: 'ok',
+    text: c.wasActive
+      ? `已删除「${p.name}」，已切换到「${(byId(c.targetId) || {}).name || '相邻一套'}」`
+      : `已删除「${p.name}」`,
+    sub: c.wasActive ? '8 秒内可撤销；撤销结果见待定项 2。' : '8 秒内可撤销；当前套没有变化。',
+    undo: true,
+    remaining: UNDO_SECONDS,
+  };
+
+  render();
+  startNoticeTimer();
+
+  // 焦点落到相邻行的删除按钮，避免删除后焦点丢失
+  const idx = Math.min(c.index, S.profiles.length - 1);
+  const nextProfile = S.profiles[idx];
+  if (nextProfile) {
+    const el = document.querySelector(`[data-delete-id="${nextProfile.id}"]`);
+    if (el) requestAnimationFrame(() => el.focus());
+  }
+}
+
+function startNoticeTimer() {
+  stopNoticeTimer();
+  if (S.shot || !S.notice || !S.notice.undo) return;
+  noticeDeadline = Date.now() + UNDO_SECONDS * 1000;
+  noticeTimer = window.setInterval(tickNotice, 120);
+}
+
+function stopNoticeTimer() {
+  if (noticeTimer) window.clearInterval(noticeTimer);
+  noticeTimer = null;
+}
+
+function tickNotice() {
+  if (!S.notice) { stopNoticeTimer(); return; }
+  const left = Math.max(0, noticeDeadline - Date.now());
+  S.notice.remaining = Math.ceil(left / 1000);
+  const bar = noticeLayer.querySelector('.notice-progress i');
+  const meta = noticeLayer.querySelector('.notice-meta span');
+  if (bar) bar.style.width = `${Math.max(0, (left / (UNDO_SECONDS * 1000)) * 100)}%`;
+  if (meta) meta.innerHTML = `${S.notice.remaining} 秒后不可撤销 ${pin(1)}${pin(2)}`;
+  if (left <= 0) finalizeUndo();
+}
+
+/** 倒计时结束：最终删除，撤销层清空 */
+function finalizeUndo() {
+  stopNoticeTimer();
+  if (!S.pendingUndo) {
+    if (S.notice && S.notice.undo) { S.notice = null; renderNotice(); }
+    return;
+  }
+  S.pendingUndo = null;
+  const hadFocus = noticeLayer.contains(document.activeElement);
+  S.notice = null;
+  renderNotice();
+  if (hadFocus) {
+    const row = contentEl.querySelector('[data-open-id]');
+    if (row) requestAnimationFrame(() => row.focus());
+  }
+}
+
+function undoDelete() {
+  const u = S.pendingUndo;
+  if (!u) return;
+  stopNoticeTimer();
+  S.pendingUndo = null;
+
+  const restore = { ...u.profile };
+  const at = Math.min(u.index, S.profiles.length);
+  S.profiles.splice(at, 0, restore);
+  S.banner = null;
+
+  if (u.wasActive && S.undoMode === 'restore') {
+    S.activeId = restore.id;
+    S.header = { model: restore.model || '尚未配置模型', from: (byId(u.targetId) || {}).model || '—', note: '已切回被删除的那一套' };
+    S.notice = {
+      tone: 'ok',
+      text: `已恢复「${restore.name}」，并设为当前`,
+      sub: '列表位置与当前标记都已回到删除前。',
+      undo: false,
+      remaining: 0,
+    };
+  } else if (u.wasActive && S.undoMode === 'keep') {
+    S.notice = {
+      tone: 'ok',
+      text: `已恢复「${restore.name}」，未设为当前`,
+      sub: `它回到了原位置，当前套仍是「${(byId(S.activeId) || {}).name || '切换后的那一套'}」。`,
+      undo: false,
+      remaining: 0,
+    };
+  } else {
+    S.notice = {
+      tone: 'ok',
+      text: `已恢复「${restore.name}」`,
+      sub: '回到了原来的位置，当前套没有变化。',
+      undo: false,
+      remaining: 0,
+    };
+  }
+
+  S.flashId = restore.id;
+  render();
+  // 撤销按钮随 Notice 消失，焦点要落到恢复的那一行，不能丢到 body
+  const rowBtn = contentEl.querySelector(`[data-open-id="${restore.id}"]`);
+  if (rowBtn) requestAnimationFrame(() => rowBtn.focus());
+}
+
+/* ─────────────────────────────────────────────────────────────
+   事件绑定
+   ───────────────────────────────────────────────────────────── */
+contentEl.addEventListener('click', (ev) => {
+  const del = ev.target.closest('[data-delete-id]');
+  if (del) { ev.stopPropagation(); if (!del.disabled) requestDelete(del.dataset.deleteId); return; }
+
+  const open = ev.target.closest('[data-open-id]');
+  if (open) {
+    S.page = 'detail';
+    S.detailId = open.dataset.openId;
+    render();
+    return;
+  }
+
+  const act = ev.target.closest('[data-action]');
+  if (!act) return;
+  if (act.dataset.action === 'back') { S.page = 'list'; render(); }
+  if (act.dataset.action === 'copy') {
+    S.notice = { tone: 'ok', text: '已复制配置，副本不会自动设为当前', sub: '', undo: false, remaining: 0 };
+    render();
+  }
+  if (act.dataset.action === 'detail-delete') {
+    const id = S.detailId;
+    if (S.profiles.length <= 1) return;
+    buildConfirm(id, 'detail');
+    S.returnFocus = { action: 'detail-delete', id };
+    render();
+    focusCancel();
+  }
+});
+
+modalLayer.addEventListener('click', (ev) => {
+  if (ev.target.dataset.role === 'overlay') { cancelConfirm(); return; }
+  const act = ev.target.closest('[data-action]');
+  if (!act) return;
+  if (act.dataset.action === 'cancel') cancelConfirm();
+  if (act.dataset.action === 'confirm') confirmDelete();
+});
+
+noticeLayer.addEventListener('click', (ev) => {
+  const act = ev.target.closest('[data-action]');
+  if (act && act.dataset.action === 'undo') undoDelete();
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (S.confirm) {
+    if (ev.key === 'Escape') { ev.preventDefault(); cancelConfirm(); return; }
+    if (ev.key === 'Tab') {
+      const f = Array.from(document.querySelectorAll('.confirm-card .btn'));
+      if (f.length < 2) return;
+      const first = f[0], last = f[f.length - 1];
+      if (ev.shiftKey && document.activeElement === first) { ev.preventDefault(); last.focus(); }
+      else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+    }
+    return;
+  }
+  if (ev.key === 'Escape' && S.notice) { stopNoticeTimer(); S.notice = null; renderNotice(); }
+  if ((ev.key === 'Enter' || ev.key === ' ') && document.activeElement?.classList.contains('row-main')) {
+    ev.preventDefault();
+    document.activeElement.click();
+  }
+});
+
+scenarioListEl.addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-scenario]');
+  if (btn) applyScenario(btn.dataset.scenario);
+});
+
+document.querySelector('.controls').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('.seg button');
+  if (!btn) return;
+  const ctl = btn.closest('[data-ctl]').dataset.ctl;
+  const val = btn.dataset.val;
+  if (ctl === 'theme') {
+    S.theme = val;
+    document.documentElement.dataset.theme = val;
+  }
+  if (ctl === 'width') {
+    S.narrow = val === 'narrow';
+    document.body.classList.toggle('narrow', S.narrow);
+  }
+  if (ctl === 'undo') S.undoMode = val;
+  document.querySelectorAll(`[data-ctl="${ctl}"] button`)
+    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.val === val)));
+  renderNote();
+});
+
+document.getElementById('failToggle').addEventListener('change', (ev) => {
+  S.failSave = ev.target.checked;
+});
+
+document.getElementById('resetBtn').addEventListener('click', () => {
+  applyScenario(S.scenario);
+});
+
+/* ─────────────────────────────────────────────────────────────
+   启动与场景切换
+   ───────────────────────────────────────────────────────────── */
+function resetState() {
+  stopNoticeTimer();
+  S.profiles = [];
+  S.activeId = 'p1';
+  S.page = 'list';
+  S.detailId = null;
+  S.confirm = null;
+  S.banner = null;
+  S.notice = null;
+  S.pendingUndo = null;
+  S.header = null;
+  S.demoFocusId = null;
+  S.flashId = null;
+  S.returnFocus = null;
+  S.failSave = false;
+  document.getElementById('failToggle').checked = false;
+}
+
+function applyScenario(id) {
+  resetState();
+  S.scenario = id;
+  const sc = SCENARIOS.find((s) => s.id === id) || SCENARIOS[0];
+  sc.setup();
+  render();
+  if (S.confirm) focusCancel();
+  if (S.notice && S.notice.undo) startNoticeTimer();
+}
+
+function boot() {
+  const params = new URLSearchParams(location.search);
+  S.shot = params.get('shot') === '1';
+  if (S.shot) document.body.classList.add('mode-shot');
+
+  const theme = params.get('theme');
+  S.theme = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.dataset.theme = S.theme;
+
+  S.narrow = params.get('narrow') === '1';
+  if (S.narrow) document.body.classList.add('narrow');
+
+  const undo = params.get('undo');
+  if (undo === 'keep' || undo === 'restore') S.undoMode = undo;
+
+  document.querySelectorAll('[data-ctl="theme"] button')
+    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.val === S.theme)));
+  document.querySelectorAll('[data-ctl="width"] button')
+    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.val === (S.narrow ? 'narrow' : 'wide'))));
+  document.querySelectorAll('[data-ctl="undo"] button')
+    .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.val === S.undoMode)));
+
+  const state = params.get('state');
+  applyScenario(state || 'list-default');
+}
+
+boot();
+</script>
+</body>
+</html>
