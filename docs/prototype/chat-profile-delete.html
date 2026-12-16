@@ -409,62 +409,54 @@
   }
   .row-note .why { color: var(--text); }
 
-  /* 本轮改动 1 / 4：行内删除是低对比图标，且默认不显示（占位保留，避免行内跳动）；
-     行悬停或行内键盘聚焦时淡入为灰，图标自身悬停/聚焦才转危险色。
+  /* 本轮改动 4：删除入口收进行尾「⋯」菜单，默认不显示；
+     行悬停或行内键盘聚焦才出现，菜单里放「删除」。
      隐藏用 opacity + pointer-events，不用 display/visibility，Tab 顺序与 aria 标签都保留。 */
-  .icon-btn {
+  .row-more {
     appearance: none;
     display: inline-flex;
-    align-items: center;
+    align-items: flex-end;
     justify-content: center;
     width: 26px;
     height: 26px;
-    padding: 0;
+    padding: 0 0 9px;
     border: 1px solid transparent;
     border-radius: 6px;
     background: transparent;
     color: var(--text-faint);
+    font-size: 17px;
+    line-height: 1;
     cursor: pointer;
     opacity: 0;
     pointer-events: none;
     transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
   }
-  .icon-btn svg { width: 15px; height: 15px; display: block; }
-  .icon-btn:hover:not(:disabled) {
-    color: var(--danger);
-    background: var(--danger-soft);
+  .profile-row:hover .row-more,
+  .profile-row:focus-within .row-more,
+  .row-more:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
   }
-  .icon-btn:focus-visible {
-    color: var(--danger);
-    background: var(--danger-soft);
-    outline: 2px solid var(--danger);
+  .row-more:hover { color: var(--text); background: var(--surface-3); }
+  .row-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row-more[aria-expanded="true"] {
+    opacity: 1;
+    pointer-events: auto;
+    color: var(--text);
+    background: var(--surface-3);
+  }
+
+  /* 静态截图用：模拟行悬停 / 行聚焦 / 菜单展开 */
+  .profile-row.is-demo-hover .row-more,
+  .profile-row.is-demo-focus .row-more {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .row-more.is-demo-focus {
+    opacity: 1;
+    pointer-events: auto;
+    outline: 2px solid var(--accent);
     outline-offset: 1px;
-  }
-  .icon-btn:disabled { cursor: not-allowed; }
-
-  /* 出现时机：行悬停 / 行内任意子元素获得焦点 / 图标自己被键盘聚焦 */
-  .profile-row:hover .icon-btn,
-  .profile-row:focus-within .icon-btn,
-  .icon-btn:focus-visible {
-    opacity: 1;
-    pointer-events: auto;
-  }
-  .profile-row:hover .icon-btn:disabled,
-  .profile-row:focus-within .icon-btn:disabled {
-    opacity: 0.35;
-    pointer-events: none;
-  }
-
-  /* 静态截图用：模拟行悬停 / 行聚焦 / 图标自身悬停 */
-  .profile-row.is-demo-hover .icon-btn,
-  .profile-row.is-demo-focus .icon-btn { opacity: 1; pointer-events: auto; }
-  .profile-row.is-demo-hover .icon-btn:disabled,
-  .profile-row.is-demo-focus .icon-btn:disabled { opacity: 0.35; pointer-events: none; }
-  .icon-btn.is-demo-danger:not(:disabled) {
-    opacity: 1;
-    pointer-events: auto;
-    color: var(--danger);
-    background: var(--danger-soft);
   }
   .profile-row.is-demo-focus .row-main { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -529,6 +521,16 @@
   .chg-list li { font-size: 12px; color: var(--text-muted); line-height: 1.55; }
   .chg-list .chg { margin-left: 0; margin-right: 5px; }
   .chg-list b { color: var(--text); font-weight: 600; }
+  .side-note {
+    margin-top: 12px;
+    padding: 9px 10px;
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: var(--text-muted);
+  }
+  .side-note b { display: block; margin-bottom: 3px; font-size: 11px; color: var(--text); }
 
   /* 按钮 */
   .btn {
@@ -645,6 +647,40 @@
     gap: 8px;
     margin-top: 18px;
   }
+
+  /* 行尾「⋯」菜单：渲染到 body 层，避免被设置卡片裁切 */
+  .ctx-menu {
+    position: fixed;
+    z-index: 200;
+    min-width: 190px;
+    max-width: 260px;
+    padding: 4px;
+    background: var(--modal-bg);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+  }
+  .ctx-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ctx-item.danger { color: var(--danger); }
+  .ctx-item:hover { background: var(--danger-soft); }
+  .ctx-item:focus-visible { background: var(--danger-soft); outline: 2px solid var(--danger); outline-offset: -2px; }
+  .ctx-item[aria-disabled="true"] { color: var(--text-faint); cursor: not-allowed; }
+  .ctx-item[aria-disabled="true"]:hover { background: transparent; }
+  .ctx-note { font-size: 11px; color: var(--text-muted); }
 
   /* ── Notice ─────────────────────────────────────────────────── */
   .notice-layer {
@@ -783,7 +819,7 @@
 
   <!-- 左：状态清单 -->
   <aside class="pw-scenarios" aria-label="状态清单">
-    <div class="panel-label">状态清单 · 共 10 组</div>
+    <div class="panel-label">状态清单 · 共 11 组</div>
     <div id="scenarioList"></div>
   </aside>
 
@@ -830,21 +866,20 @@
           「Esc 取消 · 默认焦点在取消」与①–⑤编号已从弹窗删除，只保留在右侧「当前场景」说明里；按钮、焦点与 Esc 行为未变。<b>本轮新改</b>
         </li>
         <li>
-          <span class="chg">改4</span><b>列表删除图标默认不显示。</b>
-          行悬停或行内键盘聚焦才淡入，仍是灰；图标自身悬停/聚焦才转危险色。
+          <span class="chg">改4</span><b>行尾「⋯」菜单取代行内垃圾桶。</b>
+          行内不再常驻删除按钮；「⋯」只在行悬停或键盘聚焦时出现，菜单里放「删除「X」」，行点击仍进详情。<b>本轮新改</b>
         </li>
         <li>
           <span class="chg">改1–3</span><b>入口形态。</b>
-          行内低对比图标、详情页底部独立危险区、复制与删除分开。
+          详情页底部独立危险区、复制与删除分开、行内不再出现常驻按钮。
         </li>
         <li>
           <b>未改：</b>二次确认的按钮与顺序（取消默认焦点、危险主按钮、删当前套时为「删除并切换」）、8 秒撤销、落盘失败回滚、唯一一套禁用、目标套未配置警示。
         </li>
       </ul>
       <div class="touch-note">
-        <b>触屏说明（需你定）</b>
-        隐藏用 opacity + pointer-events，不用 display:none：Tab 顺序、aria-label、读屏可达都不变，键盘聚焦时 `:focus-within` / `:focus-visible` 会让图标出现。
-        但触屏上「点行 = 进详情」，行聚焦几乎触发不到，只靠行聚焦会让人找不到删除入口。所以原型额外给了常显兜底（改5），也可改成「行内长按 / 右侧 ⋯」。
+        <b>入口取舍</b>
+        删除是低频动作，所以不做常驻按钮：行内只留「查看」，删除收进「⋯」。代价是多一次点击、且要先知道「⋯」在哪，所以「⋯」在行悬停/聚焦时出现而不是永久隐藏；菜单项目前只有删除，可扩展。
       </div>
     </div>
     <div class="notes-block">
@@ -873,7 +908,7 @@
         <li>
           <span class="pin pin-lg">3</span>
           <b>唯一一套时：禁用还是可点提示</b>
-          <p>原型按决策做成禁用 + 行内说明（说明与删除图标用 aria-describedby 关联，键盘可读到原因）。备选是图标可点、点击后弹提示「至少保留一套，先新建一套」。</p>
+          <p>原型按决策做成菜单项禁用（aria-disabled，仍可聚焦与读屏）+ 行下说明。备选是菜单项可点、点击后弹提示「至少保留一套，先新建一套」。</p>
           <p class="ask">禁用更安全但「为什么不能点」只能靠说明；可点提示多一次点击但原因更显眼。取哪个？</p>
         </li>
         <li>
@@ -895,6 +930,7 @@
 
 <div class="notice-layer" id="noticeLayer" role="status" aria-live="polite"></div>
 <div id="modalLayer"></div>
+<div id="menuLayer"></div>
 
 <script>
 /* ─────────────────────────────────────────────────────────────
@@ -933,8 +969,8 @@ const S = {
   pendingUndo: null,        // { profile, index, wasActive, targetId }
   demoFocusId: null,
   demoHoverId: null,
-  demoIconHoverId: null,
-  touch: false,
+  demoMoreId: null,
+  menu: null,               // { id } — 行尾「⋯」菜单当前打开的行
   header: null,             // { model, from, note }
   flashId: null,
   returnFocus: null,        // { action: 'delete'|'detail-delete', id }
@@ -956,14 +992,14 @@ const SCENARIOS = [
       S.profiles = canon();
       S.activeId = 'p1';
       S.demoHoverId = 'p2';
-      S.demoIconHoverId = 'p3';
+      S.demoMoreId = 'p3';
       S.demoFocusId = 'p4';
     },
     points: [
-      '默认：行内只有「查看」，删除图标不显示（占位保留，行内不会跳动、不会误触）。',
-      '行悬停 → 图标淡入为灰（第二行）；鼠标移到图标上 → 转危险色 + 淡红底（第三行）。',
-      '键盘：Tab 依次到行名、查看、删除图标；行内任一元素聚焦时图标出现（第四行是行聚焦演示），图标自身聚焦时转危险色并给危险色焦点环。',
-      '仍是一步直达删除，不做隐藏手势；当前套「当前」标记与行底色不变。',
+      '默认：行内只有「查看」，没有删除入口（占位保留，行内不会跳动、不会误触）。',
+      '行悬停 → 行尾出现「⋯」（第二行）；它是中性灰，不预先染危险色。',
+      '键盘：Tab 依次到行名、查看、「⋯」；行内任一元素聚焦时「⋯」出现（第四行是行聚焦），「⋯」自身聚焦时给焦点环（第三行）。',
+      '低频删除收进菜单，行点击仍直接进详情；当前套「当前」标记与行底色不变。',
     ],
   },
   {
@@ -972,11 +1008,12 @@ const SCENARIOS = [
       S.profiles = clone([P.p1]);
       S.activeId = 'p1';
       S.demoHoverId = 'p1';
+      S.menu = { id: 'p1' };
     },
     points: [
-      '默认行内同样不显示删除图标；这里是行悬停 / 行聚焦后才出现的禁用态。',
-      '唯一一套时图标禁用：保持灰、不可点、不转危险色，行下补原因并用 aria-describedby 关联。',
-      '键盘：行内聚焦即能看到它；禁用按钮本身不进 Tab 序列，原因靠行下说明与 aria-describedby。',
+      '唯一一套时「⋯」照常出现，但菜单里的「删除」置灰、标 aria-disabled，并在菜单内写明原因。',
+      '行下的原因说明保留，和菜单里的提示是同一句话，避免用户点开才发现不能删。',
+      '不用 disabled 属性：菜单项仍可被聚焦与读屏读取，只是执行无效。',
     ],
   },
   {
@@ -1168,6 +1205,21 @@ const SCENARIOS = [
       '删除确认后回到列表（而不是留在已失效的详情页），并在列表给撤销。',
     ],
   },
+  {
+    id: 'list-menu', no: '10', title: '行尾「⋯」菜单',
+    setup() {
+      S.profiles = canon();
+      S.activeId = 'p1';
+      S.demoHoverId = 'p2';
+      S.menu = { id: 'p2' };
+    },
+    points: [
+      '菜单只有一个「删除「复杂文案」」项，带配置名与 aria-label；低频动作不占行内常驻位置。',
+      '菜单贴着「⋯」按钮右下对齐，越界时自动上翻；点击外部、Esc、Tab 都关闭。',
+      '键盘：Tab 到「⋯」→ Enter 打开并聚焦菜单项 → Esc 关闭并把焦点送回「⋯」。',
+      '菜单里只放删除；后续如要加「复制配置 / 设为当前」，沿用同一个菜单，不回到行内堆按钮。',
+    ],
+  },
 ];
 
 /* ─────────────────────────────────────────────────────────────
@@ -1176,6 +1228,7 @@ const SCENARIOS = [
 const contentEl = document.getElementById('content');
 const noticeLayer = document.getElementById('noticeLayer');
 const modalLayer = document.getElementById('modalLayer');
+const menuLayer = document.getElementById('menuLayer');
 const topbarEl = document.getElementById('topbarMock');
 const shotCaption = document.getElementById('shotCaption');
 const scenarioListEl = document.getElementById('scenarioList');
@@ -1184,13 +1237,6 @@ const notePointsEl = document.getElementById('notePoints');
 
 const pin = (n, large) => `<span class="pin${large ? ' pin-lg' : ''}" title="待定项 ${n}" aria-label="待定项 ${n}">${n}</span>`;
 const chg = (n, text) => `<span class="chg" title="本轮改动 ${n}：${text}">改${n}</span>`;
-const trashIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
-  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <path d="M4 7h16"></path>
-  <path d="M10 11v6M14 11v6"></path>
-  <path d="M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12"></path>
-  <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
-</svg>`;
 const modelText = (p) => (p.model
   ? `<span class="mono">${p.model}</span>`
   : `<span style="color:var(--text-faint)">尚未配置模型</span>`);
@@ -1236,9 +1282,10 @@ function renderListPage() {
   const only = S.profiles.length === 1;
   const rows = S.profiles.map((p) => {
     const current = p.id === S.activeId;
-    const focusRow = !S.touch && S.demoFocusId === p.id;
-    const hoverRow = !S.touch && S.demoHoverId === p.id;
-    const dangerIcon = !S.touch && S.demoIconHoverId === p.id;
+    const focusRow = S.demoFocusId === p.id;
+    const hoverRow = S.demoHoverId === p.id;
+    const focusMore = S.demoMoreId === p.id;
+    const menuOpen = !!S.menu && S.menu.id === p.id;
     const flash = S.flashId === p.id;
     return `
       <div class="profile-row${current ? ' is-current' : ''}${hoverRow ? ' is-demo-hover' : ''}${focusRow ? ' is-demo-focus' : ''}"
@@ -1250,12 +1297,12 @@ function renderListPage() {
         </button>
         <div class="row-actions">
           <button class="btn" type="button" data-open-id="${p.id}">查看</button>
-          <button class="icon-btn${dangerIcon ? ' is-demo-danger' : ''}"
-            type="button"
-            data-delete-id="${p.id}"
-            title="${only ? '唯一一套配置不能删除' : `删除「${p.name}」`}"
-            ${only ? 'disabled aria-describedby="only-hint"' : ''}
-            aria-label="删除「${p.name}」">${trashIcon}</button>
+          <button class="row-more${focusMore ? ' is-demo-focus' : ''}" type="button"
+            data-more-id="${p.id}"
+            aria-haspopup="menu"
+            aria-expanded="${menuOpen}"
+            aria-label="更多操作「${p.name}」"
+            title="更多操作">⋯</button>
         </div>
       </div>
       ${only ? `<div class="row-note" id="only-hint">
@@ -1265,8 +1312,8 @@ function renderListPage() {
   }).join('');
 
   return `
-    <h2 class="group-heading">已保存的配置${S.scenario === 'list-default' || S.scenario === 'list-single'
-      ? chg(4, '删除图标默认隐藏，行悬停或行内键盘聚焦才淡入') : ''}</h2>
+    <h2 class="group-heading">已保存的配置${['list-default', 'list-single', 'list-menu'].includes(S.scenario)
+      ? chg(4, '删除入口收进行尾「⋯」菜单，行悬停或行内聚焦才出现') : ''}</h2>
     ${renderBanner()}
     <div class="setting-items" role="list" aria-label="已保存的配置">${rows}</div>
     <button class="add-item" type="button">＋ 新建配置</button>
@@ -1392,16 +1439,58 @@ function renderConfirm() {
     </div>`;
 }
 
+function renderMenu() {
+  if (!S.menu) { menuLayer.innerHTML = ''; return; }
+  const p = byId(S.menu.id);
+  const btn = document.querySelector(`[data-more-id="${S.menu.id}"]`);
+  if (!p || !btn) { S.menu = null; menuLayer.innerHTML = ''; return; }
+  const only = S.profiles.length === 1;
+  menuLayer.innerHTML = `
+    <div class="ctx-menu" id="ctxMenu" role="menu" aria-label="「${p.name}」更多操作">
+      <button class="ctx-item danger" type="button" role="menuitem"
+        data-menu-delete="${p.id}"
+        aria-label="删除「${p.name}」"
+        ${only ? 'aria-disabled="true"' : ''}>
+        <span>删除「${p.name}」</span>
+        ${only ? '<span class="ctx-note">唯一一套配置不能删除</span>' : ''}
+      </button>
+    </div>`;
+  const menu = menuLayer.querySelector('.ctx-menu');
+  const r = btn.getBoundingClientRect();
+  const mw = menu.offsetWidth;
+  const mh = menu.offsetHeight;
+  const left = Math.max(8, Math.min(r.right - mw, window.innerWidth - mw - 8));
+  let top = r.bottom + 6;
+  if (top + mh > window.innerHeight - 8) top = r.top - mh - 6;
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.top = `${Math.round(top)}px`;
+}
+
+function openMenu(id) {
+  S.menu = { id };
+  render();
+  if (!S.shot) requestAnimationFrame(() => document.querySelector('#ctxMenu [role="menuitem"]')?.focus());
+}
+
+function closeMenu(refocus) {
+  const id = S.menu?.id;
+  if (!id) return;
+  S.menu = null;
+  render();
+  if (refocus) requestAnimationFrame(() => document.querySelector(`[data-more-id="${id}"]`)?.focus());
+}
+
 function render() {
   renderScenarioList();
   renderNote();
   renderHeader();
   renderContent();
   renderNotice();
+  renderMenu();
   renderConfirm();
   if (S.returnFocus) {
     const sel = S.returnFocus.action === 'delete'
-      ? `[data-delete-id="${S.returnFocus.id}"]`
+      ? `[data-more-id="${S.returnFocus.id}"]`
       : '[data-action="detail-delete"]';
     const el = document.querySelector(sel);
     S.returnFocus = null;
@@ -1427,6 +1516,7 @@ function buildConfirm(id, from) {
 
 function requestDelete(id) {
   if (S.profiles.length <= 1) return;
+  S.menu = null;
   buildConfirm(id, S.page);
   S.returnFocus = { action: 'delete', id };
   render();
@@ -1446,7 +1536,7 @@ function cancelConfirm() {
   render();
   if (c) {
     S.returnFocus = { action: 'delete', id: c.id };
-    const el = document.querySelector(`[data-delete-id="${c.id}"]`);
+    const el = document.querySelector(`[data-more-id="${c.id}"]`);
     if (el) el.focus();
   }
 }
@@ -1514,11 +1604,11 @@ function confirmDelete() {
   render();
   startNoticeTimer();
 
-  // 焦点落到相邻行的删除按钮，避免删除后焦点丢失
+  // 焦点落到相邻行的「⋯」，避免删除后焦点丢失
   const idx = Math.min(c.index, S.profiles.length - 1);
   const nextProfile = S.profiles[idx];
   if (nextProfile) {
-    const el = document.querySelector(`[data-delete-id="${nextProfile.id}"]`);
+    const el = document.querySelector(`[data-more-id="${nextProfile.id}"]`);
     if (el) requestAnimationFrame(() => el.focus());
   }
 }
@@ -1613,8 +1703,14 @@ function undoDelete() {
    事件绑定
    ───────────────────────────────────────────────────────────── */
 contentEl.addEventListener('click', (ev) => {
-  const del = ev.target.closest('[data-delete-id]');
-  if (del) { ev.stopPropagation(); if (!del.disabled) requestDelete(del.dataset.deleteId); return; }
+  const more = ev.target.closest('[data-more-id]');
+  if (more) {
+    ev.stopPropagation();
+    const id = more.dataset.moreId;
+    if (S.menu && S.menu.id === id) closeMenu(true);
+    else openMenu(id);
+    return;
+  }
 
   const open = ev.target.closest('[data-open-id]');
   if (open) {
@@ -1649,12 +1745,34 @@ modalLayer.addEventListener('click', (ev) => {
   if (act.dataset.action === 'confirm') confirmDelete();
 });
 
+menuLayer.addEventListener('click', (ev) => {
+  const item = ev.target.closest('[data-menu-delete]');
+  if (!item) return;
+  if (item.getAttribute('aria-disabled') === 'true') return;
+  requestDelete(item.dataset.menuDelete);
+});
+
+/* 点到菜单外关闭（点「⋯」由 contentEl 处理并阻止冒泡） */
+document.addEventListener('click', (ev) => {
+  if (!S.menu) return;
+  if (ev.target.closest('#ctxMenu') || ev.target.closest('[data-more-id]')) return;
+  closeMenu(false);
+});
+
+window.addEventListener('resize', () => { if (S.menu) renderMenu(); });
+document.getElementById('content').addEventListener('scroll', () => { if (S.menu) renderMenu(); });
+
 noticeLayer.addEventListener('click', (ev) => {
   const act = ev.target.closest('[data-action]');
   if (act && act.dataset.action === 'undo') undoDelete();
 });
 
 document.addEventListener('keydown', (ev) => {
+  if (S.menu) {
+    if (ev.key === 'Escape') { ev.preventDefault(); closeMenu(true); return; }
+    if (ev.key === 'ArrowDown') { ev.preventDefault(); document.querySelector('#ctxMenu [role="menuitem"]')?.focus(); return; }
+    if (ev.key === 'Tab') { closeMenu(false); return; }
+  }
   if (S.confirm) {
     if (ev.key === 'Escape') { ev.preventDefault(); cancelConfirm(); return; }
     if (ev.key === 'Tab') {
@@ -1701,11 +1819,6 @@ document.getElementById('failToggle').addEventListener('change', (ev) => {
   S.failSave = ev.target.checked;
 });
 
-document.getElementById('touchToggle').addEventListener('change', (ev) => {
-  S.touch = ev.target.checked;
-  document.body.classList.toggle('touch', S.touch);
-});
-
 document.getElementById('resetBtn').addEventListener('click', () => {
   applyScenario(S.scenario);
 });
@@ -1726,7 +1839,8 @@ function resetState() {
   S.header = null;
   S.demoFocusId = null;
   S.demoHoverId = null;
-  S.demoIconHoverId = null;
+  S.demoMoreId = null;
+  S.menu = null;
   S.flashId = null;
   S.returnFocus = null;
   S.failSave = false;
@@ -1757,13 +1871,6 @@ function boot() {
 
   const undo = params.get('undo');
   if (undo === 'keep' || undo === 'restore') S.undoMode = undo;
-
-  S.touch = params.get('touch') === '1';
-  if (S.touch) {
-    document.body.classList.add('touch');
-    const t = document.getElementById('touchToggle');
-    if (t) t.checked = true;
-  }
 
   document.querySelectorAll('[data-ctl="theme"] button')
     .forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.val === S.theme)));
