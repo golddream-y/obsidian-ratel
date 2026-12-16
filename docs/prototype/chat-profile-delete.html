@@ -40,6 +40,9 @@
     --btn-bg: #2f2f2f;
     --btn-hover: #383838;
     --notice-bg: #2b2b2b;
+    --chg: #7cc3ea;
+    --chg-soft: rgba(124, 195, 234, 0.14);
+    --chg-border: rgba(124, 195, 234, 0.42);
     --shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
   }
   html[data-theme="light"] {
@@ -68,6 +71,9 @@
     --btn-bg: #ffffff;
     --btn-hover: #f2f2f4;
     --notice-bg: #2b2b2b;
+    --chg: #1f6f9c;
+    --chg-soft: rgba(31, 111, 156, 0.1);
+    --chg-border: rgba(31, 111, 156, 0.35);
     --shadow: 0 18px 48px rgba(0, 0, 0, 0.16);
   }
 
@@ -401,6 +407,91 @@
   }
   .row-note .why { color: var(--text); }
 
+  /* 本轮改动 1：行内删除收成低对比图标，悬停 / 键盘聚焦才转危险色 */
+  .icon-btn {
+    appearance: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-faint);
+    cursor: pointer;
+    transition: color 0.12s ease, background 0.12s ease;
+  }
+  .icon-btn svg { width: 15px; height: 15px; display: block; }
+  .icon-btn:hover:not(:disabled),
+  .icon-btn.is-demo-hover:not(:disabled) {
+    color: var(--danger);
+    background: var(--danger-soft);
+  }
+  .icon-btn:focus-visible,
+  .icon-btn.is-demo-focus {
+    color: var(--danger);
+    background: var(--danger-soft);
+    outline: 2px solid var(--danger);
+    outline-offset: 1px;
+  }
+  .icon-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  /* 本轮改动 2：详情页底部独立「危险操作」区，小号文字入口 */
+  .danger-zone {
+    margin-top: 24px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .danger-zone-head {
+    font-size: 11px;
+    letter-spacing: 0.08em;
+    color: var(--text-faint);
+    margin-bottom: 6px;
+  }
+  .danger-zone-desc {
+    margin: 0 0 7px;
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: var(--text-muted);
+    max-width: 62ch;
+  }
+  .danger-link {
+    appearance: none;
+    border: 0;
+    background: transparent;
+    padding: 2px 0;
+    font-size: 12px;
+    color: var(--danger);
+    cursor: pointer;
+    border-radius: 3px;
+  }
+  .danger-link:hover { text-decoration: underline; }
+  .danger-link:focus-visible { outline: 2px solid var(--danger); outline-offset: 2px; }
+
+  /* 改动标记：与黄色待定项图钉区分 */
+  .chg {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 14px;
+    padding: 0 4px;
+    margin-left: 4px;
+    border-radius: 3px;
+    background: transparent;
+    border: 1px dashed var(--chg-border);
+    color: var(--chg);
+    font-size: 9.5px;
+    font-weight: 700;
+    vertical-align: 1px;
+    cursor: help;
+  }
+  .chg-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+  .chg-list li { font-size: 12px; color: var(--text-muted); line-height: 1.55; }
+  .chg-list .chg { margin-left: 0; margin-right: 5px; }
+  .chg-list b { color: var(--text); font-weight: 600; }
+
   /* 按钮 */
   .btn {
     appearance: none;
@@ -574,7 +665,7 @@
   .notice-meta { display: flex; justify-content: space-between; align-items: center; margin-top: 5px; font-size: 10.5px; color: #a6a6a6; }
 
   /* ── 窄宽度 ─────────────────────────────────────────────────── */
-  .narrow .obs-modal { max-width: 392px; height: min(700px, calc(100vh - 130px)); }
+  .narrow .obs-modal { max-width: 392px; height: min(820px, calc(100vh - 80px)); }
   .narrow .obs-settings-nav { display: none; }
   .narrow .mobile-nav {
     display: flex;
@@ -690,6 +781,29 @@
   <!-- 右：当前场景 + 五个待定项 -->
   <aside class="pw-notes" aria-label="设计说明与待定项">
     <div class="notes-block">
+      <div class="panel-label">本轮改动 · 入口收敛</div>
+      <ul class="chg-list">
+        <li>
+          <span class="chg">改1</span><b>列表行删除：文字按钮 → 低对比图标。</b>
+          默认与行内次要文字同灰，无边框无底色；悬停或键盘聚焦才转危险色并给淡红底，图标位置仍在查看旁边。
+        </li>
+        <li>
+          <span class="chg">改2</span><b>详情页删除：移出「配置操作」。</b>
+          改为页面底部独立「危险操作」区：小号文字入口、无填充无边框，默认就是危险色但只有 12px。
+        </li>
+        <li>
+          <span class="chg">改3</span><b>复制配置与删除不再同排。</b>
+          「配置操作」只留复制，权重不变，避免两套操作挤在同一行。
+        </li>
+        <li>
+          <b>未改：</b>二次确认（含「删除后切换到 Y」与默认焦点）、8 秒撤销、落盘失败回滚、唯一一套禁用、目标套未配置警示，状态机与文案均未动。
+        </li>
+        <li>
+          <b>备选：</b>列表行改「更多 ⋯」菜单。多一次点击、要处理浮层定位与移动端，暂未采用；如需更克制可再评估。
+        </li>
+      </ul>
+    </div>
+    <div class="notes-block">
       <div class="panel-label">当前场景</div>
       <h3 id="noteTitle"></h3>
       <ul id="notePoints"></ul>
@@ -715,7 +829,7 @@
         <li>
           <span class="pin pin-lg">3</span>
           <b>唯一一套时：禁用还是可点提示</b>
-          <p>原型按决策做成禁用 + 行内说明（说明与按钮用 aria-describedby 关联，键盘可读到原因）。备选是按钮可点、点击后弹提示「至少保留一套，先新建一套」。</p>
+          <p>原型按决策做成禁用 + 行内说明（说明与删除图标用 aria-describedby 关联，键盘可读到原因）。备选是图标可点、点击后弹提示「至少保留一套，先新建一套」。</p>
           <p class="ask">禁用更安全但「为什么不能点」只能靠说明；可点提示多一次点击但原因更显眼。取哪个？</p>
         </li>
         <li>
@@ -774,6 +888,7 @@ const S = {
   notice: null,             // { tone, text, sub, undo, remaining, pinned }
   pendingUndo: null,        // { profile, index, wasActive, targetId }
   demoFocusId: null,
+  demoHoverId: null,
   header: null,             // { model, from, note }
   flashId: null,
   returnFocus: null,        // { action: 'delete'|'detail-delete', id }
@@ -795,12 +910,13 @@ const SCENARIOS = [
       S.profiles = canon();
       S.activeId = 'p1';
       S.demoFocusId = 'p2';
+      S.demoHoverId = 'p3';
     },
     points: [
-      '每行操作区：查看（进二级页）、删除，与行名并列，不做隐藏手势。',
-      '删除一律用危险色文字按钮；当前套有「当前」标记，行底色也随强调色。',
-      '键盘：Tab 可到每行名称与两个按钮，焦点环用强调色；Enter 进二级页。',
-      '本图焦点示例停在第二行的「删除」上。',
+      '每行操作区：查看（进二级页）+ 低对比垃圾桶图标；图标默认与行内次要文字同灰，不抢行名。',
+      '悬停或键盘聚焦才转危险色并加淡红底；本图第二行是焦点态，第三行是悬停态。',
+      '仍是一步直达删除，不做隐藏手势；当前套「当前」标记与行底色不变。',
+      '键盘：Tab 依次到行名、查看、删除图标，Enter / 空格触发；焦点环用危险色。',
     ],
   },
   {
@@ -810,8 +926,8 @@ const SCENARIOS = [
       S.activeId = 'p1';
     },
     points: [
-      '只剩一套时删除按钮禁用，行下补一句原因，并用 aria-describedby 关联。',
-      '不把「新建配置」做成唯一出路的高亮主按钮，避免抢走列表本身的注意力（待定项 3）。',
+      '只剩一套时删除图标禁用：保持灰、不可点，行下补原因并用 aria-describedby 关联。',
+      '禁用态不转危险色，避免「看起来能点」；title 与行下说明给出同一句原因。',
       '唯一一套若是未配置的空套，说明文案相同：仍然不允许删。',
     ],
   },
@@ -990,7 +1106,7 @@ const SCENARIOS = [
     ],
   },
   {
-    id: 'detail', no: '09', title: '二级页 · 详情删除与复制同区',
+    id: 'detail', no: '09', title: '二级页 · 独立危险操作区',
     setup() {
       S.profiles = canon();
       S.activeId = 'p1';
@@ -998,8 +1114,9 @@ const SCENARIOS = [
       S.detailId = 'p2';
     },
     points: [
-      '删除与「复制配置」同在一个「配置操作」区，不藏到页面底部单独一行。',
-      '删除是危险色文字按钮，右侧对齐；复制仍为普通按钮，两者权重拉开。',
+      '删除从「配置操作」移到底部独立「危险操作」区；复制配置独占上方一块，两者不再同排。',
+      '入口是小号文字（12px）、无填充无边框，默认危险色；悬停加下划线，聚焦给危险色描边。',
+      '危险区用一条分隔线 + 小标题标出，说明放在入口上方，键盘顺序在复制之后。',
       '删除确认后回到列表（而不是留在已失效的详情页），并在列表给撤销。',
     ],
   },
@@ -1018,6 +1135,14 @@ const noteTitleEl = document.getElementById('noteTitle');
 const notePointsEl = document.getElementById('notePoints');
 
 const pin = (n, large) => `<span class="pin${large ? ' pin-lg' : ''}" title="待定项 ${n}" aria-label="待定项 ${n}">${n}</span>`;
+const chg = (n, text) => `<span class="chg" title="本轮改动 ${n}：${text}">改${n}</span>`;
+const trashIcon = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M4 7h16"></path>
+  <path d="M10 11v6M14 11v6"></path>
+  <path d="M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12"></path>
+  <path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+</svg>`;
 const modelText = (p) => (p.model
   ? `<span class="mono">${p.model}</span>`
   : `<span style="color:var(--text-faint)">尚未配置模型</span>`);
@@ -1064,6 +1189,7 @@ function renderListPage() {
   const rows = S.profiles.map((p) => {
     const current = p.id === S.activeId;
     const focusDelete = S.demoFocusId === p.id;
+    const hoverDelete = S.demoHoverId === p.id;
     const flash = S.flashId === p.id;
     return `
       <div class="profile-row${current ? ' is-current' : ''}"
@@ -1075,10 +1201,13 @@ function renderListPage() {
         </button>
         <div class="row-actions">
           <button class="btn" type="button" data-open-id="${p.id}">查看</button>
-          <button class="btn mod-danger-ghost${focusDelete ? ' demo-focus' : ''}" type="button"
+          <button class="icon-btn${focusDelete ? ' is-demo-focus' : ''}${hoverDelete ? ' is-demo-hover' : ''}"
+            type="button"
             data-delete-id="${p.id}"
-            ${only ? 'disabled aria-describedby="only-hint" title="唯一一套配置不能删除"' : ''}
-            aria-label="删除「${p.name}」">删除</button>
+            title="${only ? '唯一一套配置不能删除' : `删除「${p.name}」`}"
+            ${only ? 'disabled aria-describedby="only-hint"' : ''}
+            aria-label="删除「${p.name}」">${trashIcon}</button>
+          ${S.scenario === 'list-default' && p.id === 'p1' ? chg(1, '列表删除改成低对比图标，悬停/聚焦才转危险色') : ''}
         </div>
       </div>
       ${only ? `<div class="row-note" id="only-hint">
@@ -1146,13 +1275,14 @@ function renderDetailPage() {
         </div>
         <button class="btn" type="button" data-action="copy">复制配置</button>
       </div>
-      <div class="setting-item">
-        <div class="si-main">
-          <div class="si-name">删除此配置</div>
-          <div class="si-desc">删除后返回列表。本插件保存的密钥条目会请求移除，但钥匙串里可能仍有副本。${pin(5)}</div>
-        </div>
-        <button class="btn mod-danger-ghost" type="button" data-action="detail-delete">删除此配置</button>
-      </div>
+    </div>
+    <div class="danger-zone">
+      <div class="danger-zone-head">危险操作${S.scenario === 'detail' ? chg(2, '详情页删除移到底部独立危险操作区，改成小号文字入口') : ''}</div>
+      <p class="danger-zone-desc">
+        删除后回到列表，地址、模型和窗口设置一起删除。本插件保存的密钥条目会请求移除，
+        但钥匙串里可能仍有副本。${pin(5)}
+      </p>
+      <button class="danger-link" type="button" data-action="detail-delete">删除此配置</button>
     </div>`;
 }
 
@@ -1545,6 +1675,7 @@ function resetState() {
   S.pendingUndo = null;
   S.header = null;
   S.demoFocusId = null;
+  S.demoHoverId = null;
   S.flashId = null;
   S.returnFocus = null;
   S.failSave = false;
