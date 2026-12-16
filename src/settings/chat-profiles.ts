@@ -369,6 +369,43 @@ export async function syncChatWindow(
 	return { applied: false, skipped: false, changed: false };
 }
 
+/** 窗口一行只读视图：用户保存的值与名单提示分开，渲染路径据此展示而不写设置。 */
+export interface ProfileWindowView {
+	/** 这一套实际保存的窗口 token 数 */
+	tokens: number;
+	/** 名单给出的窗口上限，仅作提示 */
+	limit?: number;
+	/** 名单给出的单次输出上限，仅作提示 */
+	output?: number;
+}
+
+/**
+ * 读窗口一行要展示的数字，只读名单，不写 settings 或 profile。
+ *
+ * 修复: 打开详情页曾调用 syncChatWindow 把名单值写进设置，默认 256k 因此被静默改成 1M；
+ * 渲染路径只读本函数，名单上限只作提示，用户值保持不变。
+ *
+ * @param settings - 插件设置；当前套以全局四字段为准
+ * @param profile - 正在查看的那一套
+ * @param catalog - 已加载名单；null 表示断网无名单
+ * @returns 用户保存的窗口；命中名单时附带上限与单次输出
+ */
+export function readProfileWindow(
+	settings: RatelVaultSettings,
+	profile: ChatProfile,
+	catalog: ModelsDevCatalog | null,
+): ProfileWindowView {
+	const active = settings.activeChatProfileId === profile.id;
+	const tokens = active ? settings.chatModelMaxTokens : profile.chatModelMaxTokens;
+	const providerId = profile.providerId || inferChatProvider(profile.apiBase);
+	const limits = catalog ? lookupCatalogLimits(catalog, providerId, profile.model) : undefined;
+	return {
+		tokens,
+		...(limits ? { limit: limits.context } : {}),
+		...(limits && limits.output > 0 ? { output: limits.output } : {}),
+	};
+}
+
 /**
  * 顶栏应显示的模型。当前套有自己的模型名时用它，否则用全局 chatModel。
  *

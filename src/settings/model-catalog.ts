@@ -27,9 +27,22 @@ export interface CatalogProviderRow {
 	doc: string | null;
 }
 
+/**
+ * 名单给出的单价，单位是美元 / 每百万 tokens。
+ * 分档计价（tiers、context_over_200k）不展开：界面上只做基础单价的粗估。
+ */
+export interface CatalogCost {
+	input?: number;
+	output?: number;
+	cache_read?: number;
+	cache_write?: number;
+	reasoning?: number;
+}
+
 export interface ModelsDevModel {
 	id: string;
 	limit?: { context?: number; output?: number };
+	cost?: CatalogCost;
 	tool_call?: boolean;
 	status?: string;
 }
@@ -65,6 +78,37 @@ export function lookupCatalogLimits(
 		context,
 		output: typeof output === 'number' && output > 0 ? output : 0,
 	};
+}
+
+/**
+ * 按供应商 id + 模型 id 取基础单价，供模型选择处显示粗估费用。
+ *
+ * 只取名单给的基础单价，不展开分档；非法或负数价格直接省略。
+ * input 与 output 至少有一项有效时才返回，避免把缺价显示成 0。
+ *
+ * @param catalog - 已解析的名单
+ * @param providerId - 供应商 id
+ * @param modelId - 模型 id
+ * @returns 归一化后的单价；两项都缺失时返回 undefined
+ */
+export function lookupCatalogCost(
+	catalog: ModelsDevCatalog,
+	providerId: string,
+	modelId: string,
+): CatalogCost | undefined {
+	const cost = catalog[providerId]?.models?.[modelId]?.cost;
+	if (!cost) return undefined;
+	const pick = (value: number | undefined): number | undefined =>
+		typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+	const result: CatalogCost = {
+		input: pick(cost.input),
+		output: pick(cost.output),
+		cache_read: pick(cost.cache_read),
+		cache_write: pick(cost.cache_write),
+		reasoning: pick(cost.reasoning),
+	};
+	if (result.input === undefined && result.output === undefined) return undefined;
+	return result;
 }
 
 /**
