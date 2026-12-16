@@ -455,8 +455,28 @@
     pointer-events: none;
   }
 
-  /* 触屏兜底：无悬停设备常显为 42% 灰（原型用工具条「触屏」开关模拟） */
-  body.touch .icon-btn:not(:disabled) { opacity: 0.42; pointer-events: auto; }
+  /* 触屏（无悬停）：不常显图标，改用行尾「⋯」菜单 */
+  body.touch .icon-btn { display: none; }
+  .row-more {
+    display: none;
+    appearance: none;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0 0 6px;
+    border: 1px solid transparent;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  body.touch .row-more { display: inline-flex; }
+  .row-more:hover { background: var(--surface-3); }
+  .row-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .row-more[aria-expanded="true"] { background: var(--surface-3); color: var(--text); }
 
   /* 静态截图用：模拟行悬停 / 行聚焦 / 图标自身悬停 */
   .profile-row.is-demo-hover .icon-btn,
@@ -658,6 +678,41 @@
     gap: 8px;
     margin-top: 18px;
   }
+
+  /* 触屏「⋯」菜单（渲染到 body 层，避免被设置卡片裁切） */
+  .ctx-menu {
+    position: fixed;
+    z-index: 200;
+    min-width: 196px;
+    max-width: 260px;
+    padding: 4px;
+    background: var(--modal-bg);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    box-shadow: var(--shadow);
+  }
+  .ctx-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    font-size: 12.5px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .ctx-item.danger { color: var(--danger); }
+  .ctx-item:hover,
+  .ctx-item:focus-visible { background: var(--danger-soft); outline: none; }
+  .ctx-item:focus-visible { outline: 2px solid var(--danger); outline-offset: -2px; }
+  .ctx-item[aria-disabled="true"] { color: var(--text-faint); cursor: not-allowed; }
+  .ctx-item[aria-disabled="true"]:hover { background: transparent; }
+  .ctx-note { font-size: 11px; color: var(--text-muted); }
 
   /* ── Notice ─────────────────────────────────────────────────── */
   .notice-layer {
