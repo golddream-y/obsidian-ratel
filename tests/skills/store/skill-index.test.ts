@@ -145,6 +145,10 @@ describe('索引加载与缓存', () => {
 		const second = await offline.load();
 		expect(second).toMatchObject({ source: 'cache', fetchedAt: '2026-12-17T02:10:00.000Z' });
 		expect(second.index?.skills.length).toBe(1);
+
+		// 关键路径:内存命中必须沿用「缓存」来源,不能把离线回落标成联网。
+		const third = await offline.load();
+		expect(third).toMatchObject({ source: 'cache', fetchedAt: '2026-12-17T02:10:00.000Z' });
 	});
 
 	it('无网络且无缓存 - 返回离线态而非空商店', async () => {

@@ -304,7 +304,9 @@ const ASSET_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.svg', '.webp']);
  */
 export function isAllowedSkillPath(rel: string): boolean {
 	if (ALLOWED_ROOT_FILES.has(rel)) return true;
-	if (rel.toLowerCase().endsWith('skill.md')) return false;
+	// 关键路径:只拒绝同名 SKILL.md(任意目录),不误伤 `my-skill.md` 这类正常参考资料。
+	const baseName = rel.slice(rel.lastIndexOf('/') + 1).toLowerCase();
+	if (baseName === 'skill.md') return false;
 	if (rel.startsWith('references/')) return hasExtension(rel.slice('references/'.length), REFERENCE_EXTENSIONS);
 	if (rel.startsWith('scripts/')) return hasExtension(rel.slice('scripts/'.length), SCRIPT_EXTENSIONS);
 	if (rel.startsWith('assets/')) return hasExtension(rel.slice('assets/'.length), ASSET_EXTENSIONS);

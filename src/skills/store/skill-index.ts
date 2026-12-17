@@ -346,7 +346,13 @@ interface SkillIndexDiskCache {
  * - 无缓存时返回 `source: 'none'`,由 UI 呈现离线态,不谎报「商店为空」
  */
 export class SkillIndexClient {
-	private memory: { index: SkillIndex; fetchedAt: string; loadedAt: number } | null = null;
+	private memory: {
+		index: SkillIndex;
+		fetchedAt: string;
+		loadedAt: number;
+		/** 数据来自网络还是磁盘缓存 — 内存命中时如实回传,避免把离线缓存标成联网。 */
+		source: 'network' | 'cache';
+	} | null = null;
 
 	constructor(
 		private readonly options: {
@@ -367,7 +373,11 @@ export class SkillIndexClient {
 		const now = this.options.now?.() ?? new Date();
 		const ttl = this.options.ttlMs ?? SKILL_INDEX_MEMORY_TTL_MS;
 		if (!force && this.memory && now.getTime() - this.memory.loadedAt < ttl) {
-			return { index: this.memory.index, source: 'network', fetchedAt: this.memory.fetchedAt };
+			return {
+				index: this.memory.index,
+				source: this.memory.source,
+				fetchedAt: this.memory.fetchedAt,
+			};
 		}
 
 		const network = await this.loadFromNetwork(now);
@@ -395,7 +405,7 @@ export class SkillIndexClient {
 			const parsed = parseSkillIndex(response.text);
 			if (!parsed.ok) return null;
 			const fetchedAt = now.toISOString();
-			this.memory = { index: parsed.index, fetchedAt, loadedAt: now.getTime() };
+			this.memory = { index: parsed.index, fetchedAt, loadedAt: now.getTime(), source: 'network' };
 			await this.writeDiskCache({ fetchedAt, raw: response.text });
 			return { index: parsed.index, source: 'network', fetchedAt };
 		} catch {
@@ -415,6 +425,7 @@ export class SkillIndexClient {
 				index: parsed.index,
 				fetchedAt: cache.fetchedAt,
 				loadedAt: this.options.now?.().getTime() ?? Date.now(),
+				source: 'cache',
 			};
 			return { index: parsed.index, source: 'cache', fetchedAt: cache.fetchedAt };
 		} catch {

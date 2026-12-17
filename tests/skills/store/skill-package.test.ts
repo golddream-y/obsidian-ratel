@@ -164,6 +164,24 @@ describe('解包安全', () => {
 		);
 	});
 
+	it('references 下名字含 skill.md 的资料 - 不误伤 - 允许', () => {
+		expect(() =>
+			extractSkillPackage(
+				buildTarball(baseEntries([{ path: 'package/references/my-skill.md', data: '# 参考' }])),
+			),
+		).not.toThrow();
+	});
+
+	it('gzip 解压超过 10 MiB - 中止(压缩炸弹)', () => {
+		expectCode(
+			() =>
+				extractSkillPackage(
+					buildTarball(baseEntries([{ path: 'package/assets/big.bin', data: Buffer.alloc(11 * 1024 * 1024) }])),
+				),
+			'size',
+		);
+	});
+
 	it('同一路径重复 - 拒包', () => {
 		expectCode(
 			() =>
