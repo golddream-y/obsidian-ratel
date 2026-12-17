@@ -118,7 +118,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
 	fsControl.shouldFailRename = null;
-	await rm(dir, { recursive: true, force: true });
+	await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 });
 
 /** 构造安装器。 */
@@ -409,7 +409,12 @@ describe('事务与信任回归', () => {
 		});
 		const installerV1 = makeInstaller(makeRegistry(v1.integrity, v1.bytes));
 		await installerV1.install(makeEntry(v1.integrity, { hasScripts: true }), []);
-		await rm(path.join(globalSkillsDir, 'daily-ledger'), { recursive: true, force: true });
+		await rm(path.join(globalSkillsDir, 'daily-ledger'), {
+			recursive: true,
+			force: true,
+			maxRetries: 5,
+			retryDelay: 20,
+		});
 
 		const v2 = makeTarball({
 			version: '1.3.0',
