@@ -14,7 +14,7 @@
 | 完整性 | 不新增自建签名。完整性 = npm `dist.integrity` + 索引固定版本与 sha512；不跑 `npm install` / postinstall |
 | 安装位置 | `~/.ratel/skills/<name>`，由托管清单记录版本、hash、来源；不新增加载源，沿用 builtin < global < vault |
 | V1 功能 | 已安装列表、检查更新、卸载、脚本授权；不做搜索、分类、评分、详情页运营 |
-| 存量 | 三个内置技能不迁移；`ratel-config` 留作离线兜底 |
+| 存量 | 只保留 `ratel-config` 内置并留作离线兜底；`install-diary-plugins`、`diary-month-ledger` 迁官方商店（见 §8.4） |
 
 现有实现（下列行为是 V1 必须对齐的硬约束，改动前先读）：
 
@@ -30,6 +30,10 @@
 | per-skill 开关存 `settings.skillEnabled`；全局源删除走 `rm -rf` | [settings.ts](src/settings.ts#L185-L191) |
 | 脚本只允许 `scripts/` 下 `.js/.mjs/.cjs`；路径双保险；首次运行弹信任门，`trustedScripts` 记 `skillName/scriptPath`；连续失败 3 次熔断 | [run-skill-script.ts](src/tools/run-skill-script.ts#L161-L213) |
 | 网络请求统一用 Obsidian `requestUrl`（现状先例：models.dev 名单拉取 + 本地文件缓存） | [model-catalog-cache.ts](src/settings/model-catalog-cache.ts#L1-L60) |
+| 内置技能只写不删：`syncBuiltinSkills` 按清单写 `SKILL.md` 与同目录 profile 文件，从不删除清单里已移除的旧目录 | [builtin-writer.ts](src/skills/builtin-writer.ts#L31-L66) |
+| 构建期只内联 `src/skills/builtin/**/SKILL.md` 与同目录 profile 文件，正文外的其它文件（如 `references/`）不入口令包 | [esbuild.config.mjs](esbuild.config.mjs#L173-L211) |
+| 激活注入上限 8 KB：instructions 超 `8192` 字节按 UTF-8 尾部截断并加尾注 | [activate-skill.ts](src/tools/activate-skill.ts#L12-L17) |
+| 两个日记技能的正文与斜杠命令同名（`/install-diary-plugins`、`/diary-month-ledger`），且互相引用 | [install-diary-plugins/SKILL.md](src/skills/builtin/install-diary-plugins/SKILL.md)、[diary-month-ledger/SKILL.md](src/skills/builtin/diary-month-ledger/SKILL.md) |
 | 用户可见字符串必须进 `zh.ts` / `en.ts` 并落入 `StringKey` | [zh.ts](src/i18n/zh.ts#L1489-L1505) |
 
 结论：商店是「安装方式」，不是第四种来源。装到全局目录后自然属于 `global` 源，加载、覆盖、开关、脚本沙箱全部复用现状，不新增加载分支。
@@ -44,6 +48,7 @@
 4. 用户手改过的商店技能不会被静默覆盖；界面如实标「本地已修改」。
 5. 推荐技能明确标注「未审核、未签名」，Ratel 不为其背书；安装与首次运行脚本都需用户显式确认。
 6. 全流程不执行 npm 生命周期脚本，不存在 `postinstall` 路径。
+7. 日记两件从内置迁到官方商店且不漏加载：重叠一个版本后由退役清单清理旧内置目录，用户手改过的目录不删。
 
 ### 2.2 非目标
 
@@ -51,7 +56,7 @@
 - 不做自建包服务器、私有 registry、登录凭据、付费。
 - 不做自建签名与证书链；不宣称「已验证作者身份」。
 - 不做自动更新、后台轮询、静默安装。
-- 不迁移现有三个内置技能，不改变 `ratel-config` 的离线兜底地位。
+- 只保留 `ratel-config` 内置并继续作离线兜底；`install-diary-plugins`、`diary-month-ledger` 迁官方商店（§8.4），当前没有其它内置技能需要迁移。
 - 不新增加载源，不改 `SkillSource` 类型，不动 loader 合并顺序。
 - 不把商店技能装进 vault（避免随库同步与跨端冲突）。
 - 不做依赖解析、不做 semver 区间求解、不支持一个包多个技能。
@@ -167,6 +172,7 @@
 | `description`、`descriptionI18n` | 展示用；`descriptionI18n.en` 缺失回落 `description` |
 | `author`、`repo`、`license` | 展示与溯源，不参与校验判定 |
 | `hasScripts` | 必须与包内实际是否含 `scripts/` 一致，不一致拒装 |
+| `peers` | 可选，互相引用的技能名数组（如日记两件）。只用于安装确认提示与 CI 一致性校验；不做依赖解析、不自动安装、不阻止单独安装 |
 | `publishedAt` | 展示用，不参与判定 |
 
 约束：
@@ -174,6 +180,7 @@
 - 索引文件 ≤ 512 KiB，条目 ≤ 200；超出视为索引不可用。
 - 索引只描述「当前可安装版本」，不做历史版本列表；降级只能由维护者回改索引并重新发布。
 - 官方与推荐共用一个 URL、一份文件，只以 `channel` 区分；插件不得对两者走不同下载逻辑。
+- `peers` 指向的名字必须同时存在于索引且 `channel` 相同，否则整份索引判为不一致（见 §11.3）。
 
 ## 5. 安装流水线
 
@@ -319,6 +326,71 @@
 - 任一步失败：目录已删但清单写失败时，保留「清理清单条目」入口；清单已删但目录删失败时，提示路径让用户手动处理，不谎报成功。
 - V1 不自动备份 drift 内容（见开放问题 3）。
 
+### 8.4 内置迁移与退役
+
+两个日记技能迁到官方商店，`ratel-config` 继续内置。名字、斜杠命令、frontmatter `name` 一律不变；两个技能互相引用（`install-diary-plugins` 把晨间/收尾/月末交给 `diary-month-ledger`，`diary-month-ledger` 把安装交回 `/install-diary-plugins`），**必须同批迁移**，不允许只迁一个。
+
+**包与版本**
+
+| 技能 | npm 包（建议名，最终以索引为准） | channel | 版本 | scripts |
+| --- | --- | --- | --- | --- |
+| `install-diary-plugins` | `ratel-skill-install-diary-plugins` | official | `1.0.0` | 无 |
+| `diary-month-ledger` | `ratel-skill-diary-month-ledger` | official | `1.0.0` | 无 |
+
+两个索引条目互填 `peers`，`hasScripts: false`；`minAppVersion` 填首个带商店的插件版本。
+
+**正文改造（只改 `install-diary-plugins`）**
+
+- 当前 `SKILL.md` 为 8,186 B，instructions 已贴着 8 KB 激活上限（超限会被尾部截断，流程末尾直接消失）。改造后正文只留流程与读取指引，日/月两个模板正文移到 `references/daily-note-template.md`、`references/month-note-template.md`，正文改成「模板见 `references/…`，需要时用 `read_skill_reference` 读取」。
+- 删掉正文里「不要调用 `read_skill_reference`」这类与新结构矛盾的句子；模板路径、替换规则、编码约定保持原意。
+- `diary-month-ledger` 正文不动（5.4 KB，本来就没有 `references/`），其「安装是 `install-diary-plugins` 的事」表述继续成立。
+- 验收口径：改造后 `install-diary-plugins` 的 instructions ≤ 8 KB（不再触发截断），两个模板都能通过 `read_skill_reference` 读到原文。
+
+**重叠与退役时间线**
+
+| 版本 | 内置 | 商店 | 用户可见 |
+| --- | --- | --- | --- |
+| N（首个带商店的版本） | 两个旧技能仍在 `src/skills/builtin/`，照旧落盘 | 两个官方包 `1.0.0` 已在索引 | 已安装列表出现同名「内置旧版」，商店栏出现两个日记条目；装商店版后 global 覆盖 builtin，同名 `settings.skillEnabled` 直接继承，无迁移动作 |
+| N+1（下一个版本） | 从 `src/skills/builtin/` 移除两个目录，构建期清单只剩 `ratel-config` | 索引不变 | 启动时执行退役清理；已装商店版的不受影响，未装的用户失去内置版（N 阶段必须提前提示） |
+
+- 重叠期是「一个版本」，不跨多个版本：N 发版即开始，N+1 发版即清理。
+- 重叠期 UI 与 Release notes 必须写明「日记两件已迁到官方商店，下一版移除内置版」，并在内置旧版行提供安装按钮。
+- 界面判定口径：`registry` 中来源为 `builtin` 且索引里存在同名 official 条目 → 标「内置旧版」；清理例程返回 `{ removed, retained: [{ name, reason }] }`，`retained` 即「待清理」，由 `main` 持有供 Modal 读取，不落盘。
+- 不允许跳过重叠直接删内置：老用户升级到 N+1 会同时失去内置版与生效技能。
+
+**为什么不能只删 builtin 文件**
+
+`src/skills/builtin/` 删掉目录只影响构建期清单；`syncBuiltinSkills` 只增不删（[builtin-writer.ts](src/skills/builtin-writer.ts#L31-L66)），上一版已写到 `<pluginDir>/skills/<name>/SKILL.md` 的旧目录会继续被 builtin 源扫描加载——用户在已安装列表里仍会看到一个已迁移的 builtin 技能。因此退役必须由**退役清单 + 启动清理**完成，且清理后该条目才会从列表消失。
+
+**退役清单**
+
+```text
+BUILTIN_SKILL_RETIRED = [
+  { name: "install-diary-plugins", lastBuiltinVersion: "<N 的版本号>", expectedBodySha256: "<规范化内容的 sha256>" },
+  { name: "diary-month-ledger",    lastBuiltinVersion: "<N 的版本号>", expectedBodySha256: "<同上的 sha256>" }
+]
+```
+
+- 比对对象是**去掉 `version` 后的规范化内容**：用 gray-matter 解析磁盘 `SKILL.md`，删除 frontmatter 的 `version`，重建文本后算 sha256；快照文件走同一函数。正文或其它 frontmatter 字段有任何改动都视为用户改写。
+- 不能按落盘全文比对：内置写出会强制写入当前插件版本（[builtin-writer.ts](src/skills/builtin-writer.ts#L102-L109)），跳过 N 直接升级（如 1.5 → 1.7）时 `version` 不同，全文 hash 永远不匹配，清理会永久失败。
+- 清单是代码常量 + 最后内置版快照文件；单测用快照重新计算并断言与常量一致，防止手抄漂移。
+- 清单随 N+1 一起发布；发版后不再改动，下一轮迁移另起条目。
+
+**清理执行顺序**（同一次 `onload`，必须在 `reloadSkills()` 之前）
+
+1. 遍历退役清单；`<pluginDir>/skills/<name>` 不存在 → 跳过。
+2. 检查目录内容：必须**只有** `SKILL.md`。存在其它文件（profile、用户新增、临时文件）→ 不删，标「待清理（有本地改动）」。
+3. 读 `SKILL.md`，按「去掉 `version` 后重建」算 sha256，与 `expectedBodySha256` 比较；不一致（用户手改）→ 不删，标「待清理（有本地改动）」。
+4. 一致 → 删除整个目录；删除失败 → 标「待清理（删除失败）」，下次启动重试。
+5. 之后照常 `syncBuiltinSkills`（清单只剩 `ratel-config`）→ `reloadSkills()`。
+6. 日志只记技能名与结果，不打印全文；「待清理」不阻断启动、不自动降级删除。
+
+**与其它机制的关系**
+
+- 清理只动 `<pluginDir>/skills/`，不碰 `~/.ratel/skills/` 与 vault；商店版与内置版同名不冲突，清理后商店版继续生效。
+- 退役目录有本地改动时长期保留，仍以 builtin 源参与合并（vault/global 同名仍可覆盖）；界面持续标「待清理」，不会偷偷删。
+- `settings.skillEnabled`、`trustedScripts` 按名字记录，迁移不改名，无需迁移数据。
+
 ## 9. 安全边界
 
 | 边界 | 约束 |
@@ -356,6 +428,7 @@ daily-ledger  [官方] v1.2.0      |  daily-ledger   官方 v1.2.0  [已安装]
 - 左栏：来源、版本、商店徽标（仅商店安装项）、覆盖/缺失/drift 标注、使用次数、开关、查看全文、更新、回滚、卸载。
 - 右栏：索引条目名称、channel 徽标（「官方」/「推荐 · 未审核、未签名」）、版本、描述、`status` 徽标（已停止维护/已下架）、安装状态按钮（安装/已安装/更新/不可用及原因）。
 - 已安装项的脚本授权：展开区列出 `scripts/` 文件与授权状态（已授权/未授权），提供「撤销授权」按钮（仅从 `settings.trustedScripts` 删除，不删文件）。
+- 官方栏初始内容就是索引里的两个日记条目（`install-diary-plugins`、`diary-month-ledger`，均 official `1.0.0`），按索引顺序展示。
 - 不做：搜索框、分类筛选、评分、详情页、截图、README 渲染。
 
 ### 10.2 信息与操作矩阵
@@ -370,11 +443,13 @@ daily-ledger  [官方] v1.2.0      |  daily-ledger   官方 v1.2.0  [已安装]
 | 目录被外部删除 | 「已不在磁盘」 | 清理清单条目 |
 | 手动 global 技能 | 沿用现状 | 编辑、删除、开关、查看全文 |
 | 内置技能 | 沿用现状（只读） | 开关、查看全文 |
+| 内置旧版（N 阶段，已迁商店） | 「内置旧版 · 已迁移到商店，下一版移除」+ 官方版本号 | 安装官方版、开关、查看全文 |
+| 待清理（退役目录有本地改动或删除失败） | 「待清理 · 检测到本地改动」 | 打开目录、手动删除；文案说明不会自动清理 |
 | vault 技能 | 沿用现状 | 编辑、删除、开关、查看全文 |
 
 ### 10.3 安装确认
 
-点安装后弹确认，内容包含：技能名、channel、版本、npm 包名、仓库地址、license、「含 N 个脚本，首次运行需授权」（`hasScripts` 时）、「推荐技能未审核、未签名，Ratel 不背书」（`recommended` 时）。确认按钮为「安装」。
+点安装后弹确认，内容包含：技能名、channel、版本、npm 包名、仓库地址、license、「含 N 个脚本，首次运行需授权」（`hasScripts` 时）、「推荐技能未审核、未签名，Ratel 不背书」（`recommended` 时）、「该技能与 <peers> 互相引用，建议一并安装」（`peers` 命中未安装条目时，不阻止单独安装）。确认按钮为「安装」。
 
 ### 10.4 状态与空态
 
@@ -428,6 +503,8 @@ daily-ledger  [官方] v1.2.0      |  daily-ledger   官方 v1.2.0  [已安装]
 6. `SKILL.md` frontmatter 名称与索引一致；`package.json` 的 `ratel.skill`、`version` 一致；无安装脚本、无依赖。
 7. `repo` 为可访问的公开仓库；`license` 非空。
 8. 同一 `package` 不得被两个 `name` 引用。
+9. `peers` 引用的条目必须存在且 `channel` 相同；日记两件（`install-diary-plugins`、`diary-month-ledger`）必须成对出现、同为 official、版本均为 `1.0.0`，缺一即失败。
+10. 两个日记包的 instructions 均 ≤ 8 KB；`install-diary-plugins` 的 `references/` 内必须有两个模板文件。
 
 校验脚本失败时 PR 阻塞；不允许「先合并后补」。
 
@@ -456,32 +533,42 @@ Sandbox 手工验证（`obsidian-vault-preview` 流程）：
 14. 安装一个含脚本的推荐技能 → 确认弹窗含「未审核、未签名」与脚本数量；首次运行弹信任窗；「撤销授权」后再次运行重新弹窗。
 15. 更新一次 → 有「回滚」；回滚后版本回落；再次更新的失败注入（断网）不破坏现有安装。
 16. 卸载 → 目录消失、重启后不再出现，`settings.skillEnabled` 与 `trustedScripts` 中无残留（检查 `data.json`）。
+17. 退役清理：目录仅含 `SKILL.md` 且规范化 hash 匹配 → 目录被删；用户改过 `SKILL.md` 或目录多出文件 → 保留并标「待清理（有本地改动）」；删除失败 → 下次启动重试；从 N-2 版本直接升级（`version` 字段不同、正文相同）仍能匹配并清理。
+18. 不重复加载：清理完成后 `reloadSkills()` 结果里不再有该 builtin 条目；未清理（有本地改动）时仍以 builtin 来源加载，且 vault/global 同名可覆盖。
+19. 迁移包内容：`install-diary-plugins` 1.0.0 的 instructions ≤ 8 KB、两个模板经 `read_skill_reference` 可读；`diary-month-ledger` 1.0.0 正文与迁移前内置版一致（5.4 KB，未改）。
+20. 重叠期：N 版本同时存在内置旧版与商店 1.0.0，生效来源为 global；卸载商店版后回落内置旧版；升级到 N+1 后 builtin 目录被清理、商店版继续生效。
+21. 命名与命令：迁移前后 `name` 与 `/install-diary-plugins`、`/diary-month-ledger` 命令不变，两技能互相引用仍能解析到对方。
 
 发布的交付边界不变：仍只交付 `main.js`、`manifest.json`、`styles.css`，索引文件与 CI 脚本不进发布产物。
 
 ## 13. 影响面与实施顺序
 
-新增（建议按此顺序实施，可分批提交）：
+新增（建议按此顺序实施，可分批提交；阶段 2 必须等官方包与索引先上线）：
 
-| 顺序 | 文件/模块 | 内容 |
-| --- | --- | --- |
-| 1 | `src/skills/store/skill-index.ts` | 索引类型、解析校验与抓取缓存（`requestUrl` 注入，磁盘缓存原子写） |
-| 2 | `src/skills/store/skill-package.ts` | tar/gzip 解包 + 白名单 + 体积内容校验（纯逻辑，可被 CI 复用） |
-| 3 | `src/skills/store/store-state.ts` | 清单读写、treeHash、drift 判定 |
-| 4 | `src/skills/store/skill-installer.ts` | 流水线编排；`requestUrl` 与根目录均注入，便于单测 |
-| 5 | `src/ui/skills/SkillManageModal.ts` | 两栏布局、状态与操作、安装确认 |
-| 6 | `src/i18n/zh.ts`、`src/i18n/en.ts`、`src/i18n/types.ts` | 新增文案 key |
-| 7 | `docs/skill-index.json`、`.github/workflows/skill-index.yml`、`scripts/validate-skill-index.mjs`、Issue/PR 模板 | 索引与门禁 |
-| 8 | `docs/user-guide.md`、`docs/user-guide.en.md` | 技能商店使用与网络边界说明 |
+| 顺序 | 阶段 | 文件/模块 | 内容 |
+| --- | --- | --- | --- |
+| 1 | 商店 V1 | `src/skills/store/skill-index.ts` | 索引类型、解析校验与抓取缓存（`requestUrl` 注入，磁盘缓存原子写） |
+| 2 | 商店 V1 | `src/skills/store/skill-package.ts` | tar/gzip 解包 + 白名单 + 体积内容校验（纯逻辑，可被 CI 复用） |
+| 3 | 商店 V1 | `src/skills/store/store-state.ts` | 清单读写、treeHash、drift 判定 |
+| 4 | 商店 V1 | `src/skills/store/skill-installer.ts` | 流水线编排；`requestUrl` 与根目录均注入，便于单测 |
+| 5 | 商店 V1 | `src/ui/skills/SkillManageModal.ts` | 两栏布局、状态与操作、安装确认 |
+| 6 | 商店 V1 | `src/i18n/zh.ts`、`src/i18n/en.ts`、`src/i18n/types.ts` | 新增文案 key（含「内置旧版」「待清理」） |
+| 7 | 商店 V1 | `docs/skill-index.json`、`.github/workflows/skill-index.yml`、`scripts/validate-skill-index.mjs`、Issue/PR 模板 | 索引与门禁；索引先登记两个日记包 |
+| 8 | 商店 V1 | `docs/user-guide.md`、`docs/user-guide.en.md` | 技能商店、网络边界、日记迁移说明 |
+| 9 | 迁移 A（版本 N 前，仓库外） | 两个 npm 包仓库 | 按 §8.4 改造 `install-diary-plugins`（模板进 `references/`、正文压到 8 KB 内）、`diary-month-ledger` 原样，发 `1.0.0` 并过 CI |
+| 10 | 迁移 A（版本 N） | 索引条目 | 两个 official 条目上线，`peers` 互填；内置两件保持不动，界面标「内置旧版」 |
+| 11 | 迁移 B（版本 N+1） | `src/skills/builtin-retired.ts`、`src/skills/builtin-retired/<name>.SKILL.md` | 退役清单常量（去 `version` 的规范化 hash）+ 最后内置版快照；单测按快照复算并断言 |
+| 12 | 迁移 B（版本 N+1） | `src/skills/builtin-retirement.ts` + `main.ts` 接线 | 清理例程（只删「仅含 SKILL.md 且 hash 匹配」的目录），在 `reloadSkills()` 前执行；同期删除 `src/skills/builtin/` 下两个目录 |
+| 13 | 迁移 B（版本 N+1） | 测试与文档 | 退役清理用例、重复加载回归、Release notes 写明内置版移除 |
 
-只读/预计不改：`src/skills/skill-loader.ts`、`src/skills/skill-registry.ts`、`src/adapters/skill-fs.ts`、`src/ports/skill-port.ts`、`src/tools/run-skill-script.ts`。若发现必须改动其中之一，先回到本规格调整并说明理由。
+只读/预计不改：`src/skills/skill-loader.ts`、`src/skills/skill-registry.ts`、`src/adapters/skill-fs.ts`、`src/ports/skill-port.ts`、`src/tools/run-skill-script.ts`、`src/skills/builtin-writer.ts`（退役清理是新增例程，不改写入语义）。若发现必须改动其中之一，先回到本规格调整并说明理由。
 
 其他影响：
 
-- `main.ts` 只增加商店模块装配与 Modal 依赖注入，不承载业务判断。
+- `main.ts` 只增加商店模块装配、退役清理调用与 Modal 依赖注入，不承载业务判断。
 - `settings.ts` 不新增字段（`skillEnabled` / `trustedScripts` 复用）；若确需新增，须单独说明迁移与默认值。
-- 产物体积：解包器与索引逻辑预计 < 100 KiB（压缩前），仍在 9.2 MiB 量级内；若选择引入第三方 tar 解析库，需在评审记录里写明增量。
-- 文档：需同步用户手册中「安装自己的技能」段落，明确商店与手动两种途径、商店技能的存储位置、网络外发与「未审核」含义。
+- 产物体积：解包器与索引逻辑预计 < 100 KiB（压缩前）；阶段 2 移除两个内置正文后内联文本减少约 13 KB，净增仍在 9.2 MiB 量级内。若选择引入第三方 tar 解析库，需在评审记录里写明增量。
+- 文档：需同步用户手册中「安装自己的技能」与日记相关段落，明确商店与手动两种途径、迁移时间线、网络外发与「未审核」含义。
 - 若本规格后续移入 `docs/superpowers/specs/`，须在 [STATUS.md](docs/superpowers/STATUS.md) 登记并按项目管理 Skill 走后续 plan。
 
 ## 14. 开放问题
@@ -493,6 +580,7 @@ Sandbox 手工验证（`obsidian-vault-preview` 流程）：
 | 3 | 卸载带 drift 的技能是否自动备份 | 不备份。仅用二次确认写明「会一并删除你的改动」；需要保留的用户可先用「打开目录」自行复制 |
 | 4 | 推荐技能的 npm 发布者身份如何核对 | 只做三项人工核对：npm 包 `repository` 与提交仓库一致、仓库为公开且非空、发布历史无异常；不做域名验证、不做签名，界面统一标「未审核、未签名」 |
 | 5 | 商店技能是否允许携带插件 profile 配置（纪要里的 `.yaml` 配置） | V1 禁止。配置注入等价于安装即改插件行为，超出「一个技能一份说明 + 参考资料 + 脚本」的边界；需要时另立规格 |
+| 6 | 内置迁移是否保留一个版本的重叠（内置旧版 + 商店官方包同存） | 保留。N 版本双份共存、global 覆盖 builtin，N+1 再按退役清单清理；不保留会让未安装的用户在两个版本之间直接失去日记技能 |
 
 ## 15. 参考
 
@@ -500,4 +588,6 @@ Sandbox 手工验证（`obsidian-vault-preview` 流程）：
 - [ADR-018 生态出站](docs/adr/2026-09-18-ecosystem-outbound.md)（域名白名单、无后台刷新、缓存与失败文案的既有口径）
 - [技能管理 UX 归档](docs/superpowers/archive/S-SKILL-UX/2026-08-17-skill-ux-v2.md)
 - [ADR-017 Skill 脚本沙箱](docs/adr/2026-08-19-skill-script-sandbox-worker-vm.md)（实现细节见 [run-skill-script.ts](src/tools/run-skill-script.ts)）
+- [内置技能写出](src/skills/builtin-writer.ts)（只增不删，退役清理的对照实现）
+- [激活注入上限](src/tools/activate-skill.ts#L12-L17)（8 KB 截断）
 - [用户手册：使用和管理 Skill](docs/user-guide.md#L185-L193)
