@@ -139,6 +139,69 @@ describe('托管清单读写', () => {
 		expect((await readStoreState(paths.statePath)).corrupt).toBe(true);
 	});
 
+	it('记录字段缺失或类型不符 - 标记 corrupt 且不保留半份清单', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'ratel-state-'));
+		const paths = resolveStorePaths(dir);
+		await mkdir(paths.storeDir, { recursive: true });
+		const valid = {
+			package: 'demo',
+			channel: 'official',
+			version: '1.0.0',
+			integrity: 'sha512-x',
+			installedAt: '2026-12-10T08:00:00Z',
+			updatedAt: '2026-12-17T02:10:00Z',
+			treeHash: 'sha256:t',
+			files: { 'SKILL.md': 'sha256:a' },
+			scripts: {},
+		};
+		const cases: unknown[] = [
+			{ schemaVersion: 1, updatedAt: 'x', skills: [] },
+			{ schemaVersion: 1, updatedAt: 'x', skills: { demo: null } },
+			{ schemaVersion: 1, updatedAt: 'x', skills: { demo: { ...valid, files: undefined } } },
+			{ schemaVersion: 1, updatedAt: 'x', skills: { demo: { ...valid, scripts: [] } } },
+			{ schemaVersion: 1, updatedAt: 'x', skills: { demo: { ...valid, previous: { version: '0.9.0' } } } },
+			{ schemaVersion: 1, updatedAt: 'x', skills: { '../escape': valid } },
+		];
+		for (const raw of cases) {
+			await writeFile(paths.statePath, JSON.stringify(raw), 'utf-8');
+			const result = await readStoreState(paths.statePath);
+			expect(result.corrupt, JSON.stringify(raw)).toBe(true);
+			expect(result.state.skills).toEqual({});
+		}
+	});
+
+	it('未知字段 - 不视为损坏 - 读取后保留', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'ratel-state-'));
+		const paths = resolveStorePaths(dir);
+		await mkdir(paths.storeDir, { recursive: true });
+		await writeFile(
+			paths.statePath,
+			JSON.stringify({
+				schemaVersion: 1,
+				updatedAt: 'x',
+				futureField: true,
+				skills: {
+					demo: {
+						package: 'demo',
+						channel: 'official',
+						version: '1.0.0',
+						integrity: 'sha512-x',
+						installedAt: '2026-12-10T08:00:00Z',
+						updatedAt: '2026-12-17T02:10:00Z',
+						treeHash: 'sha256:t',
+						files: {},
+						scripts: {},
+						lastCheckedAt: '2026-12-17T02:12:00Z',
+					},
+				},
+			}),
+			'utf-8',
+		);
+		const result = await readStoreState(paths.statePath);
+		expect(result.corrupt).toBe(false);
+		expect(result.state.skills.demo?.lastCheckedAt).toBe('2026-12-17T02:12:00Z');
+	});
+
 	it('原子写入 - 回读得到同一份清单', async () => {
 		dir = await mkdtemp(path.join(tmpdir(), 'ratel-state-'));
 		const paths = resolveStorePaths(dir);

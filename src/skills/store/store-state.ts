@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, readdir, readlink, rename, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { SKILL_NAME_PATTERN } from './skill-index';
 
 /** 清单文件名与目录布局(spec §6)。 */
 export const STORE_DIR_NAME = '.store';
@@ -98,21 +99,82 @@ export function createEmptyStoreState(now: Date = new Date()): StoreState {
 export async function readStoreState(statePath: string): Promise<StoreStateReadResult> {
 	try {
 		const raw = await readFile(statePath, 'utf-8');
-		const parsed = JSON.parse(raw) as Partial<StoreState>;
-		if (
-			parsed.schemaVersion !== 1 ||
-			typeof parsed.updatedAt !== 'string' ||
-			!parsed.skills ||
-			typeof parsed.skills !== 'object'
-		) {
+		const parsed: unknown = JSON.parse(raw);
+		if (!isValidStoreState(parsed)) {
 			return { state: createEmptyStoreState(), corrupt: true };
 		}
-		return { state: parsed as StoreState, corrupt: false };
+		return { state: parsed, corrupt: false };
 	} catch (err) {
 		const code = (err as { code?: string }).code;
 		if (code === 'ENOENT') return { state: createEmptyStoreState(), corrupt: false };
 		return { state: createEmptyStoreState(), corrupt: true };
 	}
+}
+
+/** 普通对象(排除 null 与数组)。 */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === 'object' && !Array.isArray(value);
+}
+
+/** 非空字符串。 */
+function isNonEmptyString(value: unknown): value is string {
+	return typeof value === 'string' && value.length > 0;
+}
+
+/** 字符串字典(逐文件指纹/脚本指纹)。 */
+function isStringRecord(value: unknown): value is Record<string, string> {
+	if (!isPlainObject(value)) return false;
+	return Object.values(value).every((item) => typeof item === 'string');
+}
+
+/** 上一版元数据结构。 */
+function isPreviousRecord(value: unknown): value is StorePreviousRecord {
+	if (!isPlainObject(value)) return false;
+	return (
+		isNonEmptyString(value.version) &&
+		isNonEmptyString(value.integrity) &&
+		isNonEmptyString(value.treeHash) &&
+		isNonEmptyString(value.savedAt) &&
+		isStringRecord(value.files)
+	);
+}
+
+/** 单个托管记录结构。 */
+function isStoreRecord(value: unknown): value is StoreSkillRecord {
+	if (!isPlainObject(value)) return false;
+	if (
+		!isNonEmptyString(value.package) ||
+		typeof value.channel !== 'string' ||
+		!isNonEmptyString(value.version) ||
+		!isNonEmptyString(value.integrity) ||
+		!isNonEmptyString(value.installedAt) ||
+		!isNonEmptyString(value.updatedAt) ||
+		!isNonEmptyString(value.treeHash) ||
+		!isStringRecord(value.files) ||
+		!isStringRecord(value.scripts)
+	) {
+		return false;
+	}
+	if (value.lastCheckedAt !== undefined && typeof value.lastCheckedAt !== 'string') return false;
+	if (value.previous !== undefined && !isPreviousRecord(value.previous)) return false;
+	return true;
+}
+
+/**
+ * 校验清单根结构与每条记录。
+ *
+ * 关键路径:键必须是合法技能名(安装目录名),否则 `path.join` 会把 `../` 带出技能根;
+ * 任一记录字段缺失/类型不符都按清单损坏处理 —— 不猜测修复、不删除任何目录。
+ */
+function isValidStoreState(value: unknown): value is StoreState {
+	if (!isPlainObject(value)) return false;
+	if (value.schemaVersion !== 1 || typeof value.updatedAt !== 'string') return false;
+	if (!isPlainObject(value.skills)) return false;
+	for (const [name, record] of Object.entries(value.skills)) {
+		if (!SKILL_NAME_PATTERN.test(name)) return false;
+		if (!isStoreRecord(record)) return false;
+	}
+	return true;
 }
 
 /**

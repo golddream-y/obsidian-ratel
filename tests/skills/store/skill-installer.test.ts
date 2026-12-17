@@ -53,11 +53,14 @@ function makeEntry(integrity: string, overrides: Partial<SkillIndexEntry> = {}):
 /** 构造 tarball 与对应 integrity。 */
 function makeTarball(options: {
 	version?: string;
+	skillName?: string;
 	hasScripts?: boolean;
 	files?: TarEntryInput[];
 	packageOverrides?: Record<string, unknown>;
 } = {}): { bytes: Buffer; integrity: string } {
 	const version = options.version ?? '1.2.0';
+	const skillName = options.skillName ?? 'daily-ledger';
+	const skillMd = ['---', `name: ${skillName}`, 'description: 每日台账', '---', '', '# 用法', ''].join('\n');
 	const pkg = {
 		name: '@acme/ratel-skill-daily-ledger',
 		version,
@@ -65,12 +68,12 @@ function makeTarball(options: {
 		license: 'MIT',
 		repository: { type: 'git', url: 'https://github.com/acme/skill-daily-ledger' },
 		files: ['SKILL.md', 'references/', 'scripts/'],
-		ratel: { skill: 'daily-ledger', minAppVersion: '1.6.0' },
+		ratel: { skill: skillName, minAppVersion: '1.6.0' },
 		...(options.packageOverrides ?? {}),
 	};
 	const entries: TarEntryInput[] = [
 		{ path: 'package/', type: '5' },
-		{ path: 'package/SKILL.md', data: SKILL_MD },
+		{ path: 'package/SKILL.md', data: skillMd },
 		{ path: 'package/package.json', data: JSON.stringify(pkg) },
 		...(options.files ?? []),
 	];
@@ -363,6 +366,95 @@ describe('更新状态判定', () => {
 		expect(
 			computeUpdateStatus({ version: '1.2.0' }, makeEntry('sha512-x', { minAppVersion: '2.0.0' }), '1.6.0'),
 		).toBe('appVersionTooLow');
+	});
+});
+
+describe('事务与信任回归', () => {
+	it('卸载 - 同时删除上一版备份目录 - 不留下旧版文件', async () => {
+		const v1 = makeTarball({ version: '1.2.0' });
+		const installerV1 = makeInstaller(makeRegistry(v1.integrity, v1.bytes));
+		await installerV1.install(makeEntry(v1.integrity, { version: '1.2.0' }), []);
+		const v2 = makeTarball({ version: '1.3.0', packageOverrides: { version: '1.3.0' } });
+		const installerV2 = makeInstaller(makeRegistry(v2.integrity, v2.bytes));
+		await installerV2.install(makeEntry(v2.integrity, { version: '1.3.0' }), []);
+		const prevDir = path.join(globalSkillsDir, '.store', 'prev', 'daily-ledger');
+		expect(await pathAbsent(prevDir)).toBe(false);
+
+		await installerV2.uninstall('daily-ledger');
+		expect(await pathAbsent(prevDir)).toBe(true);
+		expect(await pathAbsent(path.join(globalSkillsDir, 'daily-ledger'))).toBe(true);
+	});
+
+	it('全新安装 - 同名旧信任全部撤销 - 其他技能不受影响', async () => {
+		const { bytes, integrity } = makeTarball({
+			files: [{ path: 'package/scripts/report.js', data: 'export {}' }],
+		});
+		const installer = makeInstaller(makeRegistry(integrity, bytes));
+		const result = await installer.install(makeEntry(integrity, { hasScripts: true }), [
+			'daily-ledger/scripts/report.js',
+			'daily-ledger/scripts/gone.js',
+			'other/scripts/x.js',
+		]);
+		expect(result.revokedScripts).toEqual([
+			'daily-ledger/scripts/report.js',
+			'daily-ledger/scripts/gone.js',
+		]);
+		expect(result.trustedScripts).toEqual(['other/scripts/x.js']);
+	});
+
+	it('目录被外部删除后重装 - 脚本内容变化仍撤销授权', async () => {
+		const v1 = makeTarball({
+			version: '1.2.0',
+			files: [{ path: 'package/scripts/report.js', data: 'v1' }],
+		});
+		const installerV1 = makeInstaller(makeRegistry(v1.integrity, v1.bytes));
+		await installerV1.install(makeEntry(v1.integrity, { hasScripts: true }), []);
+		await rm(path.join(globalSkillsDir, 'daily-ledger'), { recursive: true, force: true });
+
+		const v2 = makeTarball({
+			version: '1.3.0',
+			files: [{ path: 'package/scripts/report.js', data: 'v2' }],
+			packageOverrides: { version: '1.3.0' },
+		});
+		const installerV2 = makeInstaller(makeRegistry(v2.integrity, v2.bytes));
+		const result = await installerV2.install(makeEntry(v2.integrity, { version: '1.3.0', hasScripts: true }), [
+			'daily-ledger/scripts/report.js',
+		]);
+		expect(result.revokedScripts).toEqual(['daily-ledger/scripts/report.js']);
+		expect(result.trustedScripts).toEqual([]);
+	});
+
+	it('并发安装两个技能 - 同一安装器串行 - 两条清单记录都保留', async () => {
+		const one = makeTarball({ skillName: 'skill-one' });
+		const two = makeTarball({ skillName: 'skill-two' });
+		const entryOne = makeEntry(one.integrity, { name: 'skill-one', package: '@acme/one' });
+		const entryTwo = makeEntry(two.integrity, { name: 'skill-two', package: '@acme/two' });
+		const requestUrl: RequestUrlLike = async ({ url }) => {
+			if (url.endsWith('/one.tgz')) return { status: 200, arrayBuffer: toArrayBuffer(one.bytes) };
+			if (url.endsWith('/two.tgz')) return { status: 200, arrayBuffer: toArrayBuffer(two.bytes) };
+			const isOne = url.includes('%40acme%2Fone');
+			return {
+				status: 200,
+				text: JSON.stringify({
+					versions: {
+						'1.2.0': {
+							dist: {
+								integrity: isOne ? one.integrity : two.integrity,
+								tarball: `https://registry.npmjs.org/${isOne ? 'one' : 'two'}.tgz`,
+							},
+						},
+					},
+				}),
+			};
+		};
+		const installer = makeInstaller(requestUrl);
+
+		await Promise.all([installer.install(entryOne, []), installer.install(entryTwo, [])]);
+
+		const { state } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
+		expect(Object.keys(state.skills).sort()).toEqual(['skill-one', 'skill-two']);
+		expect(await pathAbsent(path.join(globalSkillsDir, 'skill-one'))).toBe(false);
+		expect(await pathAbsent(path.join(globalSkillsDir, 'skill-two'))).toBe(false);
 	});
 });
 

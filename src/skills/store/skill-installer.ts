@@ -136,8 +136,27 @@ export interface SkillInstallerOptions {
 export class SkillInstaller {
 	private readonly paths;
 
+	/**
+	 * 事务队列 — 所有会读写 state.json 的操作串行执行。
+	 *
+	 * 关键路径:界面忙碌态只覆盖单个 Modal 实例,关闭后重开或两个入口并发时仍可能
+	 * 同时读旧清单再各自覆盖写(后写者丢掉先写者的记录)。这里用 promise 链兜底,
+	 * 保证「读清单 → 改目录 → 写清单」整体串行。
+	 */
+	private queue: Promise<unknown> = Promise.resolve();
+
 	constructor(private readonly options: SkillInstallerOptions) {
 		this.paths = resolveStorePaths(options.globalSkillsDir);
+	}
+
+	/** 串行执行事务。 */
+	private runExclusive<T>(task: () => Promise<T>): Promise<T> {
+		const run = this.queue.then(task, task);
+		this.queue = run.then(
+			() => undefined,
+			() => undefined,
+		);
+		return run;
 	}
 
 	/** 读取托管清单(损坏时 corrupt=true,不删任何目录)。 */
@@ -152,11 +171,18 @@ export class SkillInstaller {
 	 * @param trustedScripts - 当前 settings.trustedScripts 快照
 	 */
 	async install(entry: SkillIndexEntry, trustedScripts: string[]): Promise<InstallResult> {
+		return this.runExclusive(() => this.installUnlocked(entry, trustedScripts));
+	}
+
+	/** 安装事务主体(已持有串行锁)。 */
+	private async installUnlocked(entry: SkillIndexEntry, trustedScripts: string[]): Promise<InstallResult> {
 		this.assertEntryUsable(entry);
 		const targetDir = path.join(this.options.globalSkillsDir, entry.name);
 		const { state, corrupt } = await readStoreState(this.paths.statePath);
 		if (corrupt) throw new SkillStoreError('manifestCorrupt');
-		let record = state.skills[entry.name];
+		// 关键路径:先用安装前记录作为脚本信任基线,再决定是否按全新安装清条目。
+		const priorRecord = state.skills[entry.name];
+		let record = priorRecord;
 		const dirExists = await pathExists(targetDir);
 
 		// 关键路径:目录存在但清单无条目 = 用户手动安装的同名全局技能,拒绝覆盖。
@@ -188,22 +214,12 @@ export class SkillInstaller {
 			const fingerprints = await collectFingerprints(tmpSkillDir);
 			const nextRecord = this.buildRecord(entry, record, fingerprints, now);
 			await this.commitInstall(entry.name, targetDir, tmpSkillDir, state, nextRecord);
-			const revoked = record
-				? revokeChangedScriptTrust(
-						trustedScripts,
-						entry.name,
-						record.scripts,
-						nextRecord.scripts,
-					)
-				: trustedScripts;
-			const revokedScripts = record
-				? trustedScripts.filter((id) => !revoked.includes(id))
-				: [];
+			const trust = this.resolveScriptTrust(trustedScripts, entry.name, priorRecord, nextRecord);
 			return {
 				kind: record ? 'updated' : 'installed',
 				version: entry.version,
-				revokedScripts,
-				trustedScripts: revoked,
+				revokedScripts: trust.revokedScripts,
+				trustedScripts: trust.trustedScripts,
 			};
 		} finally {
 			await rm(tmpRoot, { recursive: true, force: true }).catch(() => undefined);
@@ -214,6 +230,11 @@ export class SkillInstaller {
 	 * 回滚到上一版(交换目录与元数据,只保留一版)。
 	 */
 	async rollback(name: string): Promise<{ version: string }> {
+		return this.runExclusive(() => this.rollbackUnlocked(name));
+	}
+
+	/** 回滚事务主体(已持有串行锁)。 */
+	private async rollbackUnlocked(name: string): Promise<{ version: string }> {
 		const { state } = await readStoreState(this.paths.statePath);
 		const record = state.skills[name];
 		if (!record) throw new SkillStoreError('notInstalled', name);
@@ -293,11 +314,23 @@ export class SkillInstaller {
 	 * 卸载 — 只删目录与清单条目,settings 清理由调用方按返回的脚本列表完成。
 	 */
 	async uninstall(name: string): Promise<{ scripts: string[] }> {
+		return this.runExclusive(() => this.uninstallUnlocked(name));
+	}
+
+	/** 卸载事务主体(已持有串行锁)。 */
+	private async uninstallUnlocked(name: string): Promise<{ scripts: string[] }> {
 		const { state } = await readStoreState(this.paths.statePath);
 		const record = state.skills[name];
 		if (!record) throw new SkillStoreError('notInstalled', name);
 		const targetDir = path.join(this.options.globalSkillsDir, name);
-		await rm(targetDir, { recursive: true, force: true });
+		const prevDir = path.join(this.paths.prevDir, name);
+		try {
+			// 关键路径:先删上一版备份再删当前目录,卸载后不得留下任何旧版文件。
+			await rm(prevDir, { recursive: true, force: true });
+			await rm(targetDir, { recursive: true, force: true });
+		} catch (err) {
+			throw new SkillStoreError('installFailed', String(err));
+		}
 		const nextState: StoreState = {
 			...state,
 			updatedAt: this.now().toISOString(),
@@ -313,6 +346,11 @@ export class SkillInstaller {
 	 * 清理清单条目(目录已被外部删除时使用),不动磁盘。
 	 */
 	async forget(name: string): Promise<void> {
+		return this.runExclusive(() => this.forgetUnlocked(name));
+	}
+
+	/** 清理条目事务主体(已持有串行锁)。 */
+	private async forgetUnlocked(name: string): Promise<void> {
 		const { state } = await readStoreState(this.paths.statePath);
 		if (!state.skills[name]) return;
 		const nextState: StoreState = {
@@ -322,12 +360,21 @@ export class SkillInstaller {
 		};
 		delete nextState.skills[name];
 		await writeStoreStateAtomic(this.paths.statePath, nextState);
+		// 关键路径:条目清理后顺手回收上一版备份,失败不影响条目已清理的结果。
+		await rm(path.join(this.paths.prevDir, name), { recursive: true, force: true }).catch(
+			() => undefined,
+		);
 	}
 
 	/**
 	 * 记录检查更新时间(只写时间戳,不改版本与清单指纹)。
 	 */
 	async markChecked(names: string[]): Promise<void> {
+		return this.runExclusive(() => this.markCheckedUnlocked(names));
+	}
+
+	/** 检查更新时间事务主体(已持有串行锁)。 */
+	private async markCheckedUnlocked(names: string[]): Promise<void> {
 		const { state } = await readStoreState(this.paths.statePath);
 		const stamp = this.now().toISOString();
 		let changed = false;
@@ -431,7 +478,7 @@ export class SkillInstaller {
 		} catch {
 			throw new SkillStoreError('tarballHost', tarballUrl);
 		}
-		if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== REGISTRY_HOST) {
+		if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== REGISTRY_HOST || parsedUrl.port !== '') {
 			throw new SkillStoreError('tarballHost', parsedUrl.hostname);
 		}
 
@@ -505,6 +552,29 @@ export class SkillInstaller {
 		}
 	}
 
+	/**
+	 * 脚本信任裁决。
+	 *
+	 * 关键路径:有托管基线时只撤销内容变化/被删除的脚本;没有基线(全新安装,
+	 * 含目录被外部删除后重装、同名手动技能已移除)时撤销该技能名下全部授权 ——
+	 * 新装脚本必须重新走信任门,不能继承同名旧记录。
+	 */
+	private resolveScriptTrust(
+		trusted: string[],
+		name: string,
+		prior: StoreSkillRecord | undefined,
+		next: StoreSkillRecord,
+	): { trustedScripts: string[]; revokedScripts: string[] } {
+		const prefix = `${name}/`;
+		const kept = prior
+			? revokeChangedScriptTrust(trusted, name, prior.scripts, next.scripts)
+			: trusted.filter((id) => !id.startsWith(prefix));
+		return {
+			trustedScripts: kept,
+			revokedScripts: trusted.filter((id) => !kept.includes(id)),
+		};
+	}
+
 	/** 组装新的托管记录。 */
 	private buildRecord(
 		entry: SkillIndexEntry,
@@ -559,6 +629,10 @@ export class SkillInstaller {
 			} catch (err) {
 				throw new SkillStoreError('installFailed', String(err));
 			}
+		} else {
+			// 关键路径:目录已不在时按全新安装处理,顺手清掉上一轮遗留的 prev 备份,
+			// 避免「清单无 previous、磁盘却留着旧版」的残留。
+			await rm(prevDir, { recursive: true, force: true }).catch(() => undefined);
 		}
 		try {
 			await rename(tmpSkillDir, targetDir);
