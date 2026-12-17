@@ -1,0 +1,233 @@
+/**
+ * @file src/skills/store/store-state.ts
+ * @description 商店托管清单 state.json、treeHash 与 drift 判定(S-SKILL-STORE §6)
+ * @module skills/store/store-state
+ * @depends node:fs/promises, node:path, node:crypto
+ */
+
+import { createHash } from 'node:crypto';
+import { mkdir, readFile, readdir, readlink, rename, stat, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+
+/** 清单文件名与目录布局(spec §6)。 */
+export const STORE_DIR_NAME = '.store';
+export const STORE_STATE_FILE = 'state.json';
+
+/** 商店目录布局 — 全部位于全局技能根下,保证 rename 同盘原子。 */
+export interface StorePaths {
+	/** `<globalSkillsDir>/.store` */
+	storeDir: string;
+	/** `<globalSkillsDir>/.store/state.json` */
+	statePath: string;
+	/** `<globalSkillsDir>/.store/tmp` */
+	tmpDir: string;
+	/** `<globalSkillsDir>/.store/prev` */
+	prevDir: string;
+}
+
+/**
+ * 由全局技能根推导商店路径。
+ */
+export function resolveStorePaths(globalSkillsDir: string): StorePaths {
+	const storeDir = path.join(globalSkillsDir, STORE_DIR_NAME);
+	return {
+		storeDir,
+		statePath: path.join(storeDir, STORE_STATE_FILE),
+		tmpDir: path.join(storeDir, 'tmp'),
+		prevDir: path.join(storeDir, 'prev'),
+	};
+}
+
+/** 上一版元数据(只保留一版)。 */
+export interface StorePreviousRecord {
+	version: string;
+	integrity: string;
+	treeHash: string;
+	files: Record<string, string>;
+	savedAt: string;
+}
+
+/** 单个商店技能的托管记录。 */
+export interface StoreSkillRecord {
+	package: string;
+	channel: string;
+	version: string;
+	integrity: string;
+	installedAt: string;
+	updatedAt: string;
+	treeHash: string;
+	/** 逐文件 sha256,用于定位 drift 到具体文件。 */
+	files: Record<string, string>;
+	/** files 中 scripts/ 子集,用于脚本信任裁决。 */
+	scripts: Record<string, string>;
+	previous?: StorePreviousRecord;
+	lastCheckedAt?: string;
+}
+
+/** 托管清单根对象。 */
+export interface StoreState {
+	schemaVersion: 1;
+	updatedAt: string;
+	skills: Record<string, StoreSkillRecord>;
+}
+
+/** 读取结果 — corrupt 表示清单损坏,界面需降级为手动技能且不删目录。 */
+export interface StoreStateReadResult {
+	state: StoreState;
+	corrupt: boolean;
+}
+
+/** 文件指纹集合。 */
+export interface SkillFingerprints {
+	files: Record<string, string>;
+	scripts: Record<string, string>;
+	treeHash: string;
+}
+
+/** 生成空的托管清单。 */
+export function createEmptyStoreState(now: Date = new Date()): StoreState {
+	return { schemaVersion: 1, updatedAt: now.toISOString(), skills: {} };
+}
+
+/**
+ * 读取托管清单。
+ *
+ * 关键路径(spec §6):文件不存在视为空清单;JSON 损坏或 schema 不认时
+ * 返回 corrupt=true 且空清单,不自动删除任何目录。
+ */
+export async function readStoreState(statePath: string): Promise<StoreStateReadResult> {
+	try {
+		const raw = await readFile(statePath, 'utf-8');
+		const parsed = JSON.parse(raw) as Partial<StoreState>;
+		if (
+			parsed.schemaVersion !== 1 ||
+			typeof parsed.updatedAt !== 'string' ||
+			!parsed.skills ||
+			typeof parsed.skills !== 'object'
+		) {
+			return { state: createEmptyStoreState(), corrupt: true };
+		}
+		return { state: parsed as StoreState, corrupt: false };
+	} catch (err) {
+		const code = (err as { code?: string }).code;
+		if (code === 'ENOENT') return { state: createEmptyStoreState(), corrupt: false };
+		return { state: createEmptyStoreState(), corrupt: true };
+	}
+}
+
+/**
+ * 原子写托管清单:临时文件 + rename(spec §6)。
+ */
+export async function writeStoreStateAtomic(statePath: string, state: StoreState): Promise<void> {
+	await mkdir(path.dirname(statePath), { recursive: true });
+	const tmp = `${statePath}.tmp`;
+	await writeFile(tmp, JSON.stringify(state, null, 2), 'utf-8');
+	await rename(tmp, statePath);
+}
+
+/**
+ * 计算单个文件的 sha256 指纹(`sha256:<hex>`)。
+ */
+export function hashBytes(bytes: Uint8Array): string {
+	return `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
+}
+
+/**
+ * 计算 treeHash:对「相对路径 + `\0` + 文件指纹」按路径字典序拼接后再取 sha256(spec §6)。
+ */
+export function computeTreeHash(files: Record<string, string>): string {
+	const text = Object.keys(files)
+		.sort()
+		.map((rel) => `${rel}\0${files[rel] ?? ''}`)
+		.join('');
+	return `sha256:${createHash('sha256').update(text, 'utf-8').digest('hex')}`;
+}
+
+/**
+ * 递归采集技能目录的实际文件指纹。
+ *
+ * 关键路径:目录不计入;符号链接按「链接目标」计入,任何非普通文件都会造成 drift,
+ * 不会被静默忽略。文件读取失败向上抛出,由调用方归类为「无法核对」。
+ */
+export async function collectFingerprints(skillDir: string): Promise<SkillFingerprints> {
+	const files: Record<string, string> = {};
+	await walk(skillDir, '', files);
+	const scripts: Record<string, string> = {};
+	for (const [rel, hash] of Object.entries(files)) {
+		if (rel.startsWith('scripts/')) scripts[rel] = hash;
+	}
+	return { files, scripts, treeHash: computeTreeHash(files) };
+}
+
+/** 深度优先遍历目录,填充相对路径 → 指纹。 */
+async function walk(root: string, prefix: string, out: Record<string, string>): Promise<void> {
+	const entries = await readdir(path.join(root, prefix), { withFileTypes: true });
+	for (const entry of entries) {
+		const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+		if (entry.isDirectory()) {
+			await walk(root, rel, out);
+			continue;
+		}
+		const abs = path.join(root, rel);
+		if (entry.isSymbolicLink()) {
+			out[rel] = hashBytes(Buffer.from(`link:${await readlink(abs)}`, 'utf-8'));
+			continue;
+		}
+		if (!entry.isFile()) continue;
+		out[rel] = hashBytes(await readFile(abs));
+	}
+}
+
+/**
+ * 判断托管记录与磁盘实际内容是否 drift(spec §6)。
+ *
+ * @returns drift=true 时 changed 列出新增/修改/删除的具体文件
+ */
+export function detectDrift(
+	record: Pick<StoreSkillRecord, 'files' | 'treeHash'>,
+	actual: SkillFingerprints,
+): { drift: boolean; changed: string[] } {
+	if (record.treeHash === actual.treeHash) return { drift: false, changed: [] };
+	const changed = new Set<string>();
+	for (const [rel, hash] of Object.entries(actual.files)) {
+		if (record.files[rel] !== hash) changed.add(rel);
+	}
+	for (const rel of Object.keys(record.files)) {
+		if (!(rel in actual.files)) changed.add(rel);
+	}
+	return { drift: true, changed: Array.from(changed).sort() };
+}
+
+/**
+ * 安装/更新后撤销发生变化的脚本信任(spec §9「脚本信任」)。
+ *
+ * 关键路径:只移除「旧版本存在且内容变化/被删除」的 `name/scriptPath` 条目;
+ * 未变化脚本的授权保留,新增脚本天然未受信。其他技能的条目不受影响。
+ */
+export function revokeChangedScriptTrust(
+	trusted: string[],
+	skillName: string,
+	previousScripts: Record<string, string>,
+	nextScripts: Record<string, string>,
+): string[] {
+	const prefix = `${skillName}/`;
+	return trusted.filter((scriptId) => {
+		if (!scriptId.startsWith(prefix)) return true;
+		const rel = scriptId.slice(prefix.length);
+		const before = previousScripts[rel];
+		if (before === undefined) return true;
+		return nextScripts[rel] === before;
+	});
+}
+
+/**
+ * 判断目录是否存在(不抛错)。
+ */
+export async function pathExists(target: string): Promise<boolean> {
+	try {
+		await stat(target);
+		return true;
+	} catch {
+		return false;
+	}
+}
