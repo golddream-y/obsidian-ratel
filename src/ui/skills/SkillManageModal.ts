@@ -541,7 +541,13 @@ export class SkillManageModal extends Modal {
 			]);
 			this.plugin.settings.trustedScripts = result.trustedScripts;
 			await this.plugin.saveSettings();
-			await this.plugin.reloadSkills();
+			// 关键路径(spec §5.2):安装已成功,reloadSkills 失败不回滚文件,只提示重新扫描。
+			try {
+				await this.plugin.reloadSkills();
+			} catch (err) {
+				devLogger.warn('skill', '安装后重新扫描技能失败', err);
+				new Notice(tNow('skillStore.msg.reloadHint'));
+			}
 			new Notice(
 				result.kind === 'updated'
 					? tNow('skillStore.msg.updateOk', { name: entry.name, version: result.version })

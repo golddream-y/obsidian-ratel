@@ -283,6 +283,18 @@ describe('更新、回滚与卸载', () => {
 		await expect(installer.uninstall('daily-ledger')).rejects.toBeInstanceOf(SkillStoreError);
 	});
 
+	it('state.json 写入失败 - 删除新目录并报 stateWriteFailed', async () => {
+		const { bytes, integrity } = makeTarball();
+		const installer = makeInstaller(makeRegistry(integrity, bytes));
+		fsControl.shouldFailRename = (_from, to) => to.endsWith('state.json');
+		await expect(installer.install(makeEntry(integrity), [])).rejects.toMatchObject({
+			code: 'stateWriteFailed',
+		});
+		expect(await pathAbsent(path.join(globalSkillsDir, 'daily-ledger'))).toBe(true);
+		const { state } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
+		expect(state.skills).toEqual({});
+	});
+
 	it('更新后脚本内容变化 - 撤销该脚本授权', async () => {
 		const v1 = makeTarball({
 			hasScripts: true,
