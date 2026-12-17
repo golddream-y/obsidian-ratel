@@ -210,4 +210,23 @@ describe('索引加载与缓存', () => {
 		const result = await client.load();
 		expect(result).toEqual({ index: null, source: 'none', error: 'timeout' });
 	});
+
+	it('请求超时但有磁盘缓存 - 回落缓存而不是离线失败', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'ratel-index-'));
+		const cachePath = path.join(dir, 'skill-index-cache.json');
+		await writeFile(
+			cachePath,
+			JSON.stringify({ fetchedAt: '2026-12-01T00:00:00.000Z', raw: rawIndex() }),
+			'utf-8',
+		);
+		const client = new SkillIndexClient({
+			requestUrl: () => new Promise(() => {}),
+			cachePath,
+			timeoutMs: 20,
+		});
+		const result = await client.load();
+		expect(result.source).toBe('cache');
+		expect(result.index?.schemaVersion).toBe(1);
+		expect(result.fetchedAt).toBe('2026-12-01T00:00:00.000Z');
+	});
 });

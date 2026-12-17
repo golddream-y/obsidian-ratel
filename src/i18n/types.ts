@@ -1711,6 +1711,7 @@ export interface SkillStoreStrings {
 	'skillStore.msg.rollbackOk': string;
 	'skillStore.msg.cleanupOk': string;
 	'skillStore.msg.repaired': string;
+	'skillStore.msg.repairNotNeeded': string;
 	'skillStore.msg.revoked': string;
 	'skillStore.msg.checked': string;
 	'skillStore.msg.reloadHint': string;
@@ -1754,6 +1755,10 @@ export interface SkillStoreStrings {
 	'skillStore.confirm.uninstall': string;
 	'skillStore.confirm.rollback': string;
 	'skillStore.confirm.cleanup': string;
+	'skillStore.confirm.repairTitle': string;
+	'skillStore.confirm.repairBody': string;
+	'skillStore.confirm.repairSideEffect': string;
+	'skillStore.confirm.repair': string;
 	'skillStore.pending.heading': string;
 	'skillStore.pending.reason.modified': string;
 	'skillStore.pending.reason.deleteFailed': string;

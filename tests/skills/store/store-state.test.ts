@@ -242,4 +242,34 @@ describe('托管清单读写', () => {
 		expect(await readFile(path.join(dir, 'daily-ledger', 'SKILL.md'), 'utf-8')).toBe('# 保留');
 		expect((await readdir(path.join(dir, 'daily-ledger'))).sort()).toEqual(['SKILL.md', 'references']);
 	});
+
+	it('修复时备份失败 - 原清单保持 - 不写空清单', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'ratel-state-'));
+		const paths = resolveStorePaths(dir);
+		await mkdir(paths.storeDir, { recursive: true });
+		const broken = '{"schemaVersion":1,"skills":{"daily-ledger":null}}';
+		await writeFile(paths.statePath, broken, 'utf-8');
+		const denied = Object.assign(new Error('permission denied'), { code: 'EACCES' });
+
+		await expect(
+			repairCorruptStoreState(paths.statePath, new Date('2026-12-17T02:10:00Z'), {
+				rename: async () => {
+					throw denied;
+				},
+			}),
+		).rejects.toThrow('permission denied');
+
+		expect(await readFile(paths.statePath, 'utf-8')).toBe(broken);
+		expect((await readdir(paths.storeDir)).filter((name) => name.includes('.corrupt-'))).toEqual([]);
+	});
+
+	it('修复时原清单不存在 - 不创建备份 - 写入空清单', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'ratel-state-'));
+		const paths = resolveStorePaths(dir);
+		const result = await repairCorruptStoreState(paths.statePath, new Date('2026-12-17T02:10:00Z'));
+		expect(result.backupPath).toBeNull();
+		const repaired = await readStoreState(paths.statePath);
+		expect(repaired.corrupt).toBe(false);
+		expect(repaired.state.skills).toEqual({});
+	});
 });

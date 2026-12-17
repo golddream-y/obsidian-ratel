@@ -7,6 +7,7 @@
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
+import { TimeoutError, withTimeout } from './with-timeout';
 
 /** 索引地址固定常量 — 不做用户可配(spec §14 开放问题 1)。 */
 export const SKILL_INDEX_URL =
@@ -419,7 +420,7 @@ export class SkillIndexClient {
 			await this.writeDiskCache({ fetchedAt, raw: response.text });
 			return { index: parsed.index, source: 'network', fetchedAt };
 		} catch (err) {
-			if (err instanceof SkillIndexTimeoutError) this.networkError = 'timeout';
+			if (err instanceof TimeoutError) this.networkError = 'timeout';
 			return null;
 		}
 	}
@@ -457,31 +458,3 @@ export class SkillIndexClient {
 	}
 }
 
-/** 索引请求超时 — 与网络失败区分,界面可给「重试」而不是永久等待。 */
-class SkillIndexTimeoutError extends Error {
-	constructor() {
-		super('skill index request timeout');
-		this.name = 'SkillIndexTimeoutError';
-	}
-}
-
-/**
- * 超时包装 — 超时后丢弃在途响应,调用方按 timeout 分类回落缓存/离线态。
- *
- * 关键路径:`requestUrl` 在 Obsidian 内没有 AbortSignal,只能竞速后忽略原 Promise。
- */
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		const timer = window.setTimeout(() => reject(new SkillIndexTimeoutError()), timeoutMs);
-		promise.then(
-			(value) => {
-				window.clearTimeout(timer);
-				resolve(value);
-			},
-			(err: unknown) => {
-				window.clearTimeout(timer);
-				reject(err instanceof Error ? err : new Error(String(err)));
-			},
-		);
-	});
-}

@@ -35,6 +35,7 @@ import {
 	type StoreState,
 	type StoreStateReadResult,
 } from './store-state';
+import { withTimeout } from './with-timeout';
 
 /** npm registry 元数据主机 — 下载域名只信这一个(spec §4)。 */
 const REGISTRY_HOST = 'registry.npmjs.org';
@@ -717,21 +718,4 @@ export class SkillInstaller {
 	private newId(): string {
 		return this.options.id?.() ?? randomUUID();
 	}
-}
-
-/** 超时包装 — 超时后丢弃响应,调用方按 network 失败处理。 */
-function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
-	return new Promise<T>((resolve, reject) => {
-		const timer = window.setTimeout(() => reject(new Error('timeout')), timeoutMs);
-		promise.then(
-			(value) => {
-				window.clearTimeout(timer);
-				resolve(value);
-			},
-			(err: unknown) => {
-				window.clearTimeout(timer);
-				reject(err instanceof Error ? err : new Error(String(err)));
-			},
-		);
-	});
 }

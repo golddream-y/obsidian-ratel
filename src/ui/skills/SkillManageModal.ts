@@ -21,6 +21,7 @@ import { SkillStoreError, type InstalledStoreView } from '../../skills/store/ski
 import {
 	showSkillCleanupConfirmModal,
 	showSkillInstallConfirmModal,
+	showSkillRepairConfirmModal,
 	showSkillRollbackConfirmModal,
 	showSkillUninstallConfirmModal,
 } from './SkillStoreModals';
@@ -64,6 +65,8 @@ export class SkillManageModal extends Modal {
 	private busyName: string | null = null;
 	/** 当前行的错误(按技能名) */
 	private rowError: { name: string; error: unknown } | null = null;
+	/** 全局操作错误(修复清单/检查更新等无对应行的动作) */
+	private globalError: unknown = null;
 	/** 展开脚本授权列表的技能名 */
 	private openScripts: string | null = null;
 
@@ -161,6 +164,12 @@ export class SkillManageModal extends Modal {
 				count: skills.length + orphanViews.length + pending.length,
 			}),
 		});
+		if (this.globalError) {
+			container.createEl('p', {
+				cls: 'setting-item-description mod-warning',
+				text: this.errorText(this.globalError),
+			});
+		}
 		if (this.stateCorrupt) {
 			container.createEl('p', { cls: 'setting-item-description', text: tNow('skillStore.store.corrupt') });
 			const repair = container.createEl('button', { text: tNow('skillStore.action.repairState') });
@@ -654,12 +663,15 @@ export class SkillManageModal extends Modal {
 		if (this.busy) return;
 		this.busyName = name;
 		this.rowError = null;
+		this.globalError = null;
 		this.renderBody();
 		try {
 			await task();
 		} catch (err) {
 			devLogger.error('skill', `技能商店操作 ${name} 失败`, err);
-			this.rowError = { name, error: err };
+			// 关键路径:无对应行的全局动作走横幅,否则错误永远不会渲染。
+			if (name === '*') this.globalError = err;
+			else this.rowError = { name, error: err };
 		} finally {
 			this.busyName = null;
 			await this.refreshViews();
@@ -679,8 +691,14 @@ export class SkillManageModal extends Modal {
 
 	/** 修复损坏清单:备份原文件后写空清单,不删除技能目录。 */
 	private async repairState(): Promise<void> {
+		const confirmed = await showSkillRepairConfirmModal(this.app);
+		if (!confirmed) return;
 		await this.runBusy('*', async () => {
 			const result = await this.plugin.skillInstaller.repairState();
+			if (!result.repaired) {
+				new Notice(tNow('skillStore.msg.repairNotNeeded'));
+				return;
+			}
 			this.stateCorrupt = false;
 			await this.plugin.reloadSkills();
 			new Notice(tNow('skillStore.msg.repaired', { path: result.backupPath ?? '-' }));
@@ -762,9 +780,11 @@ export class SkillManageModal extends Modal {
 		name: string,
 		remove: () => Promise<void>,
 	): void {
+		b.setDisabled(this.busy);
 		b.setButtonText(tNow('modal.skillManage.delete'))
 			.setDestructive()
 			.onClick(async () => {
+				if (this.busy) return;
 				if (this.confirmDeleteName !== name) {
 					// 修复: 跨行切换确认态时,旧武装按钮文案残留「再点一次确认删除」,重置回删除。
 					if (this.confirmDeleteBtn && this.confirmDeleteBtn !== b) {
@@ -778,6 +798,8 @@ export class SkillManageModal extends Modal {
 				}
 				this.confirmDeleteName = null;
 				this.confirmDeleteBtn = null;
+				this.busyName = name;
+				this.renderBody();
 				try {
 					await remove();
 					// 关键路径:先清 skillEnabled 再 reloadSkills,避免同名 shadow 技能继承旧 override。
@@ -785,11 +807,13 @@ export class SkillManageModal extends Modal {
 					await this.plugin.reloadSkills();
 					await this.plugin.saveSettings();
 					new Notice(tNow('modal.skillManage.deleted', { name }));
-					await this.refreshViews();
 				} catch (err) {
 					const message = err instanceof Error ? err.message : String(err);
 					devLogger.error('skill', `删除技能 ${name} 失败`, err);
 					new Notice(tNow('modal.skillManage.deleteFailed', { message }));
+				} finally {
+					this.busyName = null;
+					await this.refreshViews();
 				}
 			});
 	}

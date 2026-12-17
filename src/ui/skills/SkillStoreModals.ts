@@ -144,3 +144,17 @@ export function showSkillCleanupConfirmModal(app: App, info: { name: string }): 
 		destructive: true,
 	});
 }
+
+/**
+ * 修复损坏清单确认 — 写明备份位置与「商店托管降级为手动安装」的副作用。
+ *
+ * 关键路径:修复会写空清单,商店技能失去来源记录;不隐藏该后果。
+ */
+export function showSkillRepairConfirmModal(app: App): Promise<boolean> {
+	return confirmWith(app, {
+		title: tNow('skillStore.confirm.repairTitle'),
+		lines: [tNow('skillStore.confirm.repairBody'), tNow('skillStore.confirm.repairSideEffect')],
+		action: tNow('skillStore.confirm.repair'),
+		destructive: true,
+	});
+}

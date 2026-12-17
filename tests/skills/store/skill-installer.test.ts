@@ -548,9 +548,8 @@ describe('回滚脚本信任与失败矩阵', () => {
 		const { state } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
 		expect(state.skills['daily-ledger']?.version).toBe('1.3.0');
 		expect(await readFile(path.join(globalSkillsDir, 'daily-ledger', 'scripts', 'report.js'), 'utf-8')).toBe('v2');
-		expect(await readFile(path.join(globalSkillsDir, '.store', 'prev', 'daily-ledger', 'scripts', 'report.js'), 'utf-8')).toBe(
-			'v1',
-		);
+		const prevScript = path.join(globalSkillsDir, '.store', 'prev', 'daily-ledger', 'scripts', 'report.js');
+		expect(await readFile(prevScript, 'utf-8')).toBe('v1');
 		expect(await listTmp()).toEqual([]);
 	});
 });

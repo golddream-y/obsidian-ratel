@@ -178,7 +178,8 @@ function flush(): Promise<void> {
 }
 
 /** 递归收集元素文本。 */
-function collectText(el: FakeEl): string[] {	const out = [el.textContent];
+function collectText(el: FakeEl): string[] {
+	const out = [el.textContent];
 	for (const child of el.children) out.push(...collectText(child));
 	return out.filter(Boolean);
 }
@@ -420,9 +421,65 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(texts).toContain('修复清单');
 		expect(await clickByText(ui.modals[ui.modals.length - 1]!.contentEl, '修复清单')).toBe(true);
 		await flush();
+		const confirm = ui.modals[ui.modals.length - 1]!;
+		expect(collectText(confirm.contentEl).join(' ')).toContain('手动删除对应技能目录并重新安装');
+		expect(await clickByText(confirm.contentEl, '修复')).toBe(true);
+		await flush();
 		expect(repairMock).toHaveBeenCalled();
 		expect(plugin.reloadSkills).toHaveBeenCalled();
 		expect((modal as unknown as { stateCorrupt: boolean }).stateCorrupt).toBe(false);
+	});
+
+	it('修复清单 - 实际未损坏 - 给无需修复提示且不重扫', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		const repairMock = vi.fn(async () => ({ repaired: false, backupPath: null }));
+		Object.assign(plugin.skillInstaller, { repairState: repairMock });
+		const modal = new SkillManageModal({} as never, plugin as never);
+		(modal as unknown as { storeLoaded: boolean }).storeLoaded = true;
+		(modal as unknown as { stateCorrupt: boolean }).stateCorrupt = true;
+		(modal as unknown as { indexResult: unknown }).indexResult = { index: null, source: 'none', error: 'network' };
+		modal.open();
+
+		await clickByText(ui.modals[ui.modals.length - 1]!.contentEl, '修复清单');
+		await flush();
+		await clickByText(ui.modals[ui.modals.length - 1]!.contentEl, '修复');
+		await flush();
+		expect(repairMock).toHaveBeenCalled();
+		expect(plugin.reloadSkills).not.toHaveBeenCalled();
+	});
+
+	it('全局动作失败 - 顶部横幅可见 - 不写入行错误', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		plugin.skillIndex.load.mockResolvedValue({
+			index: { schemaVersion: 1, updatedAt: '', skills: [] },
+			source: 'network',
+		} as never);
+		plugin.skillInstaller.markChecked.mockRejectedValue(new Error('injected markChecked failure'));
+		const modal = openModal(plugin);
+
+		await (modal as unknown as { checkUpdates: () => Promise<void> }).checkUpdates();
+
+		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
+		expect(texts.some((text) => text.includes('injected markChecked failure'))).toBe(true);
+		expect((modal as unknown as { rowError: unknown }).rowError).toBeNull();
+	});
+
+	it('删除按钮 - 忙态禁用并拒绝两击删除', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([VAULT_SKILL]);
+		const modal = openModal(plugin);
+		(modal as unknown as { busyName: string | null }).busyName = 'other';
+		ui.buttons.length = 0;
+		(modal as unknown as { renderBody: () => void }).renderBody();
+
+		const deleteBtn = ui.buttons.find((button) => button.text === '删除');
+		expect(deleteBtn?.disabled).toBe(true);
+		await deleteBtn?.click();
+
+		expect(plugin.vault.trashFolder).not.toHaveBeenCalled();
+		expect((modal as unknown as { confirmDeleteName: string | null }).confirmDeleteName).toBeNull();
 	});
 
 	it('离线态 - 走真实 loadStore - 右栏失败提示与重试 - 左栏仍可查看技能全文', async () => {

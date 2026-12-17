@@ -119,12 +119,14 @@ export async function readStoreState(statePath: string): Promise<StoreStateReadR
 export async function repairCorruptStoreState(
 	statePath: string,
 	now: Date = new Date(),
+	io: { rename?: (from: string, to: string) => Promise<void> } = {},
 ): Promise<{ backupPath: string | null }> {
 	const stamp = now.toISOString().replace(/[:.]/g, '-');
 	const backupPath = `${statePath}.corrupt-${stamp}`;
+	const renameFile = io.rename ?? rename;
 	let backedUp = false;
 	try {
-		await rename(statePath, backupPath);
+		await renameFile(statePath, backupPath);
 		backedUp = true;
 	} catch (err) {
 		if ((err as { code?: string }).code !== 'ENOENT') throw err;
