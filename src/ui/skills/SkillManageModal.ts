@@ -214,6 +214,8 @@ export class SkillManageModal extends Modal {
 		const badges: string[] = [];
 		if (isStoreManaged) badges.push(tNow('skillStore.badge.store'));
 		if (view?.drift && isStoreManaged) badges.push(tNow('skillStore.badge.drift'));
+		if (view?.update === 'removed') badges.push(tNow('skillStore.status.removed'));
+		if (view?.update === 'deprecated') badges.push(tNow('skillStore.status.deprecated'));
 		if (coveredByVault) badges.push(tNow('skillStore.badge.shadowed'));
 		if (builtinOld) badges.push(tNow('skillStore.badge.builtinOld'));
 
