@@ -1665,12 +1665,105 @@ export interface ToolArgsStrings {
   'toolArgs.legacyUnparsed': string;
 }
 
+/** 技能商店(S-SKILL-STORE):已安装/商店两栏、安装确认与失败文案。 */
+export interface SkillStoreStrings {
+	'skillStore.installed.heading': string;
+	'skillStore.store.heading': string;
+	'skillStore.store.loading': string;
+	'skillStore.store.empty': string;
+	'skillStore.store.emptyHint': string;
+	'skillStore.store.offline': string;
+	'skillStore.store.cachedAt': string;
+	'skillStore.store.retry': string;
+	'skillStore.store.checkUpdates': string;
+	'skillStore.store.corrupt': string;
+	'skillStore.channel.official': string;
+	'skillStore.channel.recommended': string;
+	'skillStore.status.deprecated': string;
+	'skillStore.status.removed': string;
+	'skillStore.badge.store': string;
+	'skillStore.badge.drift': string;
+	'skillStore.badge.builtinOld': string;
+	'skillStore.badge.pendingCleanup': string;
+	'skillStore.badge.shadowed': string;
+	'skillStore.builtinOld.hint': string;
+	'skillStore.notOnDisk': string;
+	'skillStore.notInList': string;
+	'skillStore.action.install': string;
+	'skillStore.action.update': string;
+	'skillStore.action.reinstall': string;
+	'skillStore.action.downgrade': string;
+	'skillStore.action.installed': string;
+	'skillStore.action.busy': string;
+	'skillStore.action.uninstall': string;
+	'skillStore.action.rollback': string;
+	'skillStore.action.cleanupEntry': string;
+	'skillStore.action.openDir': string;
+	'skillStore.action.scripts': string;
+	'skillStore.action.revoke': string;
+	'skillStore.script.trusted': string;
+	'skillStore.script.untrusted': string;
+	'skillStore.msg.installOk': string;
+	'skillStore.msg.updateOk': string;
+	'skillStore.msg.uninstallOk': string;
+	'skillStore.msg.rollbackOk': string;
+	'skillStore.msg.cleanupOk': string;
+	'skillStore.msg.revoked': string;
+	'skillStore.msg.checked': string;
+	'skillStore.msg.reloadHint': string;
+	'skillStore.error.notActive': string;
+	'skillStore.error.appVersionTooLow': string;
+	'skillStore.error.manualOccupied': string;
+	'skillStore.error.manifestCorrupt': string;
+	'skillStore.error.registryQuery': string;
+	'skillStore.error.registryVersionMissing': string;
+	'skillStore.error.integrityMismatch': string;
+	'skillStore.error.tarballHost': string;
+	'skillStore.error.network': string;
+	'skillStore.error.downloadTooLarge': string;
+	'skillStore.error.hashMismatch': string;
+	'skillStore.error.packageInvalid': string;
+	'skillStore.error.installFailed': string;
+	'skillStore.error.stateWriteFailed': string;
+	'skillStore.error.notInstalled': string;
+	'skillStore.error.noPrevious': string;
+	'skillStore.error.unknown': string;
+	'skillStore.confirm.installTitle': string;
+	'skillStore.confirm.installDesc': string;
+	'skillStore.confirm.fieldChannel': string;
+	'skillStore.confirm.fieldVersion': string;
+	'skillStore.confirm.fieldPackage': string;
+	'skillStore.confirm.fieldRepo': string;
+	'skillStore.confirm.fieldLicense': string;
+	'skillStore.confirm.scripts': string;
+	'skillStore.confirm.recommended': string;
+	'skillStore.confirm.peers': string;
+	'skillStore.confirm.overwrite': string;
+	'skillStore.confirm.drift': string;
+	'skillStore.confirm.uninstallTitle': string;
+	'skillStore.confirm.uninstallBody': string;
+	'skillStore.confirm.uninstallDrift': string;
+	'skillStore.confirm.rollbackTitle': string;
+	'skillStore.confirm.rollbackBody': string;
+	'skillStore.confirm.cleanupTitle': string;
+	'skillStore.confirm.cleanupBody': string;
+	'skillStore.confirm.install': string;
+	'skillStore.confirm.uninstall': string;
+	'skillStore.confirm.rollback': string;
+	'skillStore.confirm.cleanup': string;
+	'skillStore.pending.heading': string;
+	'skillStore.pending.reason.modified': string;
+	'skillStore.pending.reason.deleteFailed': string;
+	'skillStore.installNote.coveredWarning': string;
+}
+
 // ==================== 合并 ====================
 export interface Strings extends
   BaseStrings, SettingsStrings, ChatStrings, ToolNameStrings,
   SlashStrings, NoticeStrings, ModalStrings, StatusStrings,
   DiagnosticsStrings, ErrorStrings, PromptLabelStrings, MemoryStrings, NoteAgentsStrings,
-  CmdStrings, ToolPermStrings, SkillStrings, GoalStrings, EcosystemStrings, ToolArgsStrings {
+  CmdStrings, ToolPermStrings, SkillStrings, GoalStrings, EcosystemStrings, ToolArgsStrings,
+  SkillStoreStrings {
   // 后续新功能按 namespace 追加 extends
 }
 

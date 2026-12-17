@@ -90,6 +90,8 @@ export interface InstalledStoreView {
 	drift: boolean;
 	changed: string[];
 	dir: string;
+	/** `previous` 元数据与 `.store/prev/<name>` 同时存在时才允许回滚。 */
+	canRollback: boolean;
 	/** 与索引比较的更新状态;索引不可用或无条目时为 undefined。 */
 	update: 'update' | 'latest' | 'removed' | 'deprecated' | 'appVersionTooLow' | 'localNewer' | undefined;
 	entry?: SkillIndexEntry;
@@ -308,6 +310,43 @@ export class SkillInstaller {
 	}
 
 	/**
+	 * 清理清单条目(目录已被外部删除时使用),不动磁盘。
+	 */
+	async forget(name: string): Promise<void> {
+		const { state } = await readStoreState(this.paths.statePath);
+		if (!state.skills[name]) return;
+		const nextState: StoreState = {
+			...state,
+			updatedAt: this.now().toISOString(),
+			skills: { ...state.skills },
+		};
+		delete nextState.skills[name];
+		await writeStoreStateAtomic(this.paths.statePath, nextState);
+	}
+
+	/**
+	 * 记录检查更新时间(只写时间戳,不改版本与清单指纹)。
+	 */
+	async markChecked(names: string[]): Promise<void> {
+		const { state } = await readStoreState(this.paths.statePath);
+		const stamp = this.now().toISOString();
+		let changed = false;
+		const skills = { ...state.skills };
+		for (const name of names) {
+			const record = skills[name];
+			if (!record) continue;
+			skills[name] = { ...record, lastCheckedAt: stamp };
+			changed = true;
+		}
+		if (!changed) return;
+		await writeStoreStateAtomic(this.paths.statePath, {
+			...state,
+			updatedAt: stamp,
+			skills,
+		});
+	}
+
+	/**
 	 * 列出清单中的全部商店技能并核对 drift 与更新状态。
 	 */
 	async describeInstalled(entries: SkillIndexEntry[]): Promise<InstalledStoreView[]> {
@@ -330,6 +369,8 @@ export class SkillInstaller {
 				}
 			}
 			const entry = entries.find((item) => item.name === name);
+			const canRollback =
+				!!record.previous && (await pathExists(path.join(this.paths.prevDir, name)));
 			views.push({
 				name,
 				record,
@@ -337,6 +378,7 @@ export class SkillInstaller {
 				drift,
 				changed,
 				dir,
+				canRollback,
 				update: entry ? computeUpdateStatus(record, entry, this.options.appVersion) : undefined,
 				entry,
 			});
