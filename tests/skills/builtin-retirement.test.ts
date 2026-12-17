@@ -81,6 +81,17 @@ describe('退役清单快照一致性', () => {
 		const changed = raw.replace('description: d', 'description: changed');
 		expect(hashNormalizedBody(changed)).not.toBe(hashNormalizedBody(raw));
 	});
+
+	it('迁移后正文 - instructions 不超过 8 KiB - 模板落在 references', async () => {
+		for (const name of ['install-diary-plugins', 'diary-month-ledger']) {
+			const raw = await readFile(path.join(BUILTIN_DIR, name, 'SKILL.md'), 'utf-8');
+			expect(Buffer.byteLength(matter(raw).content, 'utf-8'), name).toBeLessThanOrEqual(8192);
+		}
+		for (const rel of ['references/daily-note-template.md', 'references/month-note-template.md']) {
+			const bytes = await readFile(path.join(BUILTIN_DIR, 'install-diary-plugins', rel));
+			expect(bytes.byteLength).toBeGreaterThan(0);
+		}
+	});
 });
 
 describe('退役清理', () => {

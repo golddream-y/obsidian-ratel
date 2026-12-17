@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from 'vitest';
 const ui = vi.hoisted(() => ({
 	modals: [] as FakeModal[],
 	buttons: [] as FakeButton[],
+	rows: [] as { name: string; desc: string }[],
 }));
 
 interface FakeModal {
@@ -108,11 +109,16 @@ vi.mock('obsidian', () => {
 	}
 
 	class Setting {
-		constructor(_container: unknown) {}
-		setName(): this {
+		private row = { name: '', desc: '' };
+		constructor(_container: unknown) {
+			ui.rows.push(this.row);
+		}
+		setName(name: string): this {
+			this.row.name = name;
 			return this;
 		}
-		setDesc(): this {
+		setDesc(desc: string): this {
+			this.row.desc = desc;
 			return this;
 		}
 		setHeading(): this {
@@ -239,6 +245,37 @@ const VAULT_SKILL: Skill = {
 	dir: '.ratel/skills/my-skill',
 } as Skill;
 
+/** 已安装商店技能视图。 */
+function makeView(name = 'daily-ledger') {
+	return {
+		name,
+		record: {
+			package: 'demo',
+			channel: 'official',
+			version: '1.0.0',
+			integrity: 'sha512-x',
+			installedAt: '2026-12-10T08:00:00Z',
+			updatedAt: '2026-12-17T02:10:00Z',
+			treeHash: 'sha256:t',
+			files: {},
+			scripts: {},
+			previous: {
+				version: '0.9.0',
+				integrity: 'sha512-y',
+				treeHash: 'sha256:u',
+				files: {},
+				savedAt: '2026-12-10T08:00:00Z',
+			},
+		},
+		dirExists: true,
+		drift: false,
+		changed: [] as string[],
+		dir: `/tmp/${name}`,
+		canRollback: true,
+		update: undefined,
+	};
+}
+
 describe('技能管理 Modal 交互回归', () => {
 	it('删除二次确认 - 重新渲染后重置 - 不会一次点击就删除', async () => {
 		ui.buttons.length = 0;
@@ -315,6 +352,62 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(texts.some((text) => text.includes('无法读取技能索引'))).toBe(true);
 		expect(texts).toContain('重试');
 		expect(texts).toContain('查看全文');
+	});
+
+	it('vault 同名覆盖 - 左栏标已被覆盖 - 不出现商店卸载按钮', () => {
+		ui.buttons.length = 0;
+		ui.rows.length = 0;
+		const skill = { ...VAULT_SKILL, manifest: { ...VAULT_SKILL.manifest, name: 'daily-ledger' } } as Skill;
+		const plugin = makePlugin([skill]);
+		const modal = new SkillManageModal({} as never, plugin as never);
+		(modal as unknown as { storeLoaded: boolean }).storeLoaded = true;
+		(modal as unknown as { storeViews: unknown[] }).storeViews = [makeView()];
+		(modal as unknown as { indexResult: unknown }).indexResult = {
+			index: {
+				schemaVersion: 1,
+				updatedAt: '2026-12-17T00:00:00Z',
+				skills: [
+					{
+						name: 'daily-ledger',
+						channel: 'official',
+						status: 'active',
+						description: '每日台账',
+						package: '@acme/ratel-skill-daily-ledger',
+						version: '1.1.0',
+						integrity: 'sha512-x',
+						minAppVersion: '1.6.0',
+						hasScripts: false,
+					},
+				],
+			},
+			source: 'network',
+		};
+		modal.open();
+
+		const row = ui.rows.find((item) => item.name === 'daily-ledger');
+		expect(row?.desc).toContain('已被库内同名技能覆盖');
+		expect(ui.buttons.some((button) => button.text === '卸载')).toBe(false);
+	});
+
+	it('卸载成功 - 同时清理 skillEnabled 与脚本信任', async () => {
+		ui.buttons.length = 0;
+		ui.rows.length = 0;
+		const plugin = makePlugin([]);
+		plugin.settings.skillEnabled['daily-ledger'] = true;
+		plugin.settings.trustedScripts = ['daily-ledger/scripts/report.js', 'other/scripts/x.js'];
+		const modal = openModal(plugin);
+
+		const action = (modal as unknown as { uninstallEntry: (v: unknown) => Promise<void> }).uninstallEntry(
+			makeView(),
+		);
+		const confirm = ui.modals[ui.modals.length - 1]!;
+		expect(await clickByText(confirm.contentEl, '卸载')).toBe(true);
+		await action;
+
+		expect(plugin.skillInstaller.uninstall).toHaveBeenCalledWith('daily-ledger');
+		expect(plugin.settings.skillEnabled['daily-ledger']).toBeUndefined();
+		expect(plugin.settings.trustedScripts).toEqual(['other/scripts/x.js']);
+		expect(plugin.reloadSkills).toHaveBeenCalled();
 	});
 });
 

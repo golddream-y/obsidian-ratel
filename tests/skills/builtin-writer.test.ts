@@ -105,4 +105,44 @@ describe('syncBuiltinSkills', () => {
 		);
 		expect(existsSync(path.join(dir, 'escape.yaml'))).toBe(false);
 	});
+
+	it('正文外资料 - 首次调用落盘 references', () => {
+		syncBuiltinSkills(
+			dir,
+			{ 'install-diary-plugins': SKILL_MD },
+			'0.3.0',
+			{},
+			{ 'install-diary-plugins': { 'references/daily-note-template.md': '# 模板' } },
+		);
+		expect(
+			readFileSync(path.join(dir, 'install-diary-plugins', 'references', 'daily-note-template.md'), 'utf-8'),
+		).toBe('# 模板');
+	});
+
+	it('同版本跳过说明 - 仍补齐新增 references', () => {
+		syncBuiltinSkills(dir, { 'install-diary-plugins': SKILL_MD }, '0.3.0');
+		const r = syncBuiltinSkills(
+			dir,
+			{ 'install-diary-plugins': SKILL_MD },
+			'0.3.0',
+			{},
+			{ 'install-diary-plugins': { 'references/month-note-template.md': '# 月模板' } },
+		);
+		expect(r.skipped).toEqual(['install-diary-plugins']);
+		expect(
+			readFileSync(path.join(dir, 'install-diary-plugins', 'references', 'month-note-template.md'), 'utf-8'),
+		).toBe('# 月模板');
+	});
+
+	it('资料路径穿越 - 不写出技能目录外文件', () => {
+		syncBuiltinSkills(
+			dir,
+			{ 'install-diary-plugins': SKILL_MD },
+			'0.3.0',
+			{},
+			{ 'install-diary-plugins': { '../escape.md': 'no', 'references/../../escape2.md': 'no' } },
+		);
+		expect(existsSync(path.join(dir, 'escape.md'))).toBe(false);
+		expect(existsSync(path.join(dir, 'escape2.md'))).toBe(false);
+	});
 });
