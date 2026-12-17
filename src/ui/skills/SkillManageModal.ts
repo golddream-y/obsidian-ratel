@@ -94,6 +94,10 @@ export class SkillManageModal extends Modal {
 
 	private renderBody(): void {
 		this.contentEl.empty();
+		// 关键路径:整栏重建后旧按钮已脱离文档,确认态必须一起重置,
+		// 否则下一次点击会被当成「第二击」直接执行删除。
+		this.confirmDeleteName = null;
+		this.confirmDeleteBtn = null;
 		const grid = this.contentEl.createDiv({ cls: 'ratel-skill-store-grid' });
 		const left = grid.createDiv({ cls: 'ratel-skill-store-col' });
 		const right = grid.createDiv({ cls: 'ratel-skill-store-col' });
@@ -276,7 +280,10 @@ export class SkillManageModal extends Modal {
 
 		if (builtinOld && entry) {
 			row.addButton((b) =>
-				b.setButtonText(tNow('skillStore.action.install')).onClick(() => void this.installEntry(entry)),
+				b
+					.setButtonText(tNow('skillStore.action.install'))
+					.setDisabled(this.busy)
+					.onClick(() => void this.installEntry(entry)),
 			);
 			container.createEl('p', {
 				cls: 'setting-item-description',
@@ -307,18 +314,21 @@ export class SkillManageModal extends Modal {
 				row.addButton((b) =>
 					b
 						.setButtonText(tNow('skillStore.action.reinstall'))
+						.setDisabled(this.busy)
 						.onClick(() => void this.installEntry(entry)),
 				);
 			} else if (view.update === 'update') {
 				row.addButton((b) =>
 					b
 						.setButtonText(tNow('skillStore.action.update', { version: entry.version }))
+						.setDisabled(this.busy)
 						.onClick(() => void this.installEntry(entry)),
 				);
 			} else if (view.update === 'localNewer') {
 				row.addButton((b) =>
 					b
 						.setButtonText(tNow('skillStore.action.downgrade', { version: entry.version }))
+						.setDisabled(this.busy)
 						.onClick(() => void this.installEntry(entry)),
 				);
 			}
@@ -328,6 +338,7 @@ export class SkillManageModal extends Modal {
 			row.addButton((b) =>
 				b
 					.setButtonText(tNow('skillStore.action.rollback', { version: previousVersion }))
+					.setDisabled(this.busy)
 					.onClick(() => void this.rollbackEntry(view)),
 			);
 		}
@@ -335,6 +346,7 @@ export class SkillManageModal extends Modal {
 			b
 				.setButtonText(tNow('skillStore.action.uninstall'))
 				.setDestructive()
+				.setDisabled(this.busy)
 				.onClick(() => void this.uninstallEntry(view)),
 		);
 	}
@@ -390,7 +402,10 @@ export class SkillManageModal extends Modal {
 			);
 		}
 		row.addButton((b) =>
-			b.setButtonText(tNow('skillStore.action.cleanupEntry')).onClick(() => void this.cleanupEntry(view.name)),
+			b
+				.setButtonText(tNow('skillStore.action.cleanupEntry'))
+				.setDisabled(this.busy)
+				.onClick(() => void this.cleanupEntry(view.name)),
 		);
 	}
 
@@ -566,6 +581,7 @@ export class SkillManageModal extends Modal {
 
 	/** 回滚到上一版。 */
 	private async rollbackEntry(view: InstalledStoreView): Promise<void> {
+		if (this.busy) return;
 		const previous = view.record.previous;
 		if (!previous) return;
 		const confirmed = await showSkillRollbackConfirmModal(this.app, {
@@ -592,6 +608,7 @@ export class SkillManageModal extends Modal {
 
 	/** 卸载:目录 → 清单 → skillEnabled → trustedScripts → reload。 */
 	private async uninstallEntry(view: InstalledStoreView): Promise<void> {
+		if (this.busy) return;
 		const confirmed = await showSkillUninstallConfirmModal(this.app, {
 			name: view.name,
 			drift: view.drift,
@@ -621,6 +638,7 @@ export class SkillManageModal extends Modal {
 
 	/** 清理目录已丢失的清单条目。 */
 	private async cleanupEntry(name: string): Promise<void> {
+		if (this.busy) return;
 		const confirmed = await showSkillCleanupConfirmModal(this.app, { name });
 		if (!confirmed) return;
 		try {
@@ -636,6 +654,7 @@ export class SkillManageModal extends Modal {
 
 	/** 手动检查更新:强制联网 + 记录 lastCheckedAt,不自动安装。 */
 	private async checkUpdates(): Promise<void> {
+		if (this.busy) return;
 		await this.loadStore(true);
 		const names = this.storeViews.map((view) => view.name);
 		await this.plugin.skillInstaller.markChecked(names);
