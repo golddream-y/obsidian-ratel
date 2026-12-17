@@ -1,0 +1,110 @@
+name: 技能提交
+description: 申请把技能收录进 Ratel 技能商店索引
+title: '[Skill] '
+labels: ['skill-submission']
+body:
+    - type: markdown
+      attributes:
+          value: |
+              提交前请确认包内没有安装脚本、依赖与第二个技能。channel 最终由维护者确认。
+    - type: input
+      id: skill-name
+      attributes:
+          label: 技能名（kebab-case）
+          placeholder: daily-ledger
+      validations:
+          required: true
+    - type: input
+      id: summary
+      attributes:
+          label: 一句话描述
+      validations:
+          required: true
+    - type: textarea
+      id: description
+      attributes:
+          label: 中文描述
+      validations:
+          required: true
+    - type: textarea
+      id: description-en
+      attributes:
+          label: 英文描述（可选）
+      validations:
+          required: false
+    - type: input
+      id: package
+      attributes:
+          label: npm 包名
+          placeholder: '@acme/ratel-skill-daily-ledger'
+      validations:
+          required: true
+    - type: input
+      id: version
+      attributes:
+          label: 精确版本
+          placeholder: 1.2.0
+      validations:
+          required: true
+    - type: input
+      id: integrity
+      attributes:
+          label: dist.integrity
+          placeholder: sha512-...
+      validations:
+          required: true
+    - type: input
+      id: repo
+      attributes:
+          label: 公开仓库地址
+          placeholder: https://github.com/acme/skill-daily-ledger
+      validations:
+          required: true
+    - type: input
+      id: license
+      attributes:
+          label: license
+          placeholder: MIT
+      validations:
+          required: true
+    - type: dropdown
+      id: channel
+      attributes:
+          label: 申请渠道
+          options:
+              - official
+              - recommended
+      validations:
+          required: true
+    - type: textarea
+      id: channel-reason
+      attributes:
+          label: 申请理由
+      validations:
+          required: true
+    - type: dropdown
+      id: has-scripts
+      attributes:
+          label: 是否含 scripts/
+          options:
+              - '否'
+              - '是'
+      validations:
+          required: true
+    - type: textarea
+      id: scripts-purpose
+      attributes:
+          label: 脚本用途说明（含脚本时必填）
+      validations:
+          required: false
+    - type: checkboxes
+      id: declaration
+      attributes:
+          label: 作者声明
+          options:
+              - label: 包内无安装脚本（preinstall/install/postinstall/prepare/prepack/postpack）
+                required: true
+              - label: 包内无 dependencies / devDependencies / optionalDependencies / peerDependencies
+                required: true
+              - label: 内容不含密钥、token 与私人数据
+                required: true

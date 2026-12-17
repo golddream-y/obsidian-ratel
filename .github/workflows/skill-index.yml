@@ -1,0 +1,38 @@
+name: Skill index
+
+on:
+    push:
+        branches: [main]
+        paths:
+            - 'docs/skill-index.json'
+            - 'scripts/validate-skill-index.mjs'
+            - 'scripts/skill-index-entry.ts'
+            - 'src/skills/store/**'
+    pull_request:
+        branches: [main]
+        paths:
+            - 'docs/skill-index.json'
+            - 'scripts/validate-skill-index.mjs'
+            - 'scripts/skill-index-entry.ts'
+            - 'src/skills/store/**'
+
+jobs:
+    validate:
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v6
+
+            - name: Use Node.js
+              uses: actions/setup-node@v6
+              with:
+                  node-version: 24
+                  cache: 'npm'
+
+            # 与 lint / release 同因:跨平台 package-lock 差异,统一 npm install。
+            - name: Install dependencies
+              run: npm install --no-fund --no-audit
+
+            # 关键路径:校验脚本复用 src/skills/store 的运行时实现(esbuild 现场打包),
+            # 失败即阻塞 PR,不允许「先合并后补」。
+            - name: Validate skill index
+              run: node scripts/validate-skill-index.mjs
