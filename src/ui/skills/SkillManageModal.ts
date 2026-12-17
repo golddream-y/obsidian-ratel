@@ -547,9 +547,17 @@ export class SkillManageModal extends Modal {
 
 	// ==================== 操作 ====================
 
+	/** 清掉上一次全局动作的红字;有内容时立即重绘,避免旧横幅跨操作残留。 */
+	private clearGlobalError(): void {
+		if (!this.globalError) return;
+		this.globalError = null;
+		this.renderBody();
+	}
+
 	/** 安装/更新/覆盖重装统一入口(串行)。 */
 	private async installEntry(entry: SkillIndexEntry): Promise<void> {
 		if (this.busy) return;
+		this.clearGlobalError();
 		const view = this.storeViews.find((item) => item.name === entry.name);
 		const coveredByVault = this.plugin.skillRegistry.get(entry.name)?.source === 'vault';
 		const peersMissing = (entry.peers ?? []).filter((peer) => {
@@ -599,6 +607,7 @@ export class SkillManageModal extends Modal {
 	/** 回滚到上一版。 */
 	private async rollbackEntry(view: InstalledStoreView): Promise<void> {
 		if (this.busy) return;
+		this.clearGlobalError();
 		const previous = view.record.previous;
 		if (!previous) return;
 		const confirmed = await showSkillRollbackConfirmModal(this.app, {
@@ -631,6 +640,7 @@ export class SkillManageModal extends Modal {
 	/** 卸载:目录 → 清单 → skillEnabled → trustedScripts → reload。 */
 	private async uninstallEntry(view: InstalledStoreView): Promise<void> {
 		if (this.busy) return;
+		this.clearGlobalError();
 		const confirmed = await showSkillUninstallConfirmModal(this.app, {
 			name: view.name,
 			drift: view.drift,
@@ -659,7 +669,11 @@ export class SkillManageModal extends Modal {
 	}
 
 	/** 统一忙态执行:所有会改目录/清单的入口共用,拒绝并发并保证收尾刷新。 */
-	private async runBusy(name: string, task: () => Promise<void>): Promise<void> {
+	private async runBusy(
+		name: string,
+		task: () => Promise<void>,
+		options: { globalError?: boolean } = {},
+	): Promise<void> {
 		if (this.busy) return;
 		this.busyName = name;
 		this.rowError = null;
@@ -669,8 +683,8 @@ export class SkillManageModal extends Modal {
 			await task();
 		} catch (err) {
 			devLogger.error('skill', `技能商店操作 ${name} 失败`, err);
-			// 关键路径:无对应行的全局动作走横幅,否则错误永远不会渲染。
-			if (name === '*') this.globalError = err;
+			// 关键路径:无对应行或孤儿行的动作走横幅,否则错误永远不会渲染。
+			if (name === '*' || options.globalError) this.globalError = err;
 			else this.rowError = { name, error: err };
 		} finally {
 			this.busyName = null;
@@ -683,10 +697,14 @@ export class SkillManageModal extends Modal {
 		if (this.busy) return;
 		const confirmed = await showSkillCleanupConfirmModal(this.app, { name });
 		if (!confirmed) return;
-		await this.runBusy(name, async () => {
-			await this.plugin.skillInstaller.forget(name);
-			new Notice(tNow('skillStore.msg.cleanupOk', { name }));
-		});
+		await this.runBusy(
+			name,
+			async () => {
+				await this.plugin.skillInstaller.forget(name);
+				new Notice(tNow('skillStore.msg.cleanupOk', { name }));
+			},
+			{ globalError: true },
+		);
 	}
 
 	/** 修复损坏清单:备份原文件后写空清单,不删除技能目录。 */
@@ -798,6 +816,7 @@ export class SkillManageModal extends Modal {
 				}
 				this.confirmDeleteName = null;
 				this.confirmDeleteBtn = null;
+				this.clearGlobalError();
 				this.busyName = name;
 				this.renderBody();
 				try {

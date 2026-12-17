@@ -300,7 +300,20 @@ describe('技能管理 Modal 交互回归', () => {
 		await deleteButton?.click();
 		expect(plugin.vault.trashFolder).not.toHaveBeenCalled();
 
-		await deleteButton?.click();
+		let release!: () => void;
+		plugin.vault.trashFolder.mockImplementation(
+			() => new Promise<void>((resolve) => {
+				release = resolve;
+			}),
+		);
+		(modal as unknown as { globalError: unknown }).globalError = new Error('stale global error');
+		const deleting = deleteButton!.click();
+		await flush();
+		expect((modal as unknown as { busyName: string | null }).busyName).toBe('my-skill');
+		expect((modal as unknown as { globalError: unknown }).globalError).toBeNull();
+		release();
+		await deleting;
+		expect((modal as unknown as { busyName: string | null }).busyName).toBeNull();
 		expect(plugin.vault.trashFolder).toHaveBeenCalledTimes(1);
 	});
 
@@ -389,6 +402,7 @@ describe('技能管理 Modal 交互回归', () => {
 			trustedScripts: ['other/scripts/x.js'],
 		});
 		const modal = openModal(plugin);
+		(modal as unknown as { globalError: unknown }).globalError = new Error('stale global error');
 		const action = (modal as unknown as { rollbackEntry: (v: unknown) => Promise<void> }).rollbackEntry(makeView());
 		const confirm = ui.modals[ui.modals.length - 1]!;
 		expect(await clickByText(confirm.contentEl, '回滚')).toBe(true);
@@ -401,6 +415,51 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(plugin.settings.trustedScripts).toEqual(['other/scripts/x.js']);
 		expect(plugin.saveSettings).toHaveBeenCalled();
 		expect(plugin.reloadSkills).toHaveBeenCalled();
+		expect((modal as unknown as { globalError: unknown }).globalError).toBeNull();
+	});
+
+	it('安装入口 - 清掉上一次全局错误 - 失败只写行错误', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		plugin.skillInstaller.install.mockRejectedValue(new Error('injected install failure'));
+		const modal = openModal(plugin);
+		(modal as unknown as { globalError: unknown }).globalError = new Error('stale global error');
+		const entry = {
+			name: 'daily-ledger',
+			channel: 'official',
+			status: 'active',
+			description: '每日台账',
+			package: '@acme/ratel-skill-daily-ledger',
+			version: '1.2.0',
+			integrity: 'sha512-x',
+			minAppVersion: '1.6.0',
+			hasScripts: false,
+		};
+
+		const action = (modal as unknown as { installEntry: (e: unknown) => Promise<void> }).installEntry(entry);
+		const confirm = ui.modals[ui.modals.length - 1]!;
+		expect(await clickByText(confirm.contentEl, '安装')).toBe(true);
+		await action;
+
+		expect(plugin.skillInstaller.install).toHaveBeenCalled();
+		expect((modal as unknown as { globalError: unknown }).globalError).toBeNull();
+		expect((modal as unknown as { rowError: { name: string } | null }).rowError?.name).toBe('daily-ledger');
+	});
+
+	it('清理清单条目失败 - 孤儿行也有可见横幅', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		plugin.skillInstaller.forget.mockRejectedValue(new Error('injected cleanup failure'));
+		const modal = openModal(plugin);
+
+		const action = (modal as unknown as { cleanupEntry: (n: string) => Promise<void> }).cleanupEntry('orphan');
+		const confirm = ui.modals[ui.modals.length - 1]!;
+		expect(await clickByText(confirm.contentEl, '清理')).toBe(true);
+		await action;
+
+		const texts = collectText((modal as unknown as { contentEl: FakeEl }).contentEl);
+		expect(texts.some((text) => text.includes('injected cleanup failure'))).toBe(true);
+		expect((modal as unknown as { rowError: unknown }).rowError).toBeNull();
 	});
 
 	it('修复清单 - 调用修复并重扫 - 原文件备份提示', async () => {
@@ -554,6 +613,7 @@ describe('技能管理 Modal 交互回归', () => {
 		plugin.settings.skillEnabled['daily-ledger'] = true;
 		plugin.settings.trustedScripts = ['daily-ledger/scripts/report.js', 'other/scripts/x.js'];
 		const modal = openModal(plugin);
+		(modal as unknown as { globalError: unknown }).globalError = new Error('stale global error');
 
 		const action = (modal as unknown as { uninstallEntry: (v: unknown) => Promise<void> }).uninstallEntry(
 			makeView(),
@@ -566,6 +626,7 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(plugin.settings.skillEnabled['daily-ledger']).toBeUndefined();
 		expect(plugin.settings.trustedScripts).toEqual(['other/scripts/x.js']);
 		expect(plugin.reloadSkills).toHaveBeenCalled();
+		expect((modal as unknown as { globalError: unknown }).globalError).toBeNull();
 	});
 });
 
