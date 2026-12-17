@@ -879,7 +879,7 @@ function renderProviderFields(
  *
  * 名单里存在 0.003 这类小单价，固定两位小数会显示成 0，因此按三位截断再去尾零。
  */
-function usdUnitPrice(price: number | undefined): string | null {
+export function usdUnitPrice(price: number | undefined): string | null {
 	if (typeof price !== "number" || !Number.isFinite(price) || price < 0)
 		return null;
 	return String(Math.round(price * 1000) / 1000);
@@ -889,7 +889,7 @@ function usdUnitPrice(price: number | undefined): string | null {
  * 下拉选项文字：模型 id 后附每百万 tokens 的美元单价。
  * 输入或输出缺一侧就不凑数，避免把未知价格显示成 0。
  */
-function modelOptionLabel(id: string, cost: CatalogCost | undefined): string {
+export function modelOptionLabel(id: string, cost: CatalogCost | undefined): string {
 	if (!cost) return id;
 	const input = usdUnitPrice(cost.input);
 	const output = usdUnitPrice(cost.output);

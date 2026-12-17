@@ -271,6 +271,25 @@ describe('OpenAICompatLLM', () => {
 		expect(body.max_tokens).toBe(96);
 	});
 
+	it('buildRequestBody - thinking enabled - 上送 thinking.type', () => {
+		const adapter = new OpenAICompatLLM({ apiBase: 'http://test', apiKey: 'sk-test', model: 'deepseek-v4-pro' });
+		const req: ChatRequest = {
+			messages: [{ role: 'user', content: '深想一下' }],
+			options: { thinking: 'enabled' },
+		};
+		const body = (adapter as unknown as { buildRequestBody: (req: ChatRequest) => Record<string, unknown> }).buildRequestBody(req) as {
+			thinking?: { type: string };
+		};
+		expect(body.thinking).toEqual({ type: 'enabled' });
+	});
+
+	it('buildRequestBody - 未指定 thinking - 不下发该字段', () => {
+		const adapter = new OpenAICompatLLM({ apiBase: 'http://test', apiKey: 'sk-test', model: 'gpt-4o-mini' });
+		const req: ChatRequest = { messages: [{ role: 'user', content: 'hi' }] };
+		const body = (adapter as unknown as { buildRequestBody: (req: ChatRequest) => Record<string, unknown> }).buildRequestBody(req);
+		expect(body).not.toHaveProperty('thinking');
+	});
+
 	it('buildRequestBody - assistant 带 reasoning - 回传 reasoning_content', () => {
 		const adapter = new OpenAICompatLLM({ apiBase: 'http://test', apiKey: 'sk-test', model: 'deepseek-reasoner' });
 		const req: ChatRequest = {
