@@ -1,0 +1,569 @@
+/**
+ * @file src/skills/store/skill-installer.ts
+ * @description 商店安装流水线 — 版本固定、sha512 校验、原子安装/更新/回滚/卸载(S-SKILL-STORE §5/§8)
+ * @module skills/store/skill-installer
+ * @depends node:fs/promises, node:path, node:crypto, skills/store/*
+ */
+
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import {
+	compareSemver,
+	isMinAppVersionSatisfied,
+	type RequestUrlLike,
+	type RequestUrlLikeResponse,
+	type SkillIndexEntry,
+} from './skill-index';
+import {
+	MAX_TARBALL_BYTES,
+	SkillPackageError,
+	extractAndValidateSkillPackage,
+	type ExtractedSkillPackage,
+} from './skill-package';
+import {
+	collectFingerprints,
+	detectDrift,
+	pathExists,
+	readStoreState,
+	resolveStorePaths,
+	revokeChangedScriptTrust,
+	writeStoreStateAtomic,
+	type SkillFingerprints,
+	type StoreSkillRecord,
+	type StoreState,
+	type StoreStateReadResult,
+} from './store-state';
+
+/** npm registry 元数据主机 — 下载域名只信这一个(spec §4)。 */
+const REGISTRY_HOST = 'registry.npmjs.org';
+/** tarball 下载超时 30 秒(spec §5.1 第 4 步)。 */
+const DOWNLOAD_TIMEOUT_MS = 30_000;
+
+/** 安装流水线失败分类(界面按分类给文案)。 */
+export type StoreErrorCode =
+	| 'notActive'
+	| 'appVersionTooLow'
+	| 'manualOccupied'
+	| 'manifestCorrupt'
+	| 'registryQuery'
+	| 'registryVersionMissing'
+	| 'integrityMismatch'
+	| 'tarballHost'
+	| 'network'
+	| 'downloadTooLarge'
+	| 'hashMismatch'
+	| 'packageInvalid'
+	| 'installFailed'
+	| 'stateWriteFailed'
+	| 'notInstalled'
+	| 'noPrevious';
+
+/** 安装/更新失败错误。 */
+export class SkillStoreError extends Error {
+	constructor(
+		readonly code: StoreErrorCode,
+		readonly detail?: string,
+	) {
+		super(`${code}${detail ? `: ${detail}` : ''}`);
+		this.name = 'SkillStoreError';
+	}
+}
+
+/** 安装结果。 */
+export interface InstallResult {
+	kind: 'installed' | 'updated';
+	version: string;
+	/** 更新后需要重新授权的脚本(`name/scriptPath`)。 */
+	revokedScripts: string[];
+	/** 撤销后的完整 trustedScripts,由调用方写回 settings。 */
+	trustedScripts: string[];
+}
+
+/** 已安装视图 — 供 Modal 渲染。 */
+export interface InstalledStoreView {
+	name: string;
+	record: StoreSkillRecord;
+	/** 目录是否仍在磁盘上。 */
+	dirExists: boolean;
+	/** 与托管清单不一致(用户手改)。 */
+	drift: boolean;
+	changed: string[];
+	dir: string;
+	/** 与索引比较的更新状态;索引不可用或无条目时为 undefined。 */
+	update: 'update' | 'latest' | 'removed' | 'deprecated' | 'appVersionTooLow' | 'localNewer' | undefined;
+	entry?: SkillIndexEntry;
+}
+
+/** 索引条目相对当前安装的更新状态。 */
+export function computeUpdateStatus(
+	record: Pick<StoreSkillRecord, 'version'> | undefined,
+	entry: SkillIndexEntry,
+	appVersion: string,
+): InstalledStoreView['update'] {
+	if (entry.status === 'removed') return 'removed';
+	if (!isMinAppVersionSatisfied(entry, appVersion)) return 'appVersionTooLow';
+	if (entry.status === 'deprecated') return 'deprecated';
+	if (!record) return 'update';
+	const diff = compareSemver(entry.version, record.version);
+	if (diff > 0) return 'update';
+	if (diff < 0) return 'localNewer';
+	return 'latest';
+}
+
+/** 安装器依赖 — 路径与 HTTP 均注入,便于单测。 */
+export interface SkillInstallerOptions {
+	/** `~/.ratel/skills` */
+	globalSkillsDir: string;
+	/** 当前插件版本(manifest.version) */
+	appVersion: string;
+	/** Obsidian requestUrl 注入 */
+	requestUrl: RequestUrlLike;
+	now?: () => Date;
+	id?: () => string;
+}
+
+/**
+ * 商店安装器 — 只负责文件与清单事务,不碰 settings、不调 reloadSkills。
+ *
+ * 关键路径(spec §5):
+ * - 索引是版本与 integrity 的唯一权威,registry 只用于取下载地址并交叉校验
+ * - 下载 → sha512 → 解包 → 内容校验 → 临时目录 → 原子 rename → 清单
+ * - 任一失败按失败矩阵回收,绝不留下半成品
+ */
+export class SkillInstaller {
+	private readonly paths;
+
+	constructor(private readonly options: SkillInstallerOptions) {
+		this.paths = resolveStorePaths(options.globalSkillsDir);
+	}
+
+	/** 读取托管清单(损坏时 corrupt=true,不删任何目录)。 */
+	async getState(): Promise<StoreStateReadResult> {
+		return readStoreState(this.paths.statePath);
+	}
+
+	/**
+	 * 安装或更新索引条目。
+	 *
+	 * @param entry - 索引条目(版本、integrity 的权威)
+	 * @param trustedScripts - 当前 settings.trustedScripts 快照
+	 */
+	async install(entry: SkillIndexEntry, trustedScripts: string[]): Promise<InstallResult> {
+		this.assertEntryUsable(entry);
+		const targetDir = path.join(this.options.globalSkillsDir, entry.name);
+		const { state, corrupt } = await readStoreState(this.paths.statePath);
+		if (corrupt) throw new SkillStoreError('manifestCorrupt');
+		let record = state.skills[entry.name];
+		const dirExists = await pathExists(targetDir);
+
+		// 关键路径:目录存在但清单无条目 = 用户手动安装的同名全局技能,拒绝覆盖。
+		if (dirExists && !record) {
+			throw new SkillStoreError('manualOccupied', entry.name);
+		}
+		// 关键路径:清单有条目但目录不存在 = 外部删除,按全新安装处理。
+		if (!dirExists && record) {
+			delete state.skills[entry.name];
+			record = undefined;
+		}
+
+		const tarballBytes = await this.downloadVerifiedTarball(entry);
+		let extracted: ExtractedSkillPackage;
+		try {
+			extracted = extractAndValidateSkillPackage(tarballBytes, entry);
+		} catch (err) {
+			if (err instanceof SkillPackageError) {
+				throw new SkillStoreError('packageInvalid', err.code);
+			}
+			throw err;
+		}
+
+		const now = this.now();
+		const tmpRoot = path.join(this.paths.tmpDir, this.newId());
+		const tmpSkillDir = path.join(tmpRoot, entry.name);
+		try {
+			await this.writeExtracted(tmpSkillDir, extracted);
+			const fingerprints = await collectFingerprints(tmpSkillDir);
+			const nextRecord = this.buildRecord(entry, record, fingerprints, now);
+			await this.commitInstall(entry.name, targetDir, tmpSkillDir, state, nextRecord);
+			const revoked = record
+				? revokeChangedScriptTrust(
+						trustedScripts,
+						entry.name,
+						record.scripts,
+						nextRecord.scripts,
+					)
+				: trustedScripts;
+			const revokedScripts = record
+				? trustedScripts.filter((id) => !revoked.includes(id))
+				: [];
+			return {
+				kind: record ? 'updated' : 'installed',
+				version: entry.version,
+				revokedScripts,
+				trustedScripts: revoked,
+			};
+		} finally {
+			await rm(tmpRoot, { recursive: true, force: true }).catch(() => undefined);
+		}
+	}
+
+	/**
+	 * 回滚到上一版(交换目录与元数据,只保留一版)。
+	 */
+	async rollback(name: string): Promise<{ version: string }> {
+		const { state } = await readStoreState(this.paths.statePath);
+		const record = state.skills[name];
+		if (!record) throw new SkillStoreError('notInstalled', name);
+		if (!record.previous) throw new SkillStoreError('noPrevious', name);
+		const targetDir = path.join(this.options.globalSkillsDir, name);
+		const prevDir = path.join(this.paths.prevDir, name);
+		if (!(await pathExists(targetDir)) || !(await pathExists(prevDir))) {
+			throw new SkillStoreError('noPrevious', name);
+		}
+
+		const swapDir = path.join(this.paths.tmpDir, `${this.newId()}-rollback`);
+		await mkdir(this.paths.tmpDir, { recursive: true });
+		await rename(targetDir, swapDir);
+		try {
+			await rename(prevDir, targetDir);
+		} catch (err) {
+			await rename(swapDir, targetDir).catch(() => undefined);
+			throw new SkillStoreError('installFailed', String(err));
+		}
+		try {
+			await rename(swapDir, prevDir);
+		} catch (err) {
+			// 关键路径:prev 位换不回去时把新目标退回旧版,保持两边与操作前一致。
+			await rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
+			await rename(prevDir, targetDir).catch(() => undefined);
+			await rename(swapDir, prevDir).catch(() => undefined);
+			throw new SkillStoreError('installFailed', String(err));
+		}
+
+		const now = this.now().toISOString();
+		let restoredPrints: SkillFingerprints;
+		try {
+			// 关键路径:回滚后以磁盘实际内容为准重算指纹,同步 files/scripts/treeHash。
+			restoredPrints = await collectFingerprints(targetDir);
+		} catch (err) {
+			const undo = path.join(this.paths.tmpDir, `${this.newId()}-undo`);
+			await rename(targetDir, undo).catch(() => undefined);
+			await rename(prevDir, targetDir).catch(() => undefined);
+			await rename(undo, prevDir).catch(() => undefined);
+			throw new SkillStoreError('installFailed', String(err));
+		}
+		const restored: StoreSkillRecord = {
+			...record,
+			version: record.previous.version,
+			integrity: record.previous.integrity,
+			treeHash: restoredPrints.treeHash,
+			files: restoredPrints.files,
+			scripts: restoredPrints.scripts,
+			updatedAt: now,
+			previous: {
+				version: record.version,
+				integrity: record.integrity,
+				treeHash: record.treeHash,
+				files: record.files,
+				savedAt: now,
+			},
+		};
+		const nextState: StoreState = {
+			...state,
+			updatedAt: now,
+			skills: { ...state.skills, [name]: restored },
+		};
+		try {
+			await writeStoreStateAtomic(this.paths.statePath, nextState);
+		} catch (err) {
+			// 关键路径:清单写失败 → 目录换回去,保持操作前状态。
+			const undo = path.join(this.paths.tmpDir, `${this.newId()}-undo`);
+			await rename(targetDir, undo).catch(() => undefined);
+			await rename(prevDir, targetDir).catch(() => undefined);
+			await rename(undo, prevDir).catch(() => undefined);
+			throw new SkillStoreError('stateWriteFailed', String(err));
+		}
+		return { version: restored.version };
+	}
+
+	/**
+	 * 卸载 — 只删目录与清单条目,settings 清理由调用方按返回的脚本列表完成。
+	 */
+	async uninstall(name: string): Promise<{ scripts: string[] }> {
+		const { state } = await readStoreState(this.paths.statePath);
+		const record = state.skills[name];
+		if (!record) throw new SkillStoreError('notInstalled', name);
+		const targetDir = path.join(this.options.globalSkillsDir, name);
+		await rm(targetDir, { recursive: true, force: true });
+		const nextState: StoreState = {
+			...state,
+			updatedAt: this.now().toISOString(),
+			skills: { ...state.skills },
+		};
+		delete nextState.skills[name];
+		// 关键路径:清单写失败时目录已删,保留原条目供界面提供「清理清单条目」。
+		await writeStoreStateAtomic(this.paths.statePath, nextState);
+		return { scripts: Object.keys(record.scripts) };
+	}
+
+	/**
+	 * 列出清单中的全部商店技能并核对 drift 与更新状态。
+	 */
+	async describeInstalled(entries: SkillIndexEntry[]): Promise<InstalledStoreView[]> {
+		const { state } = await readStoreState(this.paths.statePath);
+		const views: InstalledStoreView[] = [];
+		for (const [name, record] of Object.entries(state.skills)) {
+			const dir = path.join(this.options.globalSkillsDir, name);
+			const dirExists = await pathExists(dir);
+			let drift = false;
+			let changed: string[] = [];
+			if (dirExists) {
+				try {
+					const fingerprints = await collectFingerprints(dir);
+					const result = detectDrift(record, fingerprints);
+					drift = result.drift;
+					changed = result.changed;
+				} catch {
+					// 关键路径:无法读目录时按 drift 处理,避免把异常当「未修改」。
+					drift = true;
+				}
+			}
+			const entry = entries.find((item) => item.name === name);
+			views.push({
+				name,
+				record,
+				dirExists,
+				drift,
+				changed,
+				dir,
+				update: entry ? computeUpdateStatus(record, entry, this.options.appVersion) : undefined,
+				entry,
+			});
+		}
+		return views.sort((a, b) => a.name.localeCompare(b.name));
+	}
+
+	/** 校验索引条目当前是否允许安装。 */
+	private assertEntryUsable(entry: SkillIndexEntry): void {
+		if (entry.status !== 'active' && entry.status !== 'deprecated') {
+			throw new SkillStoreError('notActive', entry.status);
+		}
+		if (!isMinAppVersionSatisfied(entry, this.options.appVersion)) {
+			throw new SkillStoreError('appVersionTooLow', entry.minAppVersion);
+		}
+	}
+
+	/**
+	 * 查询 registry 元数据并下载 tarball,完成 host/体积/sha512 校验。
+	 *
+	 * 关键路径:索引 integrity 必须与 `dist.integrity` 逐字符相同,
+	 * 下载域名必须落在 registry.npmjs.org,否则拒用。
+	 */
+	private async downloadVerifiedTarball(entry: SkillIndexEntry): Promise<Uint8Array> {
+		const metaUrl = `https://${REGISTRY_HOST}/${encodeURIComponent(entry.package)}`;
+		const meta = await this.requestJson(metaUrl);
+		const versions = meta.versions;
+		if (!versions || typeof versions !== 'object') {
+			throw new SkillStoreError('registryQuery', 'versions');
+		}
+		const versionMeta = (versions as Record<string, unknown>)[entry.version];
+		if (!versionMeta || typeof versionMeta !== 'object') {
+			throw new SkillStoreError('registryVersionMissing', entry.version);
+		}
+		const dist = (versionMeta as Record<string, unknown>).dist;
+		if (!dist || typeof dist !== 'object') {
+			throw new SkillStoreError('registryQuery', 'dist');
+		}
+		const distData = dist as Record<string, unknown>;
+		if (distData.integrity !== entry.integrity) {
+			throw new SkillStoreError('integrityMismatch', entry.name);
+		}
+		const tarballUrl = distData.tarball;
+		if (typeof tarballUrl !== 'string') {
+			throw new SkillStoreError('registryQuery', 'tarball');
+		}
+		let parsedUrl: URL;
+		try {
+			parsedUrl = new URL(tarballUrl);
+		} catch {
+			throw new SkillStoreError('tarballHost', tarballUrl);
+		}
+		if (parsedUrl.protocol !== 'https:' || parsedUrl.hostname !== REGISTRY_HOST) {
+			throw new SkillStoreError('tarballHost', parsedUrl.hostname);
+		}
+
+		const response = await this.requestBinary(parsedUrl.toString());
+		if (response.status !== 200 || !response.arrayBuffer) {
+			throw new SkillStoreError('network', `status ${response.status}`);
+		}
+		const bytes = new Uint8Array(response.arrayBuffer);
+		if (bytes.byteLength > MAX_TARBALL_BYTES) {
+			throw new SkillStoreError('downloadTooLarge');
+		}
+		const actual = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+		if (actual !== entry.integrity) {
+			throw new SkillStoreError('hashMismatch');
+		}
+		return bytes;
+	}
+
+	/** 取 registry 元数据 JSON。 */
+	private async requestJson(url: string): Promise<Record<string, unknown>> {
+		let response: RequestUrlLikeResponse;
+		try {
+			response = await withTimeout(
+				this.options.requestUrl({ url, method: 'GET', throw: false }),
+				DOWNLOAD_TIMEOUT_MS,
+			);
+		} catch (err) {
+			throw new SkillStoreError('network', String(err));
+		}
+		if (response.status !== 200) {
+			throw new SkillStoreError('registryQuery', `status ${response.status}`);
+		}
+		if (response.json && typeof response.json === 'object') {
+			return response.json as Record<string, unknown>;
+		}
+		if (typeof response.text !== 'string') {
+			throw new SkillStoreError('registryQuery', 'empty');
+		}
+		try {
+			return JSON.parse(response.text) as Record<string, unknown>;
+		} catch {
+			throw new SkillStoreError('registryQuery', 'json');
+		}
+	}
+
+	/** 取 tarball 二进制,带 30 秒超时。 */
+	private async requestBinary(url: string): Promise<RequestUrlLikeResponse> {
+		try {
+			return await withTimeout(
+				this.options.requestUrl({ url, method: 'GET', throw: false }),
+				DOWNLOAD_TIMEOUT_MS,
+			);
+		} catch (err) {
+			throw new SkillStoreError('network', String(err));
+		}
+	}
+
+	/** 把解包内容写入临时目录(不落 package.json,不保留 tar 权限位)。 */
+	private async writeExtracted(tmpSkillDir: string, extracted: ExtractedSkillPackage): Promise<void> {
+		await mkdir(tmpSkillDir, { recursive: true });
+		const root = path.resolve(tmpSkillDir);
+		for (const [rel, bytes] of extracted.files) {
+			// 关键路径:package.json 只用于校验,不落盘(spec §3.3)。
+			if (rel === 'package.json') continue;
+			const abs = path.resolve(root, rel);
+			if (abs !== root && !abs.startsWith(root + path.sep)) {
+				throw new SkillStoreError('packageInvalid', `path ${rel}`);
+			}
+			await mkdir(path.dirname(abs), { recursive: true });
+			await writeFile(abs, bytes);
+		}
+	}
+
+	/** 组装新的托管记录。 */
+	private buildRecord(
+		entry: SkillIndexEntry,
+		previous: StoreSkillRecord | undefined,
+		fingerprints: SkillFingerprints,
+		now: Date,
+	): StoreSkillRecord {
+		const stamp = now.toISOString();
+		const record: StoreSkillRecord = {
+			package: entry.package,
+			channel: entry.channel,
+			version: entry.version,
+			integrity: entry.integrity,
+			installedAt: previous?.installedAt ?? stamp,
+			updatedAt: stamp,
+			treeHash: fingerprints.treeHash,
+			files: fingerprints.files,
+			scripts: fingerprints.scripts,
+			lastCheckedAt: previous?.lastCheckedAt,
+		};
+		if (previous) {
+			record.previous = {
+				version: previous.version,
+				integrity: previous.integrity,
+				treeHash: previous.treeHash,
+				files: previous.files,
+				savedAt: stamp,
+			};
+		}
+		return record;
+	}
+
+	/**
+	 * 原子落盘:备份旧目录 → 新目录 rename → 写清单;任一步失败按矩阵回收。
+	 */
+	private async commitInstall(
+		name: string,
+		targetDir: string,
+		tmpSkillDir: string,
+		state: StoreState,
+		record: StoreSkillRecord,
+	): Promise<void> {
+		const prevDir = path.join(this.paths.prevDir, name);
+		const hadOld = await pathExists(targetDir);
+		let movedOld = false;
+		if (hadOld) {
+			await mkdir(this.paths.prevDir, { recursive: true });
+			await rm(prevDir, { recursive: true, force: true });
+			try {
+				await rename(targetDir, prevDir);
+				movedOld = true;
+			} catch (err) {
+				throw new SkillStoreError('installFailed', String(err));
+			}
+		}
+		try {
+			await rename(tmpSkillDir, targetDir);
+		} catch (err) {
+			if (movedOld) await rename(prevDir, targetDir).catch(() => undefined);
+			throw new SkillStoreError('installFailed', String(err));
+		}
+
+		const nextState: StoreState = {
+			...state,
+			updatedAt: this.now().toISOString(),
+			skills: { ...state.skills, [name]: record },
+		};
+		try {
+			await writeStoreStateAtomic(this.paths.statePath, nextState);
+		} catch (err) {
+			// 关键路径:清单写失败 → 删除新目录,旧目录还原,回到安装前状态。
+			await rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
+			if (movedOld) await rename(prevDir, targetDir).catch(() => undefined);
+			throw new SkillStoreError('stateWriteFailed', String(err));
+		}
+	}
+
+	/** 当前时间(可注入)。 */
+	private now(): Date {
+		return this.options.now?.() ?? new Date();
+	}
+
+	/** 随机 ID(可注入)。 */
+	private newId(): string {
+		return this.options.id?.() ?? randomUUID();
+	}
+}
+
+/** 超时包装 — 超时后丢弃响应,调用方按 network 失败处理。 */
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const timer = window.setTimeout(() => reject(new Error('timeout')), timeoutMs);
+		promise.then(
+			(value) => {
+				window.clearTimeout(timer);
+				resolve(value);
+			},
+			(err: unknown) => {
+				window.clearTimeout(timer);
+				reject(err instanceof Error ? err : new Error(String(err)));
+			},
+		);
+	});
+}

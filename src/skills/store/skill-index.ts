@@ -98,6 +98,7 @@ export interface SkillIndexLoadResult {
 export interface RequestUrlLikeResponse {
 	status: number;
 	text?: string;
+	json?: unknown;
 	arrayBuffer?: ArrayBuffer;
 }
 
