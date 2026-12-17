@@ -163,6 +163,9 @@ export class SkillManageModal extends Modal {
 		});
 		if (this.stateCorrupt) {
 			container.createEl('p', { cls: 'setting-item-description', text: tNow('skillStore.store.corrupt') });
+			const repair = container.createEl('button', { text: tNow('skillStore.action.repairState') });
+			repair.disabled = this.busy;
+			repair.onclick = () => void this.repairState();
 		}
 		if (skills.length === 0 && orphanViews.length === 0) {
 			container.createEl('p', { text: tNow('modal.skillManage.empty') });
@@ -447,7 +450,12 @@ export class SkillManageModal extends Modal {
 		}
 		const result = this.indexResult;
 		if (!result || !result.index) {
-			container.createEl('p', { text: tNow('skillStore.store.offline') });
+			// 关键路径:超时与普通离线分开提示,两者都保留「重试」入口。
+			const message =
+				result?.error === 'timeout'
+					? tNow('skillStore.store.timeout')
+					: tNow('skillStore.store.offline');
+			container.createEl('p', { text: message });
 			const retry = container.createEl('button', { text: tNow('skillStore.store.retry') });
 			retry.onclick = () => void this.loadStore(true);
 			return;
@@ -594,7 +602,12 @@ export class SkillManageModal extends Modal {
 		this.rowError = null;
 		this.renderBody();
 		try {
-			const result = await this.plugin.skillInstaller.rollback(view.name);
+			const result = await this.plugin.skillInstaller.rollback(view.name, [
+				...this.plugin.settings.trustedScripts,
+			]);
+			// 关键路径:回滚到脚本内容不同的旧版时,变化脚本的授权必须一起撤销。
+			this.plugin.settings.trustedScripts = result.trustedScripts;
+			await this.plugin.saveSettings();
 			await this.plugin.reloadSkills();
 			new Notice(tNow('skillStore.msg.rollbackOk', { name: view.name, version: result.version }));
 		} catch (err) {
@@ -636,30 +649,53 @@ export class SkillManageModal extends Modal {
 		}
 	}
 
+	/** 统一忙态执行:所有会改目录/清单的入口共用,拒绝并发并保证收尾刷新。 */
+	private async runBusy(name: string, task: () => Promise<void>): Promise<void> {
+		if (this.busy) return;
+		this.busyName = name;
+		this.rowError = null;
+		this.renderBody();
+		try {
+			await task();
+		} catch (err) {
+			devLogger.error('skill', `技能商店操作 ${name} 失败`, err);
+			this.rowError = { name, error: err };
+		} finally {
+			this.busyName = null;
+			await this.refreshViews();
+		}
+	}
+
 	/** 清理目录已丢失的清单条目。 */
 	private async cleanupEntry(name: string): Promise<void> {
 		if (this.busy) return;
 		const confirmed = await showSkillCleanupConfirmModal(this.app, { name });
 		if (!confirmed) return;
-		try {
+		await this.runBusy(name, async () => {
 			await this.plugin.skillInstaller.forget(name);
 			new Notice(tNow('skillStore.msg.cleanupOk', { name }));
-			await this.refreshViews();
-		} catch (err) {
-			devLogger.error('skill', `清理清单条目 ${name} 失败`, err);
-			this.rowError = { name, error: err };
-			this.renderBody();
-		}
+		});
+	}
+
+	/** 修复损坏清单:备份原文件后写空清单,不删除技能目录。 */
+	private async repairState(): Promise<void> {
+		await this.runBusy('*', async () => {
+			const result = await this.plugin.skillInstaller.repairState();
+			this.stateCorrupt = false;
+			await this.plugin.reloadSkills();
+			new Notice(tNow('skillStore.msg.repaired', { path: result.backupPath ?? '-' }));
+		});
 	}
 
 	/** 手动检查更新:强制联网 + 记录 lastCheckedAt,不自动安装。 */
 	private async checkUpdates(): Promise<void> {
-		if (this.busy) return;
-		await this.loadStore(true);
-		const names = this.storeViews.map((view) => view.name);
-		await this.plugin.skillInstaller.markChecked(names);
-		await this.refreshViews();
-		new Notice(tNow('skillStore.msg.checked', { count: names.length }));
+		await this.runBusy('*', async () => {
+			await this.loadStore(true);
+			if (!this.indexResult?.index) return;
+			const names = this.storeViews.map((view) => view.name);
+			await this.plugin.skillInstaller.markChecked(names);
+			new Notice(tNow('skillStore.msg.checked', { count: names.length }));
+		});
 	}
 
 	// ==================== 文案与工具 ====================

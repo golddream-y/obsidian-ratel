@@ -4,7 +4,7 @@
  * @module tests/skills/store/store-state
  */
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -14,6 +14,7 @@ import {
 	createEmptyStoreState,
 	detectDrift,
 	readStoreState,
+	repairCorruptStoreState,
 	resolveStorePaths,
 	revokeChangedScriptTrust,
 	writeStoreStateAtomic,
@@ -170,8 +171,7 @@ describe('托管清单读写', () => {
 		}
 	});
 
-	it('未知字段 - 不视为损坏 - 读取后保留', async () => {
-		dir = await mkdtemp(path.join(tmpdir(), 'ratel-state-'));
+	it('未知字段 - 不视为损坏 - 读取后保留', async () => {		dir = await mkdtemp(path.join(tmpdir(), 'ratel-state-'));
 		const paths = resolveStorePaths(dir);
 		await mkdir(paths.storeDir, { recursive: true });
 		await writeFile(
@@ -221,5 +221,25 @@ describe('托管清单读写', () => {
 		const result = await readStoreState(paths.statePath);
 		expect(result.corrupt).toBe(false);
 		expect(result.state.skills.demo?.version).toBe('1.0.0');
+	});
+
+	it('修复损坏清单 - 原文件备份 - 新清单为空且不碰技能目录', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'ratel-state-'));
+		const paths = resolveStorePaths(dir);
+		await mkdir(paths.storeDir, { recursive: true });
+		await mkdir(path.join(dir, 'daily-ledger', 'references'), { recursive: true });
+		await writeFile(path.join(dir, 'daily-ledger', 'SKILL.md'), '# 保留', 'utf-8');
+		const broken = '{"schemaVersion":1,"skills":{"daily-ledger":null}}';
+		await writeFile(paths.statePath, broken, 'utf-8');
+
+		const result = await repairCorruptStoreState(paths.statePath, new Date('2026-12-17T02:10:00Z'));
+		expect(result.backupPath).toBe(`${paths.statePath}.corrupt-2026-12-17T02-10-00-000Z`);
+		expect(await readFile(result.backupPath!, 'utf-8')).toBe(broken);
+
+		const repaired = await readStoreState(paths.statePath);
+		expect(repaired.corrupt).toBe(false);
+		expect(repaired.state.skills).toEqual({});
+		expect(await readFile(path.join(dir, 'daily-ledger', 'SKILL.md'), 'utf-8')).toBe('# 保留');
+		expect((await readdir(path.join(dir, 'daily-ledger'))).sort()).toEqual(['SKILL.md', 'references']);
 	});
 });

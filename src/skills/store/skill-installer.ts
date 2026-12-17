@@ -26,6 +26,7 @@ import {
 	detectDrift,
 	pathExists,
 	readStoreState,
+	repairCorruptStoreState,
 	resolveStorePaths,
 	revokeChangedScriptTrust,
 	writeStoreStateAtomic,
@@ -121,8 +122,19 @@ export interface SkillInstallerOptions {
 	appVersion: string;
 	/** Obsidian requestUrl 注入 */
 	requestUrl: RequestUrlLike;
+	/** 测试注入:rename 实现(默认 node:fs/promises)。失败矩阵用它按操作顺序注入异常。 */
+	rename?: (from: string, to: string) => Promise<void>;
+	/** 测试注入:清单写入(默认 writeStoreStateAtomic)。 */
+	writeState?: (statePath: string, state: StoreState) => Promise<void>;
 	now?: () => Date;
 	id?: () => string;
+}
+
+/** 回滚结果 — 与安装共用脚本信任撤销口径。 */
+export interface RollbackResult {
+	version: string;
+	revokedScripts: string[];
+	trustedScripts: string[];
 }
 
 /**
@@ -157,6 +169,28 @@ export class SkillInstaller {
 			() => undefined,
 		);
 		return run;
+	}
+
+	/** rename(测试可注入失败点)。 */
+	private renameFile(from: string, to: string): Promise<void> {
+		return (this.options.rename ?? rename)(from, to);
+	}
+
+	/** 写托管清单(测试可注入失败点)。 */
+	private writeStateFile(state: StoreState): Promise<void> {
+		return (this.options.writeState ?? writeStoreStateAtomic)(this.paths.statePath, state);
+	}
+
+	/**
+	 * 修复损坏清单 — 备份原文件后写空清单,不删除任何技能目录。
+	 */
+	async repairState(): Promise<{ repaired: boolean; backupPath: string | null }> {
+		return this.runExclusive(async () => {
+			const { corrupt } = await readStoreState(this.paths.statePath);
+			if (!corrupt) return { repaired: false, backupPath: null };
+			const { backupPath } = await repairCorruptStoreState(this.paths.statePath, this.now());
+			return { repaired: true, backupPath };
+		});
 	}
 
 	/** 读取托管清单(损坏时 corrupt=true,不删任何目录)。 */
@@ -214,7 +248,12 @@ export class SkillInstaller {
 			const fingerprints = await collectFingerprints(tmpSkillDir);
 			const nextRecord = this.buildRecord(entry, record, fingerprints, now);
 			await this.commitInstall(entry.name, targetDir, tmpSkillDir, state, nextRecord);
-			const trust = this.resolveScriptTrust(trustedScripts, entry.name, priorRecord, nextRecord);
+			const trust = this.resolveScriptTrust(
+				trustedScripts,
+				entry.name,
+				priorRecord?.scripts,
+				nextRecord.scripts,
+			);
 			return {
 				kind: record ? 'updated' : 'installed',
 				version: entry.version,
@@ -229,12 +268,12 @@ export class SkillInstaller {
 	/**
 	 * 回滚到上一版(交换目录与元数据,只保留一版)。
 	 */
-	async rollback(name: string): Promise<{ version: string }> {
-		return this.runExclusive(() => this.rollbackUnlocked(name));
+	async rollback(name: string, trustedScripts: string[]): Promise<RollbackResult> {
+		return this.runExclusive(() => this.rollbackUnlocked(name, trustedScripts));
 	}
 
 	/** 回滚事务主体(已持有串行锁)。 */
-	private async rollbackUnlocked(name: string): Promise<{ version: string }> {
+	private async rollbackUnlocked(name: string, trustedScripts: string[]): Promise<RollbackResult> {
 		const { state } = await readStoreState(this.paths.statePath);
 		const record = state.skills[name];
 		if (!record) throw new SkillStoreError('notInstalled', name);
@@ -247,20 +286,20 @@ export class SkillInstaller {
 
 		const swapDir = path.join(this.paths.tmpDir, `${this.newId()}-rollback`);
 		await mkdir(this.paths.tmpDir, { recursive: true });
-		await rename(targetDir, swapDir);
+		await this.renameFile(targetDir, swapDir);
 		try {
-			await rename(prevDir, targetDir);
+			await this.renameFile(prevDir, targetDir);
 		} catch (err) {
-			await rename(swapDir, targetDir).catch(() => undefined);
+			await this.renameFile(swapDir, targetDir).catch(() => undefined);
 			throw new SkillStoreError('installFailed', String(err));
 		}
 		try {
-			await rename(swapDir, prevDir);
+			await this.renameFile(swapDir, prevDir);
 		} catch (err) {
 			// 关键路径:prev 位换不回去时把新目标退回旧版,保持两边与操作前一致。
 			await rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
-			await rename(prevDir, targetDir).catch(() => undefined);
-			await rename(swapDir, prevDir).catch(() => undefined);
+			await this.renameFile(prevDir, targetDir).catch(() => undefined);
+			await this.renameFile(swapDir, prevDir).catch(() => undefined);
 			throw new SkillStoreError('installFailed', String(err));
 		}
 
@@ -271,9 +310,9 @@ export class SkillInstaller {
 			restoredPrints = await collectFingerprints(targetDir);
 		} catch (err) {
 			const undo = path.join(this.paths.tmpDir, `${this.newId()}-undo`);
-			await rename(targetDir, undo).catch(() => undefined);
-			await rename(prevDir, targetDir).catch(() => undefined);
-			await rename(undo, prevDir).catch(() => undefined);
+			await this.renameFile(targetDir, undo).catch(() => undefined);
+			await this.renameFile(prevDir, targetDir).catch(() => undefined);
+			await this.renameFile(undo, prevDir).catch(() => undefined);
 			throw new SkillStoreError('installFailed', String(err));
 		}
 		const restored: StoreSkillRecord = {
@@ -298,16 +337,23 @@ export class SkillInstaller {
 			skills: { ...state.skills, [name]: restored },
 		};
 		try {
-			await writeStoreStateAtomic(this.paths.statePath, nextState);
+			await this.writeStateFile(nextState);
 		} catch (err) {
 			// 关键路径:清单写失败 → 目录换回去,保持操作前状态。
 			const undo = path.join(this.paths.tmpDir, `${this.newId()}-undo`);
-			await rename(targetDir, undo).catch(() => undefined);
-			await rename(prevDir, targetDir).catch(() => undefined);
-			await rename(undo, prevDir).catch(() => undefined);
+			await this.renameFile(targetDir, undo).catch(() => undefined);
+			await this.renameFile(prevDir, targetDir).catch(() => undefined);
+			await this.renameFile(undo, prevDir).catch(() => undefined);
 			throw new SkillStoreError('stateWriteFailed', String(err));
 		}
-		return { version: restored.version };
+		// 关键路径:回滚同样按 fingerprint 重算脚本信任 —— 与更新共用同一套撤销口径。
+		const trust = this.resolveScriptTrust(
+			trustedScripts,
+			name,
+			record.scripts,
+			restoredPrints.scripts,
+		);
+		return { version: restored.version, ...trust };
 	}
 
 	/**
@@ -338,7 +384,11 @@ export class SkillInstaller {
 		};
 		delete nextState.skills[name];
 		// 关键路径:清单写失败时目录已删,保留原条目供界面提供「清理清单条目」。
-		await writeStoreStateAtomic(this.paths.statePath, nextState);
+		try {
+			await this.writeStateFile(nextState);
+		} catch (err) {
+			throw new SkillStoreError('stateWriteFailed', String(err));
+		}
 		return { scripts: Object.keys(record.scripts) };
 	}
 
@@ -359,7 +409,7 @@ export class SkillInstaller {
 			skills: { ...state.skills },
 		};
 		delete nextState.skills[name];
-		await writeStoreStateAtomic(this.paths.statePath, nextState);
+		await this.writeStateFile(nextState);
 		// 关键路径:条目清理后顺手回收上一版备份,失败不影响条目已清理的结果。
 		await rm(path.join(this.paths.prevDir, name), { recursive: true, force: true }).catch(
 			() => undefined,
@@ -386,7 +436,7 @@ export class SkillInstaller {
 			changed = true;
 		}
 		if (!changed) return;
-		await writeStoreStateAtomic(this.paths.statePath, {
+		await this.writeStateFile({
 			...state,
 			updatedAt: stamp,
 			skills,
@@ -562,12 +612,14 @@ export class SkillInstaller {
 	private resolveScriptTrust(
 		trusted: string[],
 		name: string,
-		prior: StoreSkillRecord | undefined,
-		next: StoreSkillRecord,
+		priorScripts: Record<string, string> | undefined,
+		nextScripts: Record<string, string>,
 	): { trustedScripts: string[]; revokedScripts: string[] } {
 		const prefix = `${name}/`;
-		const kept = prior
-			? revokeChangedScriptTrust(trusted, name, prior.scripts, next.scripts)
+		// 关键路径:基线缺失或为空都没有可比较的旧脚本,该技能名下授权一律重新确认。
+		const hasBaseline = !!priorScripts && Object.keys(priorScripts).length > 0;
+		const kept = hasBaseline
+			? revokeChangedScriptTrust(trusted, name, priorScripts, nextScripts)
 			: trusted.filter((id) => !id.startsWith(prefix));
 		return {
 			trustedScripts: kept,
@@ -624,7 +676,7 @@ export class SkillInstaller {
 			await mkdir(this.paths.prevDir, { recursive: true });
 			await rm(prevDir, { recursive: true, force: true });
 			try {
-				await rename(targetDir, prevDir);
+				await this.renameFile(targetDir, prevDir);
 				movedOld = true;
 			} catch (err) {
 				throw new SkillStoreError('installFailed', String(err));
@@ -635,9 +687,9 @@ export class SkillInstaller {
 			await rm(prevDir, { recursive: true, force: true }).catch(() => undefined);
 		}
 		try {
-			await rename(tmpSkillDir, targetDir);
+			await this.renameFile(tmpSkillDir, targetDir);
 		} catch (err) {
-			if (movedOld) await rename(prevDir, targetDir).catch(() => undefined);
+			if (movedOld) await this.renameFile(prevDir, targetDir).catch(() => undefined);
 			throw new SkillStoreError('installFailed', String(err));
 		}
 
@@ -647,11 +699,11 @@ export class SkillInstaller {
 			skills: { ...state.skills, [name]: record },
 		};
 		try {
-			await writeStoreStateAtomic(this.paths.statePath, nextState);
+			await this.writeStateFile(nextState);
 		} catch (err) {
 			// 关键路径:清单写失败 → 删除新目录,旧目录还原,回到安装前状态。
 			await rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
-			if (movedOld) await rename(prevDir, targetDir).catch(() => undefined);
+			if (movedOld) await this.renameFile(prevDir, targetDir).catch(() => undefined);
 			throw new SkillStoreError('stateWriteFailed', String(err));
 		}
 	}

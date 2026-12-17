@@ -111,6 +111,28 @@ export async function readStoreState(statePath: string): Promise<StoreStateReadR
 	}
 }
 
+/**
+ * 修复损坏清单:原文件改名为 `state.json.corrupt-<时间戳>` 备份,再写空清单。
+ *
+ * 关键路径:只动 state.json,绝不删除任何技能目录;备份成功后新清单才落盘。
+ */
+export async function repairCorruptStoreState(
+	statePath: string,
+	now: Date = new Date(),
+): Promise<{ backupPath: string | null }> {
+	const stamp = now.toISOString().replace(/[:.]/g, '-');
+	const backupPath = `${statePath}.corrupt-${stamp}`;
+	let backedUp = false;
+	try {
+		await rename(statePath, backupPath);
+		backedUp = true;
+	} catch (err) {
+		if ((err as { code?: string }).code !== 'ENOENT') throw err;
+	}
+	await writeStoreStateAtomic(statePath, createEmptyStoreState(now));
+	return { backupPath: backedUp ? backupPath : null };
+}
+
 /** 普通对象(排除 null 与数组)。 */
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === 'object' && !Array.isArray(value);

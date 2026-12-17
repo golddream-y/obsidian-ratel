@@ -1673,6 +1673,7 @@ export interface SkillStoreStrings {
 	'skillStore.store.empty': string;
 	'skillStore.store.emptyHint': string;
 	'skillStore.store.offline': string;
+	'skillStore.store.timeout': string;
 	'skillStore.store.cachedAt': string;
 	'skillStore.store.retry': string;
 	'skillStore.store.checkUpdates': string;
@@ -1698,6 +1699,7 @@ export interface SkillStoreStrings {
 	'skillStore.action.uninstall': string;
 	'skillStore.action.rollback': string;
 	'skillStore.action.cleanupEntry': string;
+	'skillStore.action.repairState': string;
 	'skillStore.action.openDir': string;
 	'skillStore.action.scripts': string;
 	'skillStore.action.revoke': string;
@@ -1708,6 +1710,7 @@ export interface SkillStoreStrings {
 	'skillStore.msg.uninstallOk': string;
 	'skillStore.msg.rollbackOk': string;
 	'skillStore.msg.cleanupOk': string;
+	'skillStore.msg.repaired': string;
 	'skillStore.msg.revoked': string;
 	'skillStore.msg.checked': string;
 	'skillStore.msg.reloadHint': string;

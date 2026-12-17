@@ -172,9 +172,13 @@ import { SkillManageModal } from '../../../src/ui/skills/SkillManageModal';
 import { showSkillInstallConfirmModal } from '../../../src/ui/skills/SkillStoreModals';
 import type { Skill } from '../../../src/skills/types';
 
+/** 等待异步加载/渲染落地。 */
+function flush(): Promise<void> {
+	return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 /** 递归收集元素文本。 */
-function collectText(el: FakeEl): string[] {
-	const out = [el.textContent];
+function collectText(el: FakeEl): string[] {	const out = [el.textContent];
 	for (const child of el.children) out.push(...collectText(child));
 	return out.filter(Boolean);
 }
@@ -335,23 +339,120 @@ describe('技能管理 Modal 交互回归', () => {
 
 		await (modal as unknown as { uninstallEntry: (v: unknown) => Promise<void> }).uninstallEntry(view);
 		await (modal as unknown as { rollbackEntry: (v: unknown) => Promise<void> }).rollbackEntry(view);
+		await (modal as unknown as { cleanupEntry: (n: string) => Promise<void> }).cleanupEntry('daily-ledger');
 		await (modal as unknown as { checkUpdates: () => Promise<void> }).checkUpdates();
 
 		expect(ui.modals.length).toBe(modalCount);
 		expect(plugin.skillInstaller.uninstall).not.toHaveBeenCalled();
 		expect(plugin.skillInstaller.rollback).not.toHaveBeenCalled();
+		expect(plugin.skillInstaller.forget).not.toHaveBeenCalled();
 		expect(plugin.skillInstaller.markChecked).not.toHaveBeenCalled();
 		expect(plugin.skillIndex.load).not.toHaveBeenCalled();
 	});
 
-	it('离线态 - 右栏给失败提示与重试 - 左栏仍可查看技能全文', () => {
+	it('清理清单条目 - 执行期间置忙 - 并发卸载被拒绝', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		let release: (() => void) | undefined;
+		plugin.skillInstaller.forget.mockImplementation(
+			() => new Promise<void>((resolve) => {
+				release = resolve;
+			}),
+		);
+		const modal = openModal(plugin);
+		const action = (modal as unknown as { cleanupEntry: (n: string) => Promise<void> }).cleanupEntry(
+			'daily-ledger',
+		);
+		const confirm = ui.modals[ui.modals.length - 1]!;
+		expect(await clickByText(confirm.contentEl, '清理')).toBe(true);
+		await flush();
+		expect((modal as unknown as { busyName: string | null }).busyName).toBe('daily-ledger');
+
+		const modalCount = ui.modals.length;
+		await (modal as unknown as { uninstallEntry: (v: unknown) => Promise<void> }).uninstallEntry(makeView());
+		expect(ui.modals.length).toBe(modalCount);
+		expect(plugin.skillInstaller.uninstall).not.toHaveBeenCalled();
+
+		release?.();
+		await action;
+		expect((modal as unknown as { busyName: string | null }).busyName).toBeNull();
+	});
+
+	it('回滚成功 - 写回撤销后的脚本授权并重扫', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		plugin.settings.trustedScripts = ['daily-ledger/scripts/report.js', 'other/scripts/x.js'];
+		plugin.skillInstaller.rollback.mockResolvedValue({
+			version: '0.9.0',
+			revokedScripts: ['daily-ledger/scripts/report.js'],
+			trustedScripts: ['other/scripts/x.js'],
+		});
+		const modal = openModal(plugin);
+		const action = (modal as unknown as { rollbackEntry: (v: unknown) => Promise<void> }).rollbackEntry(makeView());
+		const confirm = ui.modals[ui.modals.length - 1]!;
+		expect(await clickByText(confirm.contentEl, '回滚')).toBe(true);
+		await action;
+
+		expect(plugin.skillInstaller.rollback).toHaveBeenCalledWith('daily-ledger', [
+			'daily-ledger/scripts/report.js',
+			'other/scripts/x.js',
+		]);
+		expect(plugin.settings.trustedScripts).toEqual(['other/scripts/x.js']);
+		expect(plugin.saveSettings).toHaveBeenCalled();
+		expect(plugin.reloadSkills).toHaveBeenCalled();
+	});
+
+	it('修复清单 - 调用修复并重扫 - 原文件备份提示', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		const repairMock = vi.fn(async () => ({ repaired: true, backupPath: '/tmp/state.json.corrupt-x' }));
+		Object.assign(plugin.skillInstaller, { repairState: repairMock });
+		const modal = new SkillManageModal({} as never, plugin as never);
+		(modal as unknown as { storeLoaded: boolean }).storeLoaded = true;
+		(modal as unknown as { stateCorrupt: boolean }).stateCorrupt = true;
+		(modal as unknown as { indexResult: unknown }).indexResult = {
+			index: { schemaVersion: 1, updatedAt: '', skills: [] },
+			source: 'network',
+		};
+		modal.open();
+
+		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
+		expect(texts).toContain('修复清单');
+		expect(await clickByText(ui.modals[ui.modals.length - 1]!.contentEl, '修复清单')).toBe(true);
+		await flush();
+		expect(repairMock).toHaveBeenCalled();
+		expect(plugin.reloadSkills).toHaveBeenCalled();
+		expect((modal as unknown as { stateCorrupt: boolean }).stateCorrupt).toBe(false);
+	});
+
+	it('离线态 - 走真实 loadStore - 右栏失败提示与重试 - 左栏仍可查看技能全文', async () => {
 		ui.buttons.length = 0;
 		const plugin = makePlugin([VAULT_SKILL]);
-		const modal = openModal(plugin);
+		plugin.skillIndex.load.mockResolvedValue({ index: null, source: 'none', error: 'network' } as never);
+		const modal = new SkillManageModal({} as never, plugin as never);
+		modal.open();
+		await flush();
+		await flush();
+
+		expect(plugin.skillIndex.load).toHaveBeenCalled();
 		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
 		expect(texts.some((text) => text.includes('无法读取技能索引'))).toBe(true);
 		expect(texts).toContain('重试');
 		expect(texts).toContain('查看全文');
+	});
+
+	it('索引超时 - 右栏给超时提示与重试', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([VAULT_SKILL]);
+		plugin.skillIndex.load.mockResolvedValue({ index: null, source: 'none', error: 'timeout' } as never);
+		const modal = new SkillManageModal({} as never, plugin as never);
+		modal.open();
+		await flush();
+		await flush();
+
+		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
+		expect(texts.some((text) => text.includes('读取技能索引超时'))).toBe(true);
+		expect(texts).toContain('重试');
 	});
 
 	it('vault 同名覆盖 - 左栏标已被覆盖 - 不出现商店卸载按钮', () => {

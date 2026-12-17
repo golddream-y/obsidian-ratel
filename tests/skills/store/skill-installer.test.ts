@@ -5,32 +5,18 @@
  */
 
 import { createHash } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SkillInstaller, SkillStoreError, computeUpdateStatus } from '../../../src/skills/store/skill-installer';
+import type { SkillInstallerOptions } from '../../../src/skills/store/skill-installer';
 import type { SkillIndexEntry, RequestUrlLike } from '../../../src/skills/store/skill-index';
 import { readStoreState, resolveStorePaths } from '../../../src/skills/store/store-state';
+import { SkillLoader } from '../../../src/skills/skill-loader';
+import { SkillFsAdapter } from '../../../src/adapters/skill-fs';
+import type { SkillPort } from '../../../src/ports/skill-port';
 import { buildTarball, type TarEntryInput } from '../../helpers/tar-builder';
-
-const fsControl = vi.hoisted(() => ({
-	/** 返回 true 时注入 rename 失败,用于验证失败矩阵。 */
-	shouldFailRename: null as null | ((from: string, to: string) => boolean),
-}));
-
-vi.mock('node:fs/promises', async (importOriginal) => {
-	const actual = await importOriginal<typeof import('node:fs/promises')>();
-	return {
-		...actual,
-		rename: async (from: string, to: string) => {
-			if (fsControl.shouldFailRename?.(String(from), String(to))) {
-				throw new Error('injected rename failure');
-			}
-			return actual.rename(from, to);
-		},
-	};
-});
 
 const SKILL_MD = ['---', 'name: daily-ledger', 'description: 每日台账', '---', '', '# 用法', ''].join('\n');
 
@@ -113,16 +99,17 @@ let globalSkillsDir: string;
 beforeEach(async () => {
 	dir = await mkdtemp(path.join(tmpdir(), 'ratel-installer-'));
 	globalSkillsDir = path.join(dir, 'skills');
-	fsControl.shouldFailRename = null;
 });
 
 afterEach(async () => {
-	fsControl.shouldFailRename = null;
 	await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
 });
 
-/** 构造安装器。 */
-function makeInstaller(requestUrl: RequestUrlLike): SkillInstaller {
+/** 构造安装器;失败矩阵通过可注入的 rename / writeState 实现。 */
+function makeInstaller(
+	requestUrl: RequestUrlLike,
+	overrides: Pick<SkillInstallerOptions, 'rename' | 'writeState'> = {},
+): SkillInstaller {
 	let counter = 0;
 	return new SkillInstaller({
 		globalSkillsDir,
@@ -130,7 +117,27 @@ function makeInstaller(requestUrl: RequestUrlLike): SkillInstaller {
 		requestUrl,
 		now: () => new Date('2026-12-17T02:10:00Z'),
 		id: () => `id-${++counter}`,
+		...overrides,
 	});
+}
+
+/** 让第 n 次 rename 调用失败。 */
+function failRenameAt(call: number): (from: string, to: string) => Promise<void> {
+	let count = 0;
+	return async (from, to) => {
+		count += 1;
+		if (count === call) throw new Error(`injected rename failure at #${call}`);
+		await rename(from, to);
+	};
+}
+
+/** `.store/tmp` 当前条目(目录不存在视为空)。 */
+async function listTmp(): Promise<string[]> {
+	try {
+		return await readdir(path.join(globalSkillsDir, '.store', 'tmp'));
+	} catch {
+		return [];
+	}
 }
 
 describe('全新安装', () => {
@@ -238,7 +245,7 @@ describe('更新、回滚与卸载', () => {
 		const { state: afterUpdate } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
 		expect(afterUpdate.skills['daily-ledger']?.previous?.version).toBe('1.2.0');
 
-		await installerV2.rollback('daily-ledger');
+		await installerV2.rollback('daily-ledger', []);
 		const { state: afterRollback } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
 		expect(afterRollback.skills['daily-ledger']?.version).toBe('1.2.0');
 		expect(afterRollback.skills['daily-ledger']?.treeHash).toBe(treeHashV1);
@@ -252,10 +259,10 @@ describe('更新、回滚与卸载', () => {
 		const { state: before } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
 
 		const v2 = makeTarball({ version: '1.3.0', packageOverrides: { version: '1.3.0' } });
-		const installerV2 = makeInstaller(makeRegistry(v2.integrity, v2.bytes));
-		// 只让「临时目录 → 目标目录」这一步失败
-		fsControl.shouldFailRename = (from, to) =>
-			to === path.join(globalSkillsDir, 'daily-ledger') && from.includes(`${path.sep}.store${path.sep}tmp`);
+		// 第 1 次 rename 把旧目录挪到 prev,第 2 次才是「临时目录 → 目标目录」。
+		const installerV2 = makeInstaller(makeRegistry(v2.integrity, v2.bytes), {
+			rename: failRenameAt(2),
+		});
 
 		await expect(
 			installerV2.install(makeEntry(v2.integrity, { version: '1.3.0' }), []),
@@ -288,8 +295,11 @@ describe('更新、回滚与卸载', () => {
 
 	it('state.json 写入失败 - 删除新目录并报 stateWriteFailed', async () => {
 		const { bytes, integrity } = makeTarball();
-		const installer = makeInstaller(makeRegistry(integrity, bytes));
-		fsControl.shouldFailRename = (_from, to) => to.endsWith('state.json');
+		const installer = makeInstaller(makeRegistry(integrity, bytes), {
+			writeState: async () => {
+				throw new Error('injected state write failure');
+			},
+		});
 		await expect(installer.install(makeEntry(integrity), [])).rejects.toMatchObject({
 			code: 'stateWriteFailed',
 		});
@@ -460,6 +470,157 @@ describe('事务与信任回归', () => {
 		expect(Object.keys(state.skills).sort()).toEqual(['skill-one', 'skill-two']);
 		expect(await pathAbsent(path.join(globalSkillsDir, 'skill-one'))).toBe(false);
 		expect(await pathAbsent(path.join(globalSkillsDir, 'skill-two'))).toBe(false);
+	});
+});
+
+describe('回滚脚本信任与失败矩阵', () => {
+	/** 安装 v1 与 v2 两份脚本,返回可回滚的安装器。 */
+	async function prepareRollback(oldScript: string, newScript: string): Promise<SkillInstaller> {
+		const v1 = makeTarball({
+			files: [{ path: 'package/scripts/report.js', data: oldScript }],
+		});
+		const installerV1 = makeInstaller(makeRegistry(v1.integrity, v1.bytes));
+		await installerV1.install(makeEntry(v1.integrity, { hasScripts: true }), []);
+		const v2 = makeTarball({
+			version: '1.3.0',
+			files: [{ path: 'package/scripts/report.js', data: newScript }],
+			packageOverrides: { version: '1.3.0' },
+		});
+		const installerV2 = makeInstaller(makeRegistry(v2.integrity, v2.bytes));
+		await installerV2.install(makeEntry(v2.integrity, { version: '1.3.0', hasScripts: true }), []);
+		return installerV2;
+	}
+
+	it('回滚到脚本内容不同的旧版 - 撤销该脚本授权', async () => {
+		const installer = await prepareRollback('v1', 'v2');
+		const result = await installer.rollback('daily-ledger', [
+			'daily-ledger/scripts/report.js',
+			'other/scripts/x.js',
+		]);
+		expect(result.version).toBe('1.2.0');
+		expect(result.revokedScripts).toEqual(['daily-ledger/scripts/report.js']);
+		expect(result.trustedScripts).toEqual(['other/scripts/x.js']);
+	});
+
+	it('回滚到脚本内容相同的旧版 - 保留授权', async () => {
+		const installer = await prepareRollback('same', 'same');
+		const result = await installer.rollback('daily-ledger', ['daily-ledger/scripts/report.js']);
+		expect(result.revokedScripts).toEqual([]);
+		expect(result.trustedScripts).toEqual(['daily-ledger/scripts/report.js']);
+	});
+
+	it('当前版本没有脚本基线 - 回滚撤销该技能名下全部授权', async () => {
+		const v1 = makeTarball({ files: [{ path: 'package/scripts/report.js', data: 'v1' }] });
+		await makeInstaller(makeRegistry(v1.integrity, v1.bytes)).install(
+			makeEntry(v1.integrity, { hasScripts: true }),
+			[],
+		);
+		const v2 = makeTarball({ version: '1.3.0', packageOverrides: { version: '1.3.0' } });
+		const installer = makeInstaller(makeRegistry(v2.integrity, v2.bytes));
+		await installer.install(makeEntry(v2.integrity, { version: '1.3.0' }), []);
+
+		const result = await installer.rollback('daily-ledger', [
+			'daily-ledger/scripts/report.js',
+			'other/scripts/x.js',
+		]);
+		expect(result.revokedScripts).toEqual(['daily-ledger/scripts/report.js']);
+		expect(result.trustedScripts).toEqual(['other/scripts/x.js']);
+	});
+
+	it('回滚第 2 步 rename 失败 - 当前版本与清单不变', async () => {
+		const installer = await prepareRollback('v1', 'v2');
+		const failing = makeInstaller(vi.fn(), { rename: failRenameAt(2) });
+		await expect(failing.rollback('daily-ledger', [])).rejects.toMatchObject({ code: 'installFailed' });
+		const { state } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
+		expect(state.skills['daily-ledger']?.version).toBe('1.3.0');
+		expect(await readFile(path.join(globalSkillsDir, 'daily-ledger', 'scripts', 'report.js'), 'utf-8')).toBe('v2');
+		expect(await listTmp()).toEqual([]);
+	});
+
+	it('回滚清单写入失败 - 目录还原为当前版本且清单不变', async () => {
+		await prepareRollback('v1', 'v2');
+		const failing = makeInstaller(vi.fn(), {
+			writeState: async () => {
+				throw new Error('injected rollback state write failure');
+			},
+		});
+		await expect(failing.rollback('daily-ledger', [])).rejects.toMatchObject({ code: 'stateWriteFailed' });
+		const { state } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
+		expect(state.skills['daily-ledger']?.version).toBe('1.3.0');
+		expect(await readFile(path.join(globalSkillsDir, 'daily-ledger', 'scripts', 'report.js'), 'utf-8')).toBe('v2');
+		expect(await readFile(path.join(globalSkillsDir, '.store', 'prev', 'daily-ledger', 'scripts', 'report.js'), 'utf-8')).toBe(
+			'v1',
+		);
+		expect(await listTmp()).toEqual([]);
+	});
+});
+
+describe('卸载失败矩阵与临时目录', () => {
+	it('卸载 - 目录、prev、清单与信任输入同步清空 - tmp 无残留', async () => {
+		const v1 = makeTarball({
+			files: [{ path: 'package/scripts/report.js', data: 'v1' }],
+		});
+		await makeInstaller(makeRegistry(v1.integrity, v1.bytes)).install(
+			makeEntry(v1.integrity, { hasScripts: true }),
+			[],
+		);
+		const v2 = makeTarball({
+			version: '1.3.0',
+			files: [{ path: 'package/scripts/report.js', data: 'v2' }],
+			packageOverrides: { version: '1.3.0' },
+		});
+		const installer = makeInstaller(makeRegistry(v2.integrity, v2.bytes));
+		await installer.install(makeEntry(v2.integrity, { version: '1.3.0', hasScripts: true }), []);
+		expect(await pathAbsent(path.join(globalSkillsDir, '.store', 'prev', 'daily-ledger'))).toBe(false);
+
+		const result = await installer.uninstall('daily-ledger');
+		expect(result.scripts).toEqual(['scripts/report.js']);
+		expect(await pathAbsent(path.join(globalSkillsDir, 'daily-ledger'))).toBe(true);
+		expect(await pathAbsent(path.join(globalSkillsDir, '.store', 'prev', 'daily-ledger'))).toBe(true);
+		const { state } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
+		expect(state.skills).toEqual({});
+		expect(await listTmp()).toEqual([]);
+	});
+
+	it('卸载清单写入失败 - 目录已删、条目保留供清理', async () => {
+		const { bytes, integrity } = makeTarball();
+		await makeInstaller(makeRegistry(integrity, bytes)).install(makeEntry(integrity), []);
+		const failing = makeInstaller(vi.fn(), {
+			writeState: async () => {
+				throw new Error('injected uninstall state write failure');
+			},
+		});
+		await expect(failing.uninstall('daily-ledger')).rejects.toMatchObject({ code: 'stateWriteFailed' });
+		expect(await pathAbsent(path.join(globalSkillsDir, 'daily-ledger'))).toBe(true);
+		const { state } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
+		expect(state.skills['daily-ledger']?.version).toBe('1.2.0');
+	});
+});
+
+describe('§12.9 vault 同名覆盖', () => {
+	it('商店更新全局版本后 - vault 版仍是生效来源', async () => {
+		const v1 = makeTarball();
+		await makeInstaller(makeRegistry(v1.integrity, v1.bytes)).install(makeEntry(v1.integrity), []);
+		const vaultMd = ['---', 'name: daily-ledger', 'description: 库内版本', '---', '', '# vault', ''].join('\n');
+		const vaultPort: SkillPort = {
+			source: 'vault',
+			rootDir: path.join(dir, 'vault'),
+			listSkillFolders: async () => ['daily-ledger'],
+			readSkillManifest: async () => vaultMd,
+		};
+		const loader = new SkillLoader([new SkillFsAdapter('global', globalSkillsDir), vaultPort]);
+		const before = await loader.loadAll();
+		expect(before.skills.find((skill) => skill.manifest.name === 'daily-ledger')?.source).toBe('vault');
+
+		const v2 = makeTarball({ version: '1.3.0', packageOverrides: { version: '1.3.0' } });
+		await makeInstaller(makeRegistry(v2.integrity, v2.bytes)).install(
+			makeEntry(v2.integrity, { version: '1.3.0' }),
+			[],
+		);
+		const after = await loader.loadAll();
+		const effective = after.skills.find((skill) => skill.manifest.name === 'daily-ledger');
+		expect(effective?.source).toBe('vault');
+		expect(effective?.instructions).toBe('# vault');
 	});
 });
 

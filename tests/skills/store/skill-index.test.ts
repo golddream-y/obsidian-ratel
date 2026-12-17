@@ -199,4 +199,15 @@ describe('索引加载与缓存', () => {
 		await client.load(true);
 		expect(calls).toBe(2);
 	});
+
+	it('请求永不 resolve - 超时返回 timeout 而不是永久等待', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'ratel-index-'));
+		const client = new SkillIndexClient({
+			requestUrl: () => new Promise(() => {}),
+			cachePath: path.join(dir, 'cache.json'),
+			timeoutMs: 20,
+		});
+		const result = await client.load();
+		expect(result).toEqual({ index: null, source: 'none', error: 'timeout' });
+	});
 });

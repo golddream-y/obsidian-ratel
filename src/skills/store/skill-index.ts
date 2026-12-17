@@ -21,6 +21,9 @@ export const SKILL_INDEX_MAX_ENTRIES = 200;
 /** 内存缓存 TTL:10 分钟(spec §5.1/§14)。 */
 export const SKILL_INDEX_MEMORY_TTL_MS = 10 * 60 * 1000;
 
+/** 索引联网超时:30 秒 — 超时按可重试的失败处理,不让右栏永久 loading。 */
+export const SKILL_INDEX_TIMEOUT_MS = 30_000;
+
 /** 技能名正则,与 loader 保持一致。 */
 export const SKILL_NAME_PATTERN = /^[a-z][a-z0-9-]{0,63}$/;
 
@@ -91,7 +94,7 @@ export interface SkillIndexLoadResult {
 	/** 索引数据抓取时间(磁盘缓存回落时用于「缓存于 <日期>」)。 */
 	fetchedAt?: string;
 	/** source 为 none 时的失败原因。 */
-	error?: SkillIndexRejectCode | 'network' | 'cacheCorrupt';
+	error?: SkillIndexRejectCode | 'network' | 'timeout' | 'cacheCorrupt';
 }
 
 /** 最小 HTTP 响应契约 — 与 Obsidian `requestUrl` 的可用字段对齐,便于测试注入。 */
@@ -353,6 +356,8 @@ export class SkillIndexClient {
 		/** 数据来自网络还是磁盘缓存 — 内存命中时如实回传,避免把离线缓存标成联网。 */
 		source: 'network' | 'cache';
 	} | null = null;
+	/** 最近一次联网失败分类 — 无磁盘缓存时回传给界面区分超时。 */
+	private networkError: 'network' | 'timeout' = 'network';
 
 	constructor(
 		private readonly options: {
@@ -360,6 +365,7 @@ export class SkillIndexClient {
 			cachePath: string;
 			now?: () => Date;
 			ttlMs?: number;
+			timeoutMs?: number;
 			url?: string;
 		},
 	) {}
@@ -386,7 +392,7 @@ export class SkillIndexClient {
 		const cache = await this.loadFromDisk();
 		if (cache) return cache;
 
-		return { index: null, source: 'none', error: 'network' };
+		return { index: null, source: 'none', error: this.networkError };
 	}
 
 	/** 清空内存缓存(测试与语言切换之外无副作用)。 */
@@ -395,12 +401,16 @@ export class SkillIndexClient {
 	}
 
 	private async loadFromNetwork(now: Date): Promise<SkillIndexLoadResult | null> {
+		this.networkError = 'network';
 		try {
-			const response = await this.options.requestUrl({
-				url: this.options.url ?? SKILL_INDEX_URL,
-				method: 'GET',
-				throw: false,
-			});
+			const response = await withTimeout(
+				this.options.requestUrl({
+					url: this.options.url ?? SKILL_INDEX_URL,
+					method: 'GET',
+					throw: false,
+				}),
+				this.options.timeoutMs ?? SKILL_INDEX_TIMEOUT_MS,
+			);
 			if (response.status !== 200 || typeof response.text !== 'string') return null;
 			const parsed = parseSkillIndex(response.text);
 			if (!parsed.ok) return null;
@@ -408,7 +418,8 @@ export class SkillIndexClient {
 			this.memory = { index: parsed.index, fetchedAt, loadedAt: now.getTime(), source: 'network' };
 			await this.writeDiskCache({ fetchedAt, raw: response.text });
 			return { index: parsed.index, source: 'network', fetchedAt };
-		} catch {
+		} catch (err) {
+			if (err instanceof SkillIndexTimeoutError) this.networkError = 'timeout';
 			return null;
 		}
 	}
@@ -444,4 +455,33 @@ export class SkillIndexClient {
 			// 关键路径:缓存写失败不影响本次索引使用,下次联网重试即可。
 		}
 	}
+}
+
+/** 索引请求超时 — 与网络失败区分,界面可给「重试」而不是永久等待。 */
+class SkillIndexTimeoutError extends Error {
+	constructor() {
+		super('skill index request timeout');
+		this.name = 'SkillIndexTimeoutError';
+	}
+}
+
+/**
+ * 超时包装 — 超时后丢弃在途响应,调用方按 timeout 分类回落缓存/离线态。
+ *
+ * 关键路径:`requestUrl` 在 Obsidian 内没有 AbortSignal,只能竞速后忽略原 Promise。
+ */
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+	return new Promise<T>((resolve, reject) => {
+		const timer = window.setTimeout(() => reject(new SkillIndexTimeoutError()), timeoutMs);
+		promise.then(
+			(value) => {
+				window.clearTimeout(timer);
+				resolve(value);
+			},
+			(err: unknown) => {
+				window.clearTimeout(timer);
+				reject(err instanceof Error ? err : new Error(String(err)));
+			},
+		);
+	});
 }
