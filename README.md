@@ -71,7 +71,7 @@ Local embeddings need an initial download of the model and runtime assets. Open 
 
 - **Local storage:** indexes, chats, and memory stay on this machine. No telemetry. Embeddings are local by default; remote chat still receives the content needed for the task.
 - **Model calls:** chat and its context go to your configured chat endpoint. Remote embedding or reranking, if enabled, sends the relevant text to those endpoints.
-- **Optional connections:** local models and runtime assets are downloaded initially. Enabled MCP tools connect to their servers. Plugin installation and updates access the official catalog and the selected plugin's GitHub release.
+- **Optional connections:** local models and runtime assets are downloaded initially. Enabled MCP tools connect to their servers. Plugin installation and updates access the official catalog and the selected plugin's GitHub release. The skill store reads the published skill index from `raw.githubusercontent.com` and, only when you install or update a skill, fetches that package's metadata and tarball from `registry.npmjs.org`; there is no background refresh.
 - **Recorded changes:** plugin installation, updates, removal, and configuration changes keep change records and recovery backups. Ask Ratel to inspect the history and restore a specific change.
 - **Host access:** reading or importing outside files and running local commands are off by default. Enable access manually; tool permissions still apply. Danger mode skips confirmation. A tool set to Deny stays blocked.
 

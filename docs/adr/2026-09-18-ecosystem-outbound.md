@@ -42,8 +42,11 @@
 | `github.com` | `/{owner}/{repo}/releases/download/<version>/` 三件套(跟随 302) | 仅 `install_plugin` 且用户已确认 |
 | `objects.githubusercontent.com` | release 资源 CDN(下载 302 后的落点,不主动拼 URL) | 被动跟随 |
 | `community.obsidian.md` | 可选:同步 stats 的上游 CDN | 第一刀**不**作为主路径;主路径用 raw 上的 stats 文件 |
+| `registry.npmjs.org` | S-SKILL-STORE 技能商店:索引条目的 npm 元数据(`dist.integrity` / `dist.tarball`)与 tarball 下载 | 仅用户打开商店栏或点安装/更新时;无后台刷新 |
 
 **明确不做:** 默认路径**不**打 `api.github.com`。版本定位对齐官方算法(仓库 `manifest.json` 的 `version` + 同名 tag),**禁止**跟 `/releases/latest`(Calendar 会落到过期 beta)。不向用户要 GitHub PAT。
+
+**S-SKILL-STORE 补充:** 技能商店索引固定读取本仓库 `docs/skill-index.json`(raw 域名),只接受 `registry.npmjs.org` 上的固定版本 tarball;不跑 `npm install` 与生命周期脚本,不做自建签名。索引内存缓存 10 分钟,网络失败回落磁盘缓存并标注抓取日期,无缓存才判离线。该通道同样属「用户发起」:打开商店栏、点检查更新或安装/更新时才出站。
 
 ### 2. 触发时机(第三条网 ≠ 后台偷偷刷)
 
