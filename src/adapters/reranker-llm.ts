@@ -81,7 +81,11 @@ export class LlmReranker implements RerankerPort {
 
 		let output = '';
 		// 关键路径:流式收集,只取文本增量(与 query-rewriter 的收集写法一致)。
-		const stream = this.options.llm.chat({ messages, options: { maxTokens: 400 } });
+		const stream = this.options.llm.chat({
+			messages,
+			// 辅助短任务:重排只要序号,关掉 thinking。
+			options: { maxTokens: 400, thinking: 'disabled' },
+		});
 		for await (const delta of stream) {
 			if (delta.text) output += delta.text;
 		}

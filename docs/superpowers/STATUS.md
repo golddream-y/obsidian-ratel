@@ -19,6 +19,7 @@
 
 | ID | 文件 | 状态 | 创建日期 | 备注 |
 |---|---|---|---|---|
+| S-THINKING-DEFAULT | [2026-12-17-thinking-default-policy.md](specs/2026-12-17-thinking-default-policy.md) | Active | 2026-12-17 | thinking 默认策略：主循环默认 enabled、辅助短任务显式 disabled、已知不支持端点省略字段、未知端点 400 去掉字段重试一次并按 `apiBase|model` 记住；不加设置项 |
 | S-CHAT-PROFILE-DELETE | [2026-12-16-chat-profile-delete.md](specs/2026-12-16-chat-profile-delete.md) | Active | 2026-12-16 | 对话配置删除：列表行尾「⋯」菜单 + 详情页危险区两处入口、同一确认弹窗、删当前套自动切相邻、删除立即生效并回到列表（无撤销）、落盘失败回滚、密钥序号持久化高水位（`chatKeySerialHighWater`，不入 `update_app_config` 白名单）；**修订归档 CP-01「删除当前套需先切走」**，修订理由见 spec §5.1；桌面端形态，不做触屏 |
 | S-MULTI-SESSION-RUNTIME | [2026-12-06-multi-session-runtime-design.md](specs/2026-12-06-multi-session-runtime-design.md) | Active | 2026-12-06 | REQ-1-SESS-001 设计正文；5 项已裁定 + A 方案交互（后台数融进会话 chip、下拉分段；当前静默+后台 Notice 送达 12-06 追裁）；需求见 docs/prd/multi-session-runtime.md，架构见 proposals/2026-11-19-multi-session-runtime.md，交互参照 prototype v4.2 chat-ui-mockup.html；**待用户审阅正文后进 plan** |
 | S-ADAPTIVE-INDEX | [2026-11-02-adaptive-indexing.md](specs/2026-11-02-adaptive-indexing.md) | Active | 2026-11-02 | BUG-1-INDEX-PERF-001；[总体架构](../architecture/proposals/2026-11-02-index-runtime.md)与 spec 自审通过；2026-11-02 确定交付目标「索引期间 Obsidian 能正常使用」，M1 线程与可靠性、M2 自适应后置，验收分正确性/流畅度/效率三组；关联 P-ADAPTIVE-INDEX，**M1 代码已完成，宿主验收待执行** |

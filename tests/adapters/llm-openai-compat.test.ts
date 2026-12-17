@@ -283,8 +283,8 @@ describe('OpenAICompatLLM', () => {
 		expect(body.thinking).toEqual({ type: 'enabled' });
 	});
 
-	it('buildRequestBody - 未指定 thinking - 不下发该字段', () => {
-		const adapter = new OpenAICompatLLM({ apiBase: 'http://test', apiKey: 'sk-test', model: 'gpt-4o-mini' });
+	it('buildRequestBody - 已知不支持端点 - 不下发 thinking', () => {
+		const adapter = new OpenAICompatLLM({ apiBase: 'https://api.openai.com/v1', apiKey: 'sk-test', model: 'gpt-4o-mini' });
 		const req: ChatRequest = { messages: [{ role: 'user', content: 'hi' }] };
 		const body = (adapter as unknown as { buildRequestBody: (req: ChatRequest) => Record<string, unknown> }).buildRequestBody(req);
 		expect(body).not.toHaveProperty('thinking');

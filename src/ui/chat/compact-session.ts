@@ -89,7 +89,11 @@ export async function compactSession(
 		.join('\n');
 
 	const llmMessages = composeCompactMessages({ history: historyText }, overrides);
-	const summary = await collectStream(llm.chat({ messages: llmMessages, signal: opts?.signal }), opts?.signal);
+	// 辅助短任务:压缩需要短摘要,关掉 thinking。
+	const summary = await collectStream(
+		llm.chat({ messages: llmMessages, signal: opts?.signal, options: { thinking: 'disabled' } }),
+		opts?.signal,
+	);
 
 	if (!summary.trim()) {
 		throw new Error(tNow('error.compact.emptySummary'));

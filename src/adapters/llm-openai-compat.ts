@@ -17,6 +17,12 @@ import { sanitizeToolMessageOrder } from '../core/tool-message-align';
 import { tNow } from '../i18n';
 import { isLocalHost } from '../secrets/ratel-secrets';
 import { Utf8StreamBuffer } from '../utils/utf8-stream-buffer';
+import {
+	DEFAULT_MAIN_THINKING,
+	isThinkingFieldRejection,
+	markThinkingUnsupportedForSession,
+	shouldSendThinkingField,
+} from './thinking-policy';
 
 /**
  * DeepSeek 客户端配置。
@@ -146,7 +152,7 @@ export class OpenAICompatLLM implements LLMClient {
 	 * @throws 当 HTTP 状态非 2xx、响应体为空、或底层网络异常时抛出。
 	 */
 	async *chat(req: ChatRequest): AsyncIterable<ChatDelta> {
-		const body = this.buildRequestBody(req);
+		let body = this.buildRequestBody(req);
 		const url = new URL(`${this.config.apiBase}/chat/completions`);
 		const baseHeaders: Record<string, string> = {
 			'Content-Type': 'application/json',
@@ -161,12 +167,15 @@ export class OpenAICompatLLM implements LLMClient {
 		// 按协议选择 http 或 https 模块,Ollama 本地端点可能走 http。
 		let stream: NodeJS.ReadableStream;
 		let statusCode = 0;
-		try {
-			({ stream, statusCode } = await this.requestStream(url, {
+		// 关掉 thinking 后要重发同一个请求,把 body 序列化收进闭包。
+		const openStream = () =>
+			this.requestStream(url, {
 				method: 'POST',
 				headers,
 				body: JSON.stringify(body),
-			}, req.signal));
+			}, req.signal);
+		try {
+			({ stream, statusCode } = await openStream());
 		} catch (err) {
 			// 关键路径:用户主动取消导致的失败禁止降级 requestUrl — 降级会再发一个不可取消的请求
 			if (req.signal?.aborted) throw err;
@@ -178,8 +187,27 @@ export class OpenAICompatLLM implements LLMClient {
 
 		if (statusCode < 200 || statusCode >= 300) {
 			// 消费掉错误体以便连接干净关闭
-			const errText = await this.readAll(stream);
-			throw this.llmHttpError(statusCode, errText.slice(0, 200));
+			let errText = await this.readAll(stream);
+			const thinkingSent = 'thinking' in body;
+			if (thinkingSent && isThinkingFieldRejection(statusCode, errText)) {
+				// 关键路径:未知端点先按支持发,被 400 拒绝后去掉字段重试一次。
+				// 这一步发生在 yield 任何 delta 之前,不会重复已产出的内容或工具调用。
+				markThinkingUnsupportedForSession(this.config.apiBase, this.config.model);
+				body = this.buildRequestBody(req, { omitThinking: true });
+				try {
+					({ stream, statusCode } = await openStream());
+				} catch (err) {
+					if (req.signal?.aborted) throw err;
+					yield* this.chatViaRequestUrl(req);
+					return;
+				}
+				if (statusCode < 200 || statusCode >= 300) {
+					errText = await this.readAll(stream);
+					throw this.llmHttpError(statusCode, errText.slice(0, 200));
+				}
+			} else {
+				throw this.llmHttpError(statusCode, errText.slice(0, 200));
+			}
 		}
 
 		// 工具调用增量缓冲:key = tool_call.index,value = {id, name, arguments 字符串拼接}
@@ -440,20 +468,28 @@ export class OpenAICompatLLM implements LLMClient {
 	 * 当原生 https 模块因特殊环境(如某些代理配置)失败时作为兜底。
 	 */
 	private async *chatViaRequestUrl(req: ChatRequest): AsyncIterable<ChatDelta> {
-		const body = this.buildRequestBody(req);
-		const response = await requestUrl({
-			url: `${this.config.apiBase}/chat/completions`,
-			method: 'POST',
-			headers: this.requestHeaders({
-				'Content-Type': 'application/json',
-				'Authorization': `Bearer ${this.config.apiKey}`,
-			}),
-			body: JSON.stringify(body),
-			throw: false,
-		});
+		let body = this.buildRequestBody(req);
+		const send = () =>
+			requestUrl({
+				url: `${this.config.apiBase}/chat/completions`,
+				method: 'POST',
+				headers: this.requestHeaders({
+					'Content-Type': 'application/json',
+					'Authorization': `Bearer ${this.config.apiKey}`,
+				}),
+				body: JSON.stringify(body),
+				throw: false,
+			});
+		let response = await send();
+		if ('thinking' in body && isThinkingFieldRejection(response.status, response.text ?? '')) {
+			// 与主路径同一策略:去掉字段重试一次,并在本会话记住该端点不支持。
+			markThinkingUnsupportedForSession(this.config.apiBase, this.config.model);
+			body = this.buildRequestBody(req, { omitThinking: true });
+			response = await send();
+		}
 
 		if (response.status < 200 || response.status >= 300) {
-			throw this.llmHttpError(response.status, '');
+			throw this.llmHttpError(response.status, (response.text ?? '').slice(0, 200));
 		}
 
 		const text = response.text;
@@ -512,7 +548,10 @@ export class OpenAICompatLLM implements LLMClient {
 	 * @param req - 内部 `ChatRequest`。
 	 * @returns 序列化前的请求体对象。
 	 */
-	private buildRequestBody(req: ChatRequest): Record<string, unknown> {
+	private buildRequestBody(
+		req: ChatRequest,
+		overrides?: { omitThinking?: boolean },
+	): Record<string, unknown> {
 		const safeMessages = sanitizeToolMessageOrder(projectToolArgsFailures(req.messages));
 		const messages: Record<string, unknown>[] = safeMessages.map((m) => {
 			const msg: Record<string, unknown> = { role: m.role, content: m.content };
@@ -571,10 +610,16 @@ export class OpenAICompatLLM implements LLMClient {
 			if (req.options.temperature !== undefined) body.temperature = req.options.temperature;
 			if (req.options.topP !== undefined) body.top_p = req.options.topP;
 			if (req.options.maxTokens !== undefined) body.max_tokens = req.options.maxTokens;
-			// DeepSeek V4:thinking 默认 enabled,推理 token 计入 max_tokens;短任务需显式关闭
-			if (req.options.thinking !== undefined) {
-				body.thinking = { type: req.options.thinking };
-			}
+		}
+
+		// 策略:主循环默认 enabled;辅助短任务由调用方显式 disabled;
+		// 已知不支持或本会话被 400 拒绝过的端点直接省略字段(发 disabled 一样会被判未知参数)。
+		const thinking = req.options?.thinking ?? DEFAULT_MAIN_THINKING;
+		if (
+			!overrides?.omitThinking &&
+			shouldSendThinkingField(this.config.apiBase, this.config.model)
+		) {
+			body.thinking = { type: thinking };
 		}
 
 		if (req.tools && req.tools.length > 0) {
