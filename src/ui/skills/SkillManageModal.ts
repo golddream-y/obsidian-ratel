@@ -150,9 +150,12 @@ export class SkillManageModal extends Modal {
 		const orphanViews = this.storeViews.filter(
 			(view) => !this.plugin.skillRegistry.get(view.name),
 		);
+		const pending = this.plugin.builtinRetirement.retained;
 
 		container.createEl('h3', {
-			text: tNow('skillStore.installed.heading', { count: skills.length + orphanViews.length }),
+			text: tNow('skillStore.installed.heading', {
+				count: skills.length + orphanViews.length + pending.length,
+			}),
 		});
 		if (this.stateCorrupt) {
 			container.createEl('p', { cls: 'setting-item-description', text: tNow('skillStore.store.corrupt') });
@@ -169,6 +172,9 @@ export class SkillManageModal extends Modal {
 		}
 		for (const view of orphanViews) {
 			this.renderOrphanRow(container, view);
+		}
+		for (const item of pending) {
+			this.renderPendingRow(container, item);
 		}
 
 		new Setting(container).addButton((b) =>
@@ -383,6 +389,22 @@ export class SkillManageModal extends Modal {
 		}
 		row.addButton((b) =>
 			b.setButtonText(tNow('skillStore.action.cleanupEntry')).onClick(() => void this.cleanupEntry(view.name)),
+		);
+	}
+
+	/** 渲染「退役目录因本地改动/删除失败而待清理」的行。 */
+	private renderPendingRow(
+		container: HTMLElement,
+		item: { name: string; reason: 'modified' | 'deleteFailed'; dir: string },
+	): void {
+		const reason = item.reason === 'modified'
+			? tNow('skillStore.pending.reason.modified')
+			: tNow('skillStore.pending.reason.deleteFailed');
+		const row = new Setting(container)
+			.setName(item.name)
+			.setDesc(`${tNow('skillStore.badge.pendingCleanup')} · ${reason}`);
+		row.addButton((b) =>
+			b.setButtonText(tNow('skillStore.action.openDir')).onClick(() => this.openInSystem(item.dir)),
 		);
 	}
 

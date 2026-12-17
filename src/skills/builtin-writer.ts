@@ -24,15 +24,17 @@ import { devLogger } from '../logging/dev-logger';
  * @param builtinSkills - skill 目录名 → SKILL.md 原文(来自构建期内联清单)
  * @param appVersion - manifest.json 的 version,写进 frontmatter
  * @param profiles - skill 目录名 → 同目录配置文件名 → 原文。与 SKILL.md 一起落盘
+ * @param files - skill 目录名 → 技能根内相对路径 → 原文(references/ 等)。与 SKILL.md 一起落盘
  * @returns written=本次写出的目录名;skipped=已同版本跳过的
  * @example
- *   const { written, skipped } = syncBuiltinSkills(skillsDir, BUILTIN_SKILLS, APP_VERSION, BUILTIN_SKILL_PROFILES);
+ *   const { written, skipped } = syncBuiltinSkills(skillsDir, BUILTIN_SKILLS, APP_VERSION, BUILTIN_SKILL_PROFILES, BUILTIN_SKILL_FILES);
  */
 export function syncBuiltinSkills(
 	skillsDir: string,
 	builtinSkills: Record<string, string>,
 	appVersion: string,
 	profiles: Record<string, Record<string, string>> = {},
+	files: Record<string, Record<string, string>> = {},
 ): { written: string[]; skipped: string[] } {
 	const written: string[] = [];
 	const skipped: string[] = [];
@@ -60,6 +62,12 @@ export function syncBuiltinSkills(
 			writeProfileFiles(skillDir, profiles[name]);
 		} catch (err) {
 			devLogger.warn('skill', `内置 skill 配置写出失败: ${name}`, err);
+		}
+		// 关键路径(S-SKILL-STORE §8.4):references/ 等正文外文件同样幂等落盘,只补不删。
+		try {
+			writeSkillFiles(skillDir, files[name]);
+		} catch (err) {
+			devLogger.warn('skill', `内置 skill 资料写出失败: ${name}`, err);
 		}
 	}
 	return { written, skipped };
@@ -90,6 +98,32 @@ function writeProfileFiles(skillDir: string, files: Record<string, string> | und
  */
 function isProfileBasename(fileName: string): boolean {
 	return fileName.length > 0 && !fileName.includes('/') && !fileName.includes('\\') && !fileName.includes('..');
+}
+
+/**
+ * 写技能根内的相对路径文件(references/ 等),拒绝穿越。
+ *
+ * @param skillDir - 技能目录
+ * @param files - 相对路径 → 原文
+ */
+function writeSkillFiles(skillDir: string, files: Record<string, string> | undefined): void {
+	if (!files) return;
+	const root = path.resolve(skillDir);
+	for (const [rel, content] of Object.entries(files)) {
+		if (!isSafeRelativePath(rel)) continue;
+		const abs = path.resolve(root, rel);
+		// 关键路径:resolve 后仍必须在技能目录内,防 `a/../../b` 类拼凑。
+		if (abs !== root && !abs.startsWith(root + path.sep)) continue;
+		fs.mkdirSync(path.dirname(abs), { recursive: true });
+		if (fs.existsSync(abs) && fs.readFileSync(abs, 'utf-8') === content) continue;
+		fs.writeFileSync(abs, content);
+	}
+}
+
+/** 相对路径校验:非空、无反斜杠、无绝对路径、无 `..`/`.` 段。 */
+function isSafeRelativePath(rel: string): boolean {
+	if (rel.length === 0 || rel.includes('\\') || rel.includes('\0') || path.isAbsolute(rel)) return false;
+	return rel.split('/').every((segment) => segment.length > 0 && segment !== '.' && segment !== '..');
 }
 
 /**

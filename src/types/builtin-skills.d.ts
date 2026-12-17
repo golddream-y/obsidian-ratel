@@ -9,6 +9,8 @@ declare module '@ratel/builtin-skills-code' {
 	export const BUILTIN_SKILLS: Record<string, string>;
 	/** 内置 skill 自带的配置 — skill 目录名 → 文件名 → 原文 */
 	export const BUILTIN_SKILL_PROFILES: Record<string, Record<string, string>>;
+	/** 内置 skill 的正文外文件 — skill 目录名 → 技能根内相对路径 → 原文(如 references/) */
+	export const BUILTIN_SKILL_FILES: Record<string, Record<string, string>>;
 	/** 应用版本(manifest.json 的 version,启动落盘时注入 frontmatter) */
 	export const APP_VERSION: string;
 }

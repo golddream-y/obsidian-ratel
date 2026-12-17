@@ -10,5 +10,8 @@ export const BUILTIN_SKILLS: Record<string, string> = {};
 /** 测试默认不带内置配置文件 */
 export const BUILTIN_SKILL_PROFILES: Record<string, Record<string, string>> = {};
 
+/** 测试默认不带内置 references 等正文外文件 */
+export const BUILTIN_SKILL_FILES: Record<string, Record<string, string>> = {};
+
 /** 测试用占位版本号 */
 export const APP_VERSION = '0.0.0-test';
