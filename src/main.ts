@@ -7,7 +7,7 @@
 
 import { EMBEDDING_WORKER_CODE } from '@ratel/embedding-worker-code';
 import { GPU_EMBEDDING_WORKER_CODE } from '@ratel/gpu-embedding-worker-code';
-import { BUILTIN_SKILLS, BUILTIN_SKILL_PROFILES, APP_VERSION } from '@ratel/builtin-skills-code';
+import { BUILTIN_SKILLS, BUILTIN_SKILL_PROFILES, BUILTIN_SKILL_FILES, APP_VERSION } from '@ratel/builtin-skills-code';
 import { FileSystemAdapter, Notice, Plugin, TFile, apiVersion, requestUrl } from 'obsidian';
 import fs, { readdirSync } from 'node:fs';
 import path from 'node:path';
@@ -193,6 +193,9 @@ import { SkillLoader } from './skills/skill-loader';
 import { SkillRegistry } from './skills/skill-registry';
 import { SkillActivator } from './skills/skill-activator';
 import { syncBuiltinSkills } from './skills/builtin-writer';
+import { SkillIndexClient, type RequestUrlLike } from './skills/store/skill-index';
+import { SkillInstaller } from './skills/store/skill-installer';
+import { cleanupRetiredBuiltinSkills, type BuiltinRetirementResult } from './skills/builtin-retirement';
 import { SkillFsAdapter } from './adapters/skill-fs';
 import { SkillVaultAdapter } from './adapters/skill-vault';
 import { createActivateSkillTool } from './tools/activate-skill';
@@ -391,6 +394,11 @@ export default class RatelVaultPlugin extends Plugin {
 	private skillLoader!: SkillLoader;
 	// S-SKILL-UX:SkillManageModal 直接读写注册表(per-skill 开关),故公开。
 	skillRegistry!: SkillRegistry;
+	// S-SKILL-STORE:商店索引与安装器 — Modal 直接调用;索引缓存与安装事务都在模块内。
+	skillIndex!: SkillIndexClient;
+	skillInstaller!: SkillInstaller;
+	/** S-SKILL-STORE §8.4:退役清理结果 — Modal 读取「待清理」条目 */
+	builtinRetirement: BuiltinRetirementResult = { removed: [], retained: [] };
 	private skillActivator!: SkillActivator;
 	/** ADR-012:当前 ask 的 ContextManager,供 activate/deactivate 工具写 transcript */
 	private currentAskCtx: ContextManager | null = null;
@@ -557,10 +565,41 @@ export default class RatelVaultPlugin extends Plugin {
 		this.skillLoader = new SkillLoader([builtinPort, globalPort, vaultPort]);
 		this.skillRegistry = new SkillRegistry();
 		this.skillActivator = new SkillActivator(this.skillRegistry);
+		// 关键路径(S-SKILL-STORE):索引只经 requestUrl 出站,缓存落 pluginDir;安装只写 ~/.ratel/skills。
+		const storeRequestUrl: RequestUrlLike = async (options) => {
+			const response = await requestUrl({ url: options.url, method: options.method, throw: false });
+			return {
+				status: response.status,
+				text: response.text,
+				json: response.json,
+				arrayBuffer: response.arrayBuffer,
+			};
+		};
+		this.skillIndex = new SkillIndexClient({
+			requestUrl: storeRequestUrl,
+			cachePath: path.join(pluginDir, 'skill-index-cache.json'),
+		});
+		this.skillInstaller = new SkillInstaller({
+			globalSkillsDir,
+			appVersion: APP_VERSION,
+			requestUrl: storeRequestUrl,
+		});
 		// 关键路径:内置 skill 分发(ADR-006 三文件约束) — 构建期内联,启动时幂等落盘;
 		// 无条件执行,version 随应用版本,
 		// 升级自动重写;用户在 vault 源放同名 skill 可覆盖内置版(三源合并 vault > builtin)。
-		const builtinSync = syncBuiltinSkills(builtinSkillsDir, BUILTIN_SKILLS, APP_VERSION, BUILTIN_SKILL_PROFILES);
+		// 关键路径(S-SKILL-STORE §8.4):退役清理必须在 reloadSkills 之前,
+		// 且跳过仍在 BUILTIN_SKILLS 的名字 —— 重叠期不提前删除内置版。
+		this.builtinRetirement = await cleanupRetiredBuiltinSkills({
+			skillsDir: builtinSkillsDir,
+			currentBuiltinNames: Object.keys(BUILTIN_SKILLS),
+		});
+		const builtinSync = syncBuiltinSkills(
+			builtinSkillsDir,
+			BUILTIN_SKILLS,
+			APP_VERSION,
+			BUILTIN_SKILL_PROFILES,
+			BUILTIN_SKILL_FILES,
+		);
 		if (builtinSync.written.length > 0) {
 			devLogger.info('skill', `内置 skill 已更新: ${builtinSync.written.join(', ')}`);
 		}

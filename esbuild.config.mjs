@@ -170,6 +170,29 @@ function isBundledProfileName(fileName) {
 	return fileName.endsWith('.yaml') || fileName.endsWith('.yml') || fileName.endsWith('.json');
 }
 
+/**
+ * 收集技能 references/ 下的文本资料,键为技能根内相对路径。
+ *
+ * @param refsDir - 技能目录下的 references/
+ * @returns 相对路径 → 原文(不存在时为空对象)
+ */
+function collectReferenceFiles(refsDir, prefix = 'references') {
+	const result = {};
+	if (!existsSync(refsDir)) return result;
+	for (const entry of readdirSync(refsDir, { withFileTypes: true })) {
+		const abs = path.join(refsDir, entry.name);
+		const rel = `${prefix}/${entry.name}`;
+		if (entry.isDirectory()) {
+			Object.assign(result, collectReferenceFiles(abs, rel));
+			continue;
+		}
+		if (!entry.isFile()) continue;
+		if (!/\.(md|txt)$/i.test(entry.name)) continue;
+		result[rel] = readFileSync(abs, 'utf-8');
+	}
+	return result;
+}
+
 function inlineBuiltinSkillsPlugin() {
 	return {
 		name: 'inline-builtin-skills',
@@ -181,6 +204,7 @@ function inlineBuiltinSkillsPlugin() {
 			build.onLoad({ filter: /.*/, namespace: 'ratel-builtin-skills' }, () => {
 				const skills = {};
 				const profiles = {};
+				const files = {};
 				if (existsSync(BUILTIN_SKILLS_DIR)) {
 					for (const entry of readdirSync(BUILTIN_SKILLS_DIR, { withFileTypes: true })) {
 						if (!entry.isDirectory()) continue;
@@ -195,6 +219,10 @@ function inlineBuiltinSkillsPlugin() {
 							bundled[fileName] = readFileSync(path.join(skillDir, fileName), 'utf-8');
 						}
 						if (Object.keys(bundled).length > 0) profiles[entry.name] = bundled;
+						// 关键路径(S-SKILL-STORE §8.4):references/ 随内置技能落盘,
+						// 否则正文拆分后的模板在离线内置版里读不到。
+						const refs = collectReferenceFiles(path.join(skillDir, 'references'));
+						if (Object.keys(refs).length > 0) files[entry.name] = refs;
 					}
 				}
 				const manifest = JSON.parse(readFileSync(path.resolve(__dirname, 'manifest.json'), 'utf-8'));
@@ -202,6 +230,7 @@ function inlineBuiltinSkillsPlugin() {
 					contents:
 						`export const BUILTIN_SKILLS = ${JSON.stringify(skills)};\n` +
 						`export const BUILTIN_SKILL_PROFILES = ${JSON.stringify(profiles)};\n` +
+						`export const BUILTIN_SKILL_FILES = ${JSON.stringify(files)};\n` +
 						`export const APP_VERSION = ${JSON.stringify(manifest.version)};\n`,
 					loader: 'js',
 				};

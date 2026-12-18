@@ -1,0 +1,174 @@
+/**
+ * @file scripts/validate-skill-index.mjs
+ * @description 技能索引 CI 校验 — 结构、npm 固定版本、integrity、tarball 内容与日记包契约(spec §11.3)
+ *
+ * 关键路径:解包/白名单/内容校验必须复用插件运行时同一套 TS 模块,
+ * 因此先用 esbuild 把 src/skills/store 的共享入口打包到临时文件再动态 import,
+ * 禁止在这里复制第二套实现。
+ */
+
+import { createHash } from 'node:crypto';
+import { readFile, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+
+const REPO_ROOT = process.cwd();
+const INDEX_PATH = path.join(REPO_ROOT, 'docs/skill-index.json');
+const MAX_INDEX_BYTES = 512 * 1024;
+const MAX_TARBALL_BYTES = 5 * 1024 * 1024;
+const MAX_INSTRUCTIONS_BYTES = 8192;
+const REGISTRY_HOST = 'registry.npmjs.org';
+const DIARY_SKILLS = ['install-diary-plugins', 'diary-month-ledger'];
+
+const failures = [];
+
+/** 记录失败并继续收集其余问题。 */
+function fail(scope, message) {
+	failures.push(`${scope}: ${message}`);
+}
+
+/** 现场打包共享校验模块。 */
+async function loadSharedModule() {
+	const outDir = await mkdtemp(path.join(tmpdir(), 'ratel-skill-index-'));
+	const outfile = path.join(outDir, 'shared.cjs');
+	await build({
+		entryPoints: [path.join(REPO_ROOT, 'scripts/skill-index-entry.ts')],
+		bundle: true,
+		platform: 'node',
+		// 关键路径:gray-matter 是 CJS 且含动态 require('fs'),打成 CJS 才能被 Node 直接加载。
+		format: 'cjs',
+		outfile,
+		logLevel: 'silent',
+	});
+	const require = createRequire(pathToFileURL(outfile));
+	const module = require(outfile);
+	return { module, cleanup: () => rm(outDir, { recursive: true, force: true }) };
+}
+
+/** 带超时的 fetch。 */
+async function fetchWithTimeout(url, options = {}) {
+	return fetch(url, { ...options, signal: AbortSignal.timeout(20_000) });
+}
+
+/** 读取 registry 元数据中固定版本的 dist。 */
+async function readRegistryDist(entry) {
+	const url = `https://${REGISTRY_HOST}/${encodeURIComponent(entry.package)}`;
+	const response = await fetchWithTimeout(url, { headers: { 'user-agent': 'ratel-skill-index-validator' } });
+	if (!response.ok) throw new Error(`registry HTTP ${response.status}`);
+	const meta = await response.json();
+	const versionMeta = meta?.versions?.[entry.version];
+	if (!versionMeta) throw new Error(`npm 上不存在 ${entry.version}`);
+	const dist = versionMeta.dist;
+	if (!dist || typeof dist !== 'object') throw new Error('缺少 dist');
+	return dist;
+}
+
+/** 主流程。 */
+async function main() {
+	const raw = await readFile(INDEX_PATH, 'utf-8');
+	if (Buffer.byteLength(raw, 'utf-8') > MAX_INDEX_BYTES) fail('index', '文件超过 512 KiB');
+
+	const { module, cleanup } = await loadSharedModule();
+	try {
+		// 1/2/3. 结构、字段、schema、条目数、peers(与运行时解析同一实现)
+		const parsed = module.parseSkillIndex(raw);
+		if (!parsed.ok) {
+			fail('index', `解析失败: ${parsed.code}${parsed.detail ? ` (${parsed.detail})` : ''}`);
+			return;
+		}
+		const entries = parsed.index.skills;
+		if (entries.length === 0) {
+			console.log('索引为空:仅做结构与共享模块校验(官方包发布后需补登记)。');
+			return;
+		}
+
+		// 8. 同一 package 不得被两个 name 引用
+		const packages = new Set();
+		for (const entry of entries) {
+			if (packages.has(entry.package)) fail(entry.name, `package ${entry.package} 被重复引用`);
+			packages.add(entry.package);
+			if (!entry.license) fail(entry.name, 'license 为空');
+			if (!entry.repo) fail(entry.name, 'repo 为空');
+		}
+
+		// 9. 日记两件成对、同为 official、版本 1.0.0
+		const presentDiary = DIARY_SKILLS.filter((name) => entries.some((entry) => entry.name === name));
+		if (presentDiary.length === 1) {
+			fail('index', `日记两件必须成对出现,当前只有 ${presentDiary[0]}`);
+		}
+
+		for (const entry of entries) {
+			try {
+				// 4. npm 固定版本、integrity、tarball host
+				const dist = await readRegistryDist(entry);
+				if (dist.integrity !== entry.integrity) {
+					fail(entry.name, `integrity 与 dist.integrity 不一致`);
+					continue;
+				}
+				const tarballUrl = new URL(dist.tarball);
+				if (tarballUrl.protocol !== 'https:' || tarballUrl.hostname !== REGISTRY_HOST) {
+					fail(entry.name, `tarball host 非 ${REGISTRY_HOST}`);
+					continue;
+				}
+
+				// 5/6. 下载并与运行时同一套解包/白名单/内容校验
+				const response = await fetchWithTimeout(tarballUrl.toString());
+				if (!response.ok) {
+					fail(entry.name, `tarball HTTP ${response.status}`);
+					continue;
+				}
+				const bytes = Buffer.from(await response.arrayBuffer());
+				if (bytes.byteLength > MAX_TARBALL_BYTES) {
+					fail(entry.name, 'tarball 超过 5 MiB');
+					continue;
+				}
+				const actual = `sha512-${createHash('sha512').update(bytes).digest('base64')}`;
+				if (actual !== entry.integrity) {
+					fail(entry.name, 'tarball sha512 与 integrity 不一致');
+					continue;
+				}
+				const extracted = module.extractAndValidateSkillPackage(bytes, entry);
+				const skillMd = extracted.files.get('SKILL.md') ?? new Uint8Array();
+				if (skillMd.byteLength > MAX_INSTRUCTIONS_BYTES) {
+					fail(entry.name, `SKILL.md 超过 ${MAX_INSTRUCTIONS_BYTES} 字节`);
+				}
+
+				// 7. repo 可访问且公开
+				if (entry.repo) {
+					const repoResponse = await fetchWithTimeout(entry.repo, { method: 'HEAD' });
+					if (repoResponse.status >= 400) fail(entry.name, `repo 不可访问: ${repoResponse.status}`);
+				}
+
+				// 10. 日记包约束
+				if (DIARY_SKILLS.includes(entry.name)) {
+					if (entry.channel !== 'official') fail(entry.name, '日记包必须为 official');
+					if (entry.version !== '1.0.0') fail(entry.name, '日记包版本必须为 1.0.0');
+					if (entry.name === 'install-diary-plugins') {
+						for (const rel of ['references/daily-note-template.md', 'references/month-note-template.md']) {
+							if (!extracted.files.has(rel)) fail(entry.name, `缺少 ${rel}`);
+						}
+					}
+				}
+			} catch (err) {
+				fail(entry.name, err instanceof Error ? err.message : String(err));
+			}
+		}
+	} finally {
+		await cleanup();
+	}
+}
+
+try {
+	await main();
+} catch (err) {
+	fail('index', err instanceof Error ? err.message : String(err));
+}
+
+if (failures.length > 0) {
+	for (const message of failures) console.error(`::error::${message}`);
+	process.exit(1);
+}
+console.log('skill index validation passed');

@@ -330,8 +330,41 @@
 
 /* S-SKILL-UX:技能管理 Modal 同款加宽;技能行含 开关/编辑/删除 + 全文展开 */
 .modal.ratel-skill-manage-modal {
-	width: min(90vw, 760px);
-	max-width: min(90vw, 760px);
+	width: min(92vw, 980px);
+	max-width: min(92vw, 980px);
+}
+
+/* S-SKILL-STORE:已安装 / 商店两栏;窄屏纵向堆叠 */
+.ratel-skill-store-grid {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+	gap: 20px;
+}
+
+.ratel-skill-store-col {
+	min-width: 0;
+}
+
+@media (max-width: 720px) {
+	.ratel-skill-store-grid {
+		grid-template-columns: 1fr;
+	}
+}
+
+.ratel-skill-store-script-list {
+	margin: 0 0 12px 12px;
+}
+
+.ratel-skill-store-script-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	font-size: var(--font-ui-small);
+}
+
+.ratel-skill-store-error {
+	color: var(--text-error);
+	font-size: var(--font-ui-small);
 }
 
 /* 查看全文:SKILL.md 正文限高滚动,长技能不撑爆弹窗 */
