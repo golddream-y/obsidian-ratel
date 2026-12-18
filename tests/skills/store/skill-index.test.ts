@@ -163,6 +163,33 @@ describe('索引加载与缓存', () => {
 		expect(result).toEqual({ index: null, source: 'none', error: 'network' });
 	});
 
+	it('索引地址 404 - 返回 notFound 而非网络不可达', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'ratel-index-'));
+		const client = new SkillIndexClient({
+			requestUrl: async () => ({ status: 404, text: 'Not Found' }),
+			cachePath: path.join(dir, 'missing.json'),
+		});
+		const result: SkillIndexLoadResult = await client.load();
+		expect(result).toEqual({ index: null, source: 'none', error: 'notFound' });
+	});
+
+	it('索引地址 404 但有磁盘缓存 - 回落缓存不报错', async () => {
+		dir = await mkdtemp(path.join(tmpdir(), 'ratel-index-'));
+		const cachePath = path.join(dir, 'skill-index-cache.json');
+		await writeFile(
+			cachePath,
+			JSON.stringify({ fetchedAt: '2026-12-01T00:00:00.000Z', raw: rawIndex() }),
+			'utf-8',
+		);
+		const client = new SkillIndexClient({
+			requestUrl: async () => ({ status: 404, text: 'Not Found' }),
+			cachePath,
+		});
+		const result = await client.load();
+		expect(result.source).toBe('cache');
+		expect(result.index?.schemaVersion).toBe(1);
+	});
+
 	it('网络返回非法索引 - 不写缓存且回落旧缓存', async () => {
 		dir = await mkdtemp(path.join(tmpdir(), 'ratel-index-'));
 		const cachePath = path.join(dir, 'skill-index-cache.json');
