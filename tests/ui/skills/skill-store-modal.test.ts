@@ -1,6 +1,6 @@
 /**
  * @file tests/ui/skills/skill-store-modal.test.ts
- * @description 技能商店单列 Tab Modal 回归 — 二次确认重置、忙态互斥、离线态与确认弹窗(S-SKILL-STORE §10)
+ * @description 技能商店 v2 Modal 回归 — 行点击详情、⋯ 菜单、离线紧凑卡与事务边界(S-SKILL-STORE §10)
  * @module tests/ui/skills/skill-store-modal
  */
 
@@ -12,9 +12,16 @@ import { describe, expect, it, vi } from 'vitest';
 const ui = vi.hoisted(() => ({
 	modals: [] as FakeModal[],
 	buttons: [] as FakeButton[],
-	toggles: [] as { value: boolean }[],
+	toggles: [] as { value: boolean; toggleEl: FakeEl }[],
 	rows: [] as { name: string; desc: string }[],
 }));
+
+/** 最小事件对象(只覆盖被测代码用到的字段)。 */
+interface FakeEvent {
+	key?: string;
+	stopPropagation: () => void;
+	preventDefault: () => void;
+}
 
 interface FakeModal {
 	contentEl: FakeEl;
@@ -32,12 +39,26 @@ interface FakeEl {
 	className: string;
 	children: FakeEl[];
 	attrs: Record<string, string>;
-	onclick: (() => void) | null;
+	onclick: ((event?: FakeEvent) => void) | null;
+	onkeydown: ((event: FakeEvent) => void) | null;
+	tabIndex: number;
+	scrollTop: number;
+	onscroll: (() => void) | null;
+	ownerDocument?: { getElementById: (id: string) => { focus: () => void } | null };
+	classList: {
+		add: (cls: string) => void;
+		remove: (cls: string) => void;
+		toggle: (cls: string, force?: boolean) => void;
+		contains: (cls: string) => boolean;
+	};
 	empty(): void;
 	addClass(cls: string): void;
+	removeClass(cls: string): void;
 	setText(text: string): void;
 	setAttribute(name: string, value: string): void;
 	getAttribute(name: string): string | null;
+	addEventListener(type: string, handler: (event: FakeEvent) => void): void;
+	dispatch(type: string, event?: FakeEvent): void;
 	createEl(tag: string, options?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeEl;
 	createDiv(options?: { cls?: string; text?: string }): FakeEl;
 	createSpan(options?: { cls?: string; text?: string }): FakeEl;
@@ -46,6 +67,7 @@ interface FakeEl {
 interface FakeButton {
 	text: string;
 	disabled: boolean;
+	buttonEl: FakeEl;
 	click(): Promise<void>;
 }
 
@@ -56,7 +78,24 @@ vi.mock('obsidian', () => {
 		className = '';
 		children: FakeEl[] = [];
 		attrs: Record<string, string> = {};
-		onclick: (() => void) | null = null;
+		onclick: ((event?: FakeEvent) => void) | null = null;
+		onkeydown: ((event: FakeEvent) => void) | null = null;
+		tabIndex = 0;
+		scrollTop = 0;
+		onscroll: (() => void) | null = null;
+		ownerDocument?: { getElementById: (id: string) => { focus: () => void } | null };
+		private listeners: Record<string, Array<(event: FakeEvent) => void>> = {};
+		classList = {
+			add: (cls: string): void => this.addClass(cls),
+			remove: (cls: string): void => this.removeClass(cls),
+			toggle: (cls: string, force?: boolean): void => {
+				const has = this.hasClass(cls);
+				const next = force === undefined ? !has : force;
+				if (next) this.addClass(cls);
+				else this.removeClass(cls);
+			},
+			contains: (cls: string): boolean => this.hasClass(cls),
+		};
 		constructor(tag = 'div') {
 			this.tag = tag;
 		}
@@ -66,7 +105,16 @@ vi.mock('obsidian', () => {
 			this.attrs = {};
 		}
 		addClass(cls: string): void {
-			this.className = `${this.className} ${cls}`.trim();
+			if (!this.hasClass(cls)) this.className = `${this.className} ${cls}`.trim();
+		}
+		removeClass(cls: string): void {
+			this.className = this.className
+				.split(/\s+/)
+				.filter((item) => item && item !== cls)
+				.join(' ');
+		}
+		private hasClass(cls: string): boolean {
+			return this.className.split(/\s+/).includes(cls);
 		}
 		setText(text: string): void {
 			this.textContent = text;
@@ -76,6 +124,14 @@ vi.mock('obsidian', () => {
 		}
 		getAttribute(name: string): string | null {
 			return this.attrs[name] ?? null;
+		}
+		addEventListener(type: string, handler: (event: FakeEvent) => void): void {
+			(this.listeners[type] ??= []).push(handler);
+		}
+		dispatch(type: string, event?: FakeEvent): void {
+			for (const handler of this.listeners[type] ?? []) {
+				handler(event ?? { stopPropagation: () => {}, preventDefault: () => {} });
+			}
 		}
 		createEl(
 			tag: string,
@@ -99,13 +155,14 @@ vi.mock('obsidian', () => {
 	class Button {
 		text = '';
 		disabled = false;
-		buttonEl = { addClass: (_cls: string): void => {} };
+		buttonEl = new El('button');
 		private handler: (() => unknown) | null = null;
 		constructor() {
 			ui.buttons.push(this);
 		}
 		setButtonText(text: string): this {
 			this.text = text;
+			this.buttonEl.setText(text);
 			return this;
 		}
 		setDisabled(value = true): this {
@@ -113,12 +170,15 @@ vi.mock('obsidian', () => {
 			return this;
 		}
 		setDestructive(): this {
+			this.buttonEl.addClass('is-danger');
 			return this;
 		}
 		setCta(): this {
+			this.buttonEl.addClass('mod-cta');
 			return this;
 		}
-		setClass(_cls: string): this {
+		setClass(cls: string): this {
+			this.buttonEl.addClass(cls);
 			return this;
 		}
 		onClick(handler: () => unknown): this {
@@ -132,6 +192,8 @@ vi.mock('obsidian', () => {
 
 	class Toggle {
 		value = false;
+		toggleEl = new El('div');
+		private handler: ((value: boolean) => unknown) | null = null;
 		constructor() {
 			ui.toggles.push(this);
 		}
@@ -139,7 +201,11 @@ vi.mock('obsidian', () => {
 			this.value = value;
 			return this;
 		}
-		onChange(_handler: (value: boolean) => unknown): this {
+		setDisabled(_value = true): this {
+			return this;
+		}
+		onChange(handler: (value: boolean) => unknown): this {
+			this.handler = handler;
 			return this;
 		}
 	}
@@ -216,6 +282,14 @@ function flush(): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
+/** 等待详情文件清单回填(避免并行跑全量时的宏任务抖动)。 */
+async function waitForDetailFiles(modal: SkillManageModal, name: string): Promise<void> {
+	for (let attempt = 0; attempt < 20; attempt += 1) {
+		if ((modal as unknown as { detailFilesFor: string | null }).detailFilesFor === name) return;
+		await flush();
+	}
+}
+
 /** 递归收集元素文本。 */
 function collectText(el: FakeEl): string[] {
 	const out = [el.textContent];
@@ -230,7 +304,7 @@ function findAllByClass(el: FakeEl, cls: string): FakeEl[] {
 	return out;
 }
 
-/** 在元素树中找按钮并点击。 */
+/** 在元素树中找按钮并点击(确认弹窗等原生按钮)。 */
 async function clickByText(el: FakeEl, text: string): Promise<boolean> {
 	if (el.tag === 'button' && el.textContent === text) {
 		el.onclick?.();
@@ -240,6 +314,11 @@ async function clickByText(el: FakeEl, text: string): Promise<boolean> {
 		if (await clickByText(child, text)) return true;
 	}
 	return false;
+}
+
+/** 在 ButtonComponent 记录里按文案找按钮。 */
+function findButton(text: string): FakeButton | undefined {
+	return ui.buttons.find((button) => button.text === text);
 }
 
 /** 构造假的插件依赖。 */
@@ -273,7 +352,12 @@ function makePlugin(skills: Skill[]) {
 			removed: [] as string[],
 			retained: [] as { name: string; reason: 'modified' | 'deleteFailed'; dir: string }[],
 		},
-		vault: { trashFolder: vi.fn(async () => {}) },
+		vault: {
+			trashFolder: vi.fn(async () => {}),
+			readFile: vi.fn(async () => ''),
+			stat: vi.fn(() => null),
+			listFiles: vi.fn(async () => ({ files: [] as string[], folders: [] as string[] })),
+		},
 		reloadSkills: vi.fn(async () => 0),
 		saveSettings: vi.fn(async () => {}),
 	};
@@ -297,6 +381,13 @@ const VAULT_SKILL: Skill = {
 	source: 'vault',
 	instructions: '正文',
 	dir: '.ratel/skills/my-skill',
+} as Skill;
+
+const BUILTIN_SKILL: Skill = {
+	manifest: { name: 'ratel-config', version: '1.6.0', description: '内置配置技能' },
+	source: 'builtin',
+	instructions: '# 何时使用\n\n- 第一条\n- 第二条',
+	dir: '/plugin/skills/ratel-config',
 } as Skill;
 
 /** 已安装商店技能视图。 */
@@ -330,21 +421,37 @@ function makeView(name = 'daily-ledger') {
 	};
 }
 
+/** 索引条目。 */
+function makeEntry(name = 'daily-ledger', version = '1.2.0') {
+	return {
+		name,
+		channel: 'official' as const,
+		status: 'active' as const,
+		description: '每日台账',
+		package: '@acme/ratel-skill-daily-ledger',
+		version,
+		integrity: 'sha512-x',
+		minAppVersion: '1.6.0',
+		hasScripts: false,
+	};
+}
+
 describe('技能管理 Modal 交互回归', () => {
-	it('删除二次确认 - 重新渲染后重置 - 不会一次点击就删除', async () => {
+	it('删除二次确认 - ⋯ 菜单两击 - 整栏重建后重置', async () => {
 		ui.buttons.length = 0;
 		const plugin = makePlugin([VAULT_SKILL]);
 		const modal = openModal(plugin);
 
-		let deleteButton = ui.buttons.find((button) => button.text === '删除');
+		let deleteButton = findButton('删除');
 		expect(deleteButton).toBeTruthy();
 		await deleteButton?.click();
+		expect((modal as unknown as { confirmDeleteName: string | null }).confirmDeleteName).toBe('my-skill');
 		expect(plugin.vault.trashFolder).not.toHaveBeenCalled();
 
 		// 模拟商店加载/操作触发的整栏重建:确认态必须失效。
 		ui.buttons.length = 0;
 		(modal as unknown as { renderBody: () => void }).renderBody();
-		deleteButton = ui.buttons.find((button) => button.text === '删除');
+		deleteButton = findButton('删除');
 		expect(deleteButton).toBeTruthy();
 		await deleteButton?.click();
 		expect(plugin.vault.trashFolder).not.toHaveBeenCalled();
@@ -356,12 +463,13 @@ describe('技能管理 Modal 交互回归', () => {
 			}),
 		);
 		(modal as unknown as { globalError: unknown }).globalError = new Error('stale global error');
-		const deleting = deleteButton!.click();
+		await deleteButton!.click();
 		await flush();
 		expect((modal as unknown as { busyName: string | null }).busyName).toBe('my-skill');
 		expect((modal as unknown as { globalError: unknown }).globalError).toBeNull();
 		release();
-		await deleting;
+		await flush();
+		await flush();
 		expect((modal as unknown as { busyName: string | null }).busyName).toBeNull();
 		expect(plugin.vault.trashFolder).toHaveBeenCalledTimes(1);
 	});
@@ -370,33 +478,7 @@ describe('技能管理 Modal 交互回归', () => {
 		ui.buttons.length = 0;
 		const plugin = makePlugin([]);
 		const modal = openModal(plugin);
-		const view = {
-			name: 'daily-ledger',
-			record: {
-				package: 'demo',
-				channel: 'official',
-				version: '1.0.0',
-				integrity: 'sha512-x',
-				installedAt: '2026-12-10T08:00:00Z',
-				updatedAt: '2026-12-17T02:10:00Z',
-				treeHash: 'sha256:t',
-				files: {},
-				scripts: {},
-				previous: {
-					version: '0.9.0',
-					integrity: 'sha512-y',
-					treeHash: 'sha256:u',
-					files: {},
-					savedAt: '2026-12-10T08:00:00Z',
-				},
-			},
-			dirExists: true,
-			drift: false,
-			changed: [],
-			dir: '/tmp/daily-ledger',
-			canRollback: true,
-			update: undefined,
-		};
+		const view = makeView();
 		(modal as unknown as { busyName: string | null }).busyName = 'other';
 		const modalCount = ui.modals.length;
 
@@ -473,17 +555,7 @@ describe('技能管理 Modal 交互回归', () => {
 		plugin.skillInstaller.install.mockRejectedValue(new Error('injected install failure'));
 		const modal = openModal(plugin);
 		(modal as unknown as { globalError: unknown }).globalError = new Error('stale global error');
-		const entry = {
-			name: 'daily-ledger',
-			channel: 'official',
-			status: 'active',
-			description: '每日台账',
-			package: '@acme/ratel-skill-daily-ledger',
-			version: '1.2.0',
-			integrity: 'sha512-x',
-			minAppVersion: '1.6.0',
-			hasScripts: false,
-		};
+		const entry = makeEntry();
 
 		const action = (modal as unknown as { installEntry: (e: unknown) => Promise<void> }).installEntry(entry);
 		const confirm = ui.modals[ui.modals.length - 1]!;
@@ -588,7 +660,7 @@ describe('技能管理 Modal 交互回归', () => {
 		ui.buttons.length = 0;
 		(modal as unknown as { renderBody: () => void }).renderBody();
 
-		const deleteBtn = ui.buttons.find((button) => button.text === '删除');
+		const deleteBtn = findButton('删除');
 		expect(deleteBtn?.disabled).toBe(true);
 		await deleteBtn?.click();
 
@@ -596,9 +668,9 @@ describe('技能管理 Modal 交互回归', () => {
 		expect((modal as unknown as { confirmDeleteName: string | null }).confirmDeleteName).toBeNull();
 	});
 
-	it('离线态 - 默认已安装可用 - 商店 Tab 失败提示与重试', async () => {
+	it('离线态 - 紧凑卡说明已安装仍可用 - 重试与去已安装', async () => {
 		ui.buttons.length = 0;
-		const plugin = makePlugin([VAULT_SKILL]);
+		const plugin = makePlugin([VAULT_SKILL, BUILTIN_SKILL]);
 		plugin.skillIndex.load.mockResolvedValue({ index: null, source: 'none', error: 'network' } as never);
 		const modal = new SkillManageModal({} as never, plugin as never);
 		modal.open();
@@ -606,15 +678,15 @@ describe('技能管理 Modal 交互回归', () => {
 		await flush();
 
 		expect(plugin.skillIndex.load).toHaveBeenCalled();
-		// 默认「已安装」:左栏技能仍可查看全文。
-		const installedTexts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
-		expect(installedTexts).toContain('查看全文');
-
 		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
 		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
 		expect(texts.some((text) => text.includes('网络不可达'))).toBe(true);
-		expect(ui.buttons.some((button) => button.text === '重试加载商店')).toBe(true);
-		expect(ui.buttons.some((button) => button.text === '看已安装')).toBe(true);
+		expect(texts.some((text) => text.includes('已安装技能仍可正常启停'))).toBe(true);
+		// 离线态不再重复内置长列表。
+		expect(texts).not.toContain('ratel-config');
+		expect(texts).not.toContain('内置兜底');
+		expect(findButton('重试')).toBeTruthy();
+		expect(findButton('看已安装')).toBeTruthy();
 	});
 
 	it('索引 404 - 商店标未发布 - 与网络不可达区分', async () => {
@@ -644,7 +716,7 @@ describe('技能管理 Modal 交互回归', () => {
 		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
 		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
 		expect(texts.some((text) => text.includes('读取技能索引超时'))).toBe(true);
-		expect(ui.buttons.some((button) => button.text === '重试加载商店')).toBe(true);
+		expect(findButton('重试')).toBeTruthy();
 	});
 
 	it('默认已安装 - Tab 计数只算生效技能 - 孤儿与待清理单独分区', () => {
@@ -671,7 +743,7 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(texts).toContain('待清理');
 	});
 
-	it('行卡片 - 名称/描述/元信息三行 - 查看全文在元信息内', () => {
+	it('行卡片 - 名称/描述/元信息三层 - 不再有查看全文', () => {
 		ui.buttons.length = 0;
 		const skill = {
 			...VAULT_SKILL,
@@ -688,23 +760,14 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(findAllByClass(contentEl, 'ratel-skill-desc')[0]?.textContent).toBe('演示描述');
 		const meta = findAllByClass(contentEl, 'ratel-skill-meta')[0];
 		expect(meta).toBeTruthy();
-		expect(collectText(meta!)).toContain('激活：仅手动');
-		expect(collectText(meta!)).toContain('查看全文');
+		expect(collectText(meta!)).toContain('仅手动');
+		expect(collectText(meta!)).toContain('使用 0 次');
+		expect(collectText(contentEl)).not.toContain('查看全文');
 	});
 
 	it('测试版 - 商店行标测试版 - 安装确认标测试版', async () => {
 		ui.buttons.length = 0;
-		const betaEntry = {
-			name: 'diary-month-ledger',
-			channel: 'official' as const,
-			status: 'active' as const,
-			description: '日记台账',
-			package: '@ratel-works/obsidian-skill-diary-month-ledger',
-			version: '1.0.0-beta.1',
-			integrity: 'sha512-x',
-			minAppVersion: '1.6.0',
-			hasScripts: false,
-		};
+		const betaEntry = { ...makeEntry('diary-month-ledger', '1.0.0-beta.1') };
 		const plugin = makePlugin([]);
 		const modal = new SkillManageModal({} as never, plugin as never);
 		(modal as unknown as { storeLoaded: boolean }).storeLoaded = true;
@@ -735,19 +798,7 @@ describe('技能管理 Modal 交互回归', () => {
 			index: {
 				schemaVersion: 1,
 				updatedAt: '2026-12-17T00:00:00Z',
-				skills: [
-					{
-						name: 'daily-ledger',
-						channel: 'official',
-						status: 'active',
-						description: '每日台账',
-						package: '@acme/ratel-skill-daily-ledger',
-						version: '1.1.0',
-						integrity: 'sha512-x',
-						minAppVersion: '1.6.0',
-						hasScripts: false,
-					},
-				],
+				skills: [makeEntry('daily-ledger', '1.1.0')],
 			},
 			source: 'network',
 		};
@@ -756,10 +807,10 @@ describe('技能管理 Modal 交互回归', () => {
 		const texts = collectText((modal as unknown as { contentEl: FakeEl }).contentEl);
 		expect(texts).toContain('已被库内同名技能覆盖');
 		expect(texts.some((text) => text.includes('可更新'))).toBe(false);
-		expect(ui.buttons.some((button) => button.text === '更新')).toBe(false);
-		expect(ui.buttons.some((button) => button.text === '删除')).toBe(false);
-		expect(ui.buttons.some((button) => button.text === '打开库内版本')).toBe(true);
-		expect(ui.buttons.some((button) => button.text === '卸载商店版')).toBe(true);
+		expect(findButton('更新')).toBeUndefined();
+		expect(findButton('删除')).toBeUndefined();
+		expect(findButton('打开库内版本')).toBeTruthy();
+		expect(findButton('卸载商店版')).toBeTruthy();
 		// 被覆盖行不生效,开关隐藏。
 		expect(ui.toggles).toHaveLength(0);
 	});
@@ -775,7 +826,7 @@ describe('技能管理 Modal 交互回归', () => {
 		(modal as unknown as { storeViews: unknown[] }).storeViews = [makeView()];
 		modal.open();
 
-		const openVault = ui.buttons.find((button) => button.text === '打开库内版本');
+		const openVault = findButton('打开库内版本');
 		await openVault?.click();
 		expect(app.workspace.openLinkText).toHaveBeenCalledWith(
 			'.ratel/skills/my-skill/SKILL.md',
@@ -854,7 +905,7 @@ describe('技能管理 Modal 交互回归', () => {
 		const texts = collectText((modal as unknown as { contentEl: FakeEl }).contentEl);
 		expect(texts).toContain('检查更新失败');
 		expect(texts.some((text) => text.includes('无法连接技能索引地址'))).toBe(true);
-		const checkButton = ui.buttons.find((button) => button.text === '检查更新');
+		const checkButton = findButton('检查更新');
 		expect(checkButton?.disabled).toBe(false);
 	});
 
@@ -867,17 +918,7 @@ describe('技能管理 Modal 交互回归', () => {
 			trustedScripts: [],
 		});
 		const modal = openModal(plugin);
-		const entry = {
-			name: 'daily-ledger',
-			channel: 'official',
-			status: 'active',
-			description: '每日台账',
-			package: '@acme/ratel-skill-daily-ledger',
-			version: '1.2.0',
-			integrity: 'sha512-x',
-			minAppVersion: '1.6.0',
-			hasScripts: false,
-		};
+		const entry = makeEntry();
 
 		const install = (modal as unknown as {
 			installEntry: (e: unknown) => Promise<void>;
@@ -956,20 +997,42 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(texts).toContain('待清理');
 	});
 
-	it('展开全文 - aria-expanded 与 aria-controls 同步', () => {
+	it('行点击 - 进入同一 Modal 内详情 - 隐藏 Tab 与底栏', async () => {
 		ui.buttons.length = 0;
 		const modal = openModal(makePlugin([VAULT_SKILL]));
 		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		findAllByClass(contentEl, 'ratel-skill-row')[0]!.onclick?.();
+		await waitForDetailFiles(modal, 'my-skill');
 
-		let name = findAllByClass(contentEl, 'ratel-skill-name')[0]!;
-		expect(name.getAttribute('aria-expanded')).toBe('false');
-		name.onclick?.();
-		name = findAllByClass(contentEl, 'ratel-skill-name')[0]!;
-		expect(name.getAttribute('aria-expanded')).toBe('true');
-		expect(name.getAttribute('aria-controls')).toBe('ratel-skill-detail-my-skill');
+		expect((modal as unknown as { detailName: string | null }).detailName).toBe('my-skill');
+		expect((modal as unknown as { modalEl: FakeEl }).modalEl.classList.contains('is-detail')).toBe(true);
+		expect(findAllByClass(contentEl, 'ratel-skill-tabs')).toHaveLength(0);
+		const texts = collectText(contentEl);
+		expect(texts).toContain('说明');
+		expect(texts).toContain('文件');
+		expect(texts).toContain('元数据');
+		expect(texts).toContain('正文');
+		expect(texts).toContain('没有 references 文件');
 	});
 
-	it('整栏重建后 - 焦点还给触发元素', () => {
+	it('内置详情 - 文件空态 - 不显示在文件中打开', async () => {
+		ui.buttons.length = 0;
+		const modal = openModal(makePlugin([BUILTIN_SKILL]));
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		findAllByClass(contentEl, 'ratel-skill-row')[0]!.onclick?.();
+		await waitForDetailFiles(modal, 'ratel-config');
+
+		const texts = collectText(contentEl);
+		expect(texts).toContain('没有 references 文件');
+		expect(texts).toContain('没有 scripts；此技能不运行脚本');
+		expect(texts).toContain('随 main.js 打包，无磁盘路径');
+		expect(texts).not.toContain('在文件中打开');
+		// 说明区把 Markdown 标题/列表渲染成结构,而不是原样显示 #。
+		expect(texts).toContain('何时使用');
+		expect(texts).toContain('第一条');
+	});
+
+	it('返回 - 焦点回到原行 - 详情态清除', () => {
 		ui.buttons.length = 0;
 		const modal = openModal(makePlugin([VAULT_SKILL]));
 		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
@@ -977,10 +1040,155 @@ describe('技能管理 Modal 交互回归', () => {
 		const getById = vi.fn(() => ({ focus }));
 		(contentEl as unknown as { ownerDocument: unknown }).ownerDocument = { getElementById: getById };
 
-		findAllByClass(contentEl, 'ratel-skill-name')[0]!.onclick?.();
+		findAllByClass(contentEl, 'ratel-skill-row')[0]!.onclick?.();
+		expect(getById).toHaveBeenLastCalledWith('ratel-skill-back');
+		const back = findAllByClass(contentEl, 'ratel-skill-back')[0]!;
+		back.onclick?.();
 
-		expect(getById).toHaveBeenCalledWith('ratel-skill-name-my-skill');
-		expect(focus).toHaveBeenCalled();
+		expect(getById).toHaveBeenLastCalledWith('ratel-skill-row-my-skill');
+		expect((modal as unknown as { modalEl: FakeEl }).modalEl.classList.contains('is-detail')).toBe(false);
+	});
+
+	it('行内开关与 ⋯ 不触发详情', () => {
+		ui.buttons.length = 0;
+		ui.toggles.length = 0;
+		const modal = openModal(makePlugin([VAULT_SKILL]));
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+
+		const stop = vi.fn();
+		ui.toggles[0]!.toggleEl.dispatch('click', { stopPropagation: stop, preventDefault: vi.fn() });
+		expect(stop).toHaveBeenCalled();
+		expect((modal as unknown as { detailName: string | null }).detailName).toBeNull();
+
+		const more = findAllByClass(contentEl, 'ratel-skill-more')[0]!;
+		const moreStop = vi.fn();
+		more.onclick?.({ stopPropagation: moreStop, preventDefault: vi.fn() });
+		expect(moreStop).toHaveBeenCalled();
+		expect((modal as unknown as { detailName: string | null }).detailName).toBeNull();
+		expect((modal as unknown as { menuFor: string | null }).menuFor).toBe('row:my-skill');
+	});
+
+	it('键盘 Enter/Space - 进入详情', () => {
+		ui.buttons.length = 0;
+		const modal = openModal(makePlugin([VAULT_SKILL]));
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		const preventDefault = vi.fn();
+
+		findAllByClass(contentEl, 'ratel-skill-row')[0]!.onkeydown?.({
+			key: 'Enter',
+			stopPropagation: vi.fn(),
+			preventDefault,
+		});
+		expect(preventDefault).toHaveBeenCalled();
+		expect((modal as unknown as { detailName: string | null }).detailName).toBe('my-skill');
+
+		findAllByClass(contentEl, 'ratel-skill-back')[0]!.onclick?.();
+		findAllByClass(contentEl, 'ratel-skill-row')[0]!.onkeydown?.({
+			key: ' ',
+			stopPropagation: vi.fn(),
+			preventDefault,
+		});
+		expect((modal as unknown as { detailName: string | null }).detailName).toBe('my-skill');
+	});
+
+	it('商店行点击 - 未安装走安装确认 - 已安装进详情', async () => {
+		ui.buttons.length = 0;
+		const entry = makeEntry();
+		const plugin = makePlugin([]);
+		const modal = new SkillManageModal({} as never, plugin as never);
+		(modal as unknown as { storeLoaded: boolean }).storeLoaded = true;
+		(modal as unknown as { storeViews: unknown[] }).storeViews = [];
+		(modal as unknown as { indexResult: unknown }).indexResult = {
+			index: { schemaVersion: 1, updatedAt: '', skills: [entry] },
+			source: 'network',
+		};
+		modal.open();
+		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
+
+		const before = ui.modals.length;
+		findAllByClass((modal as unknown as { contentEl: FakeEl }).contentEl, 'ratel-skill-row')[0]!.onclick?.();
+		expect(ui.modals).toHaveLength(before + 1);
+		expect((modal as unknown as { detailName: string | null }).detailName).toBeNull();
+		await clickByText(ui.modals[ui.modals.length - 1]!.contentEl, '取消');
+		await flush();
+
+		// 已安装项:点击进入详情,不再弹安装确认。
+		const installedPlugin = makePlugin([
+			{
+				manifest: { name: 'daily-ledger', version: '1.0.0', description: '每日台账' },
+				source: 'global',
+				instructions: '已安装正文',
+				dir: '/tmp/daily-ledger',
+			} as Skill,
+		]);
+		const installedModal = new SkillManageModal({} as never, installedPlugin as never);
+		(installedModal as unknown as { storeLoaded: boolean }).storeLoaded = true;
+		(installedModal as unknown as { storeViews: unknown[] }).storeViews = [makeView()];
+		(installedModal as unknown as { indexResult: unknown }).indexResult = {
+			index: { schemaVersion: 1, updatedAt: '', skills: [entry] },
+			source: 'network',
+		};
+		installedModal.open();
+		(installedModal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
+		const modalsBefore = ui.modals.length;
+		findAllByClass(
+			(installedModal as unknown as { contentEl: FakeEl }).contentEl,
+			'ratel-skill-row',
+		)[0]!.onclick?.();
+		expect(ui.modals).toHaveLength(modalsBefore);
+		expect((installedModal as unknown as { detailName: string | null }).detailName).toBe('daily-ledger');
+	});
+
+	it('文件区 - references 只读预览 - scripts 只列不跑', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([VAULT_SKILL]);
+		plugin.vault.readFile.mockResolvedValue('# 流程图\n\n- 步骤一');
+		const modal = openModal(plugin);
+		const state = modal as unknown as {
+			detailName: string | null;
+			detailFiles: unknown;
+			detailFilesFor: string | null;
+			renderBody: () => void;
+		};
+		state.detailName = 'my-skill';
+		state.detailFiles = {
+			references: [{ rel: 'references/flow.md', size: 2048 }],
+			scripts: [{ rel: 'scripts/run.js', size: 100 }],
+		};
+		state.detailFilesFor = 'my-skill';
+		state.renderBody();
+
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		let texts = collectText(contentEl);
+		expect(texts).toContain('references/flow.md');
+		expect(texts).toContain('2.0 KB');
+		expect(texts).toContain('100 B');
+		expect(texts).toContain('只读 · 预览');
+		expect(texts).toContain('可执行 · 需授权');
+		expect(texts).not.toContain('运行');
+
+		const fileRows = findAllByClass(contentEl, 'ratel-skill-file-row');
+		expect(fileRows[0]?.className).toContain('is-link');
+		expect(fileRows[1]?.className).not.toContain('is-link');
+
+		fileRows[0]!.onclick?.();
+		await flush();
+		expect(plugin.vault.readFile).toHaveBeenCalledWith('.ratel/skills/my-skill/references/flow.md');
+		texts = collectText(contentEl);
+		expect(texts).toContain('流程图');
+		expect(texts).toContain('步骤一');
+		expect(findAllByClass(contentEl, 'ratel-skill-md').length).toBeGreaterThan(0);
+	});
+
+	it('列表按个人 / 内置分区 - 内置来源徽标只在分区头出现一次', () => {
+		ui.buttons.length = 0;
+		const modal = openModal(makePlugin([VAULT_SKILL, BUILTIN_SKILL]));
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		const titles = findAllByClass(contentEl, 'ratel-skill-section-title').map((el) => el.textContent);
+		expect(titles).toContain('个人');
+		expect(titles).toContain('内置');
+		const tags = findAllByClass(contentEl, 'ratel-skill-tag').map((el) => el.textContent);
+		expect(tags.filter((text) => text === '内置')).toHaveLength(0);
 	});
 });
 
