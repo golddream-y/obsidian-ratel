@@ -90,6 +90,7 @@ export function showSkillInstallConfirmModal(app: App, info: SkillInstallConfirm
 	const lines: string[] = [tNow('skillStore.confirm.installDesc')];
 	lines.push(tNow('skillStore.confirm.fieldChannel', { channel: tNow(`skillStore.channel.${entry.channel}`) }));
 	lines.push(tNow('skillStore.confirm.fieldVersion', { version: entry.version }));
+	if (entry.version.includes('-')) lines.push(tNow('skillStore.confirm.beta', { version: entry.version }));
 	lines.push(tNow('skillStore.confirm.fieldPackage', { package: entry.package }));
 	if (entry.repo) lines.push(tNow('skillStore.confirm.fieldRepo', { repo: entry.repo }));
 	if (entry.license) lines.push(tNow('skillStore.confirm.fieldLicense', { license: entry.license }));

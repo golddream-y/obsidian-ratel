@@ -28,11 +28,14 @@ interface FakeEl {
 	textContent: string;
 	className: string;
 	children: FakeEl[];
+	attrs: Record<string, string>;
 	onclick: (() => void) | null;
 	empty(): void;
 	addClass(cls: string): void;
 	setText(text: string): void;
-	createEl(tag: string, options?: { cls?: string; text?: string }): FakeEl;
+	setAttribute(name: string, value: string): void;
+	getAttribute(name: string): string | null;
+	createEl(tag: string, options?: { cls?: string; text?: string; attr?: Record<string, string> }): FakeEl;
 	createDiv(options?: { cls?: string; text?: string }): FakeEl;
 	createSpan(options?: { cls?: string; text?: string }): FakeEl;
 }
@@ -49,6 +52,7 @@ vi.mock('obsidian', () => {
 		textContent = '';
 		className = '';
 		children: FakeEl[] = [];
+		attrs: Record<string, string> = {};
 		onclick: (() => void) | null = null;
 		constructor(tag = 'div') {
 			this.tag = tag;
@@ -56,6 +60,7 @@ vi.mock('obsidian', () => {
 		empty(): void {
 			this.children = [];
 			this.textContent = '';
+			this.attrs = {};
 		}
 		addClass(cls: string): void {
 			this.className = `${this.className} ${cls}`.trim();
@@ -63,10 +68,20 @@ vi.mock('obsidian', () => {
 		setText(text: string): void {
 			this.textContent = text;
 		}
-		createEl(tag: string, options?: { cls?: string; text?: string }): FakeEl {
+		setAttribute(name: string, value: string): void {
+			this.attrs[name] = value;
+		}
+		getAttribute(name: string): string | null {
+			return this.attrs[name] ?? null;
+		}
+		createEl(
+			tag: string,
+			options?: { cls?: string; text?: string; attr?: Record<string, string> },
+		): FakeEl {
 			const el = new El(tag);
 			if (options?.cls) el.className = options.cls;
 			if (options?.text) el.textContent = options.text;
+			if (options?.attr) el.attrs = { ...options.attr };
 			this.children.push(el);
 			return el;
 		}
@@ -81,6 +96,7 @@ vi.mock('obsidian', () => {
 	class Button {
 		text = '';
 		disabled = false;
+		buttonEl = { addClass: (_cls: string): void => {} };
 		private handler: (() => unknown) | null = null;
 		constructor() {
 			ui.buttons.push(this);
@@ -99,12 +115,26 @@ vi.mock('obsidian', () => {
 		setCta(): this {
 			return this;
 		}
+		setClass(_cls: string): this {
+			return this;
+		}
 		onClick(handler: () => unknown): this {
 			this.handler = handler;
 			return this;
 		}
 		async click(): Promise<void> {
 			await this.handler?.();
+		}
+	}
+
+	class Toggle {
+		value = false;
+		setValue(value: boolean): this {
+			this.value = value;
+			return this;
+		}
+		onChange(_handler: (value: boolean) => unknown): this {
+			return this;
 		}
 	}
 
@@ -164,6 +194,7 @@ vi.mock('obsidian', () => {
 		Setting,
 		Notice,
 		ButtonComponent: Button,
+		ToggleComponent: Toggle,
 		App: class {},
 	};
 });
@@ -182,6 +213,13 @@ function collectText(el: FakeEl): string[] {
 	const out = [el.textContent];
 	for (const child of el.children) out.push(...collectText(child));
 	return out.filter(Boolean);
+}
+
+/** 按 class 递归收集元素。 */
+function findAllByClass(el: FakeEl, cls: string): FakeEl[] {
+	const out = el.className.split(/\s+/).includes(cls) ? [el] : [];
+	for (const child of el.children) out.push(...findAllByClass(child, cls));
+	return out;
 }
 
 /** 在元素树中找按钮并点击。 */
@@ -223,7 +261,10 @@ function makePlugin(skills: Skill[]) {
 			forget: vi.fn(),
 			markChecked: vi.fn(),
 		},
-		builtinRetirement: { removed: [], retained: [] },
+		builtinRetirement: {
+			removed: [] as string[],
+			retained: [] as { name: string; reason: 'modified' | 'deleteFailed'; dir: string }[],
+		},
 		vault: { trashFolder: vi.fn(async () => {}) },
 		reloadSkills: vi.fn(async () => 0),
 		saveSettings: vi.fn(async () => {}),
@@ -541,7 +582,7 @@ describe('技能管理 Modal 交互回归', () => {
 		expect((modal as unknown as { confirmDeleteName: string | null }).confirmDeleteName).toBeNull();
 	});
 
-	it('离线态 - 走真实 loadStore - 右栏失败提示与重试 - 左栏仍可查看技能全文', async () => {
+	it('离线态 - 默认已安装可用 - 商店 Tab 失败提示与重试', async () => {
 		ui.buttons.length = 0;
 		const plugin = makePlugin([VAULT_SKILL]);
 		plugin.skillIndex.load.mockResolvedValue({ index: null, source: 'none', error: 'network' } as never);
@@ -551,13 +592,33 @@ describe('技能管理 Modal 交互回归', () => {
 		await flush();
 
 		expect(plugin.skillIndex.load).toHaveBeenCalled();
+		// 默认「已安装」:左栏技能仍可查看全文。
+		const installedTexts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
+		expect(installedTexts).toContain('查看全文');
+
+		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
 		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
-		expect(texts.some((text) => text.includes('无法读取技能索引'))).toBe(true);
-		expect(texts).toContain('重试');
-		expect(texts).toContain('查看全文');
+		expect(texts.some((text) => text.includes('网络不可达'))).toBe(true);
+		expect(ui.buttons.some((button) => button.text === '重试加载商店')).toBe(true);
+		expect(ui.buttons.some((button) => button.text === '看已安装')).toBe(true);
 	});
 
-	it('索引超时 - 右栏给超时提示与重试', async () => {
+	it('索引 404 - 商店标未发布 - 与网络不可达区分', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		plugin.skillIndex.load.mockResolvedValue({ index: null, source: 'none', error: 'notFound' } as never);
+		const modal = new SkillManageModal({} as never, plugin as never);
+		modal.open();
+		await flush();
+		await flush();
+
+		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
+		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
+		expect(texts.some((text) => text.includes('索引未发布'))).toBe(true);
+		expect(texts.some((text) => text.includes('网络不可达'))).toBe(false);
+	});
+
+	it('索引超时 - 商店 Tab 给超时提示与重试', async () => {
 		ui.buttons.length = 0;
 		const plugin = makePlugin([VAULT_SKILL]);
 		plugin.skillIndex.load.mockResolvedValue({ index: null, source: 'none', error: 'timeout' } as never);
@@ -566,14 +627,90 @@ describe('技能管理 Modal 交互回归', () => {
 		await flush();
 		await flush();
 
+		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
 		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
 		expect(texts.some((text) => text.includes('读取技能索引超时'))).toBe(true);
-		expect(texts).toContain('重试');
+		expect(ui.buttons.some((button) => button.text === '重试加载商店')).toBe(true);
+	});
+
+	it('默认已安装 - Tab 计数只算生效技能 - 孤儿与待清理单独分区', () => {
+		ui.buttons.length = 0;
+		const second = {
+			...VAULT_SKILL,
+			manifest: { ...VAULT_SKILL.manifest, name: 'second-skill' },
+		} as Skill;
+		const plugin = makePlugin([VAULT_SKILL, second]);
+		plugin.builtinRetirement.retained = [
+			{ name: 'pending-skill', reason: 'modified', dir: '/tmp/pending-skill' },
+		];
+		const modal = openModal(plugin);
+		(modal as unknown as { storeViews: unknown[] }).storeViews = [makeView('orphan-skill')];
+		(modal as unknown as { renderBody: () => void }).renderBody();
+
+		const counts = findAllByClass(
+			(modal as unknown as { contentEl: FakeEl }).contentEl,
+			'ratel-skill-tab-count',
+		);
+		expect(counts[0]?.textContent).toBe('2');
+		const texts = collectText((modal as unknown as { contentEl: FakeEl }).contentEl);
+		expect(texts).toContain('清单孤儿');
+		expect(texts).toContain('待清理');
+	});
+
+	it('行卡片 - 名称/描述/元信息三行 - 查看全文在元信息内', () => {
+		ui.buttons.length = 0;
+		const skill = {
+			...VAULT_SKILL,
+			manifest: {
+				...VAULT_SKILL.manifest,
+				description: '演示描述',
+				activation: 'manual',
+			},
+		} as Skill;
+		const modal = openModal(makePlugin([skill]));
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+
+		expect(findAllByClass(contentEl, 'ratel-skill-name')[0]?.textContent).toBe('my-skill');
+		expect(findAllByClass(contentEl, 'ratel-skill-desc')[0]?.textContent).toBe('演示描述');
+		const meta = findAllByClass(contentEl, 'ratel-skill-meta')[0];
+		expect(meta).toBeTruthy();
+		expect(collectText(meta!)).toContain('激活：仅手动');
+		expect(collectText(meta!)).toContain('查看全文');
+	});
+
+	it('测试版 - 商店行标测试版 - 安装确认标测试版', async () => {
+		ui.buttons.length = 0;
+		const betaEntry = {
+			name: 'diary-month-ledger',
+			channel: 'official' as const,
+			status: 'active' as const,
+			description: '日记台账',
+			package: '@ratel-works/obsidian-skill-diary-month-ledger',
+			version: '1.0.0-beta.1',
+			integrity: 'sha512-x',
+			minAppVersion: '1.6.0',
+			hasScripts: false,
+		};
+		const plugin = makePlugin([]);
+		const modal = new SkillManageModal({} as never, plugin as never);
+		(modal as unknown as { storeLoaded: boolean }).storeLoaded = true;
+		(modal as unknown as { indexResult: unknown }).indexResult = {
+			index: { schemaVersion: 1, updatedAt: '', skills: [betaEntry] },
+			source: 'network',
+		};
+		modal.open();
+		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
+		expect(collectText(ui.modals[ui.modals.length - 1]!.contentEl)).toContain('测试版');
+
+		const promise = showSkillInstallConfirmModal({} as never, { entry: betaEntry, peersMissing: [] });
+		const confirm = ui.modals[ui.modals.length - 1]!;
+		expect(collectText(confirm.contentEl).some((text) => text.includes('测试版'))).toBe(true);
+		expect(await clickByText(confirm.contentEl, '取消')).toBe(true);
+		await expect(promise).resolves.toBe(false);
 	});
 
 	it('vault 同名覆盖 - 左栏标已被覆盖 - 不出现商店卸载按钮', () => {
 		ui.buttons.length = 0;
-		ui.rows.length = 0;
 		const skill = { ...VAULT_SKILL, manifest: { ...VAULT_SKILL.manifest, name: 'daily-ledger' } } as Skill;
 		const plugin = makePlugin([skill]);
 		const modal = new SkillManageModal({} as never, plugin as never);
@@ -601,8 +738,8 @@ describe('技能管理 Modal 交互回归', () => {
 		};
 		modal.open();
 
-		const row = ui.rows.find((item) => item.name === 'daily-ledger');
-		expect(row?.desc).toContain('已被库内同名技能覆盖');
+		const texts = collectText((modal as unknown as { contentEl: FakeEl }).contentEl);
+		expect(texts).toContain('已被库内同名技能覆盖');
 		expect(ui.buttons.some((button) => button.text === '卸载')).toBe(false);
 	});
 

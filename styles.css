@@ -242,49 +242,440 @@
 	max-width: min(90vw, 760px);
 }
 
-/* S-SKILL-UX:技能管理 Modal 同款加宽;技能行含 开关/编辑/删除 + 全文展开 */
+/* S-SKILL-STORE:技能管理 Modal — 单列 + Tab + 行卡片(视觉还原) */
 .modal.ratel-skill-manage-modal {
-	width: min(92vw, 980px);
-	max-width: min(92vw, 980px);
+	--ratel-accent-soft: rgba(var(--interactive-accent-rgb, 127, 109, 242), .16);
+	--ratel-orange-soft: rgba(var(--color-orange-rgb, 217, 160, 63), .14);
+	--ratel-green-soft: rgba(var(--color-green-rgb, 89, 185, 138), .14);
+	--ratel-red-soft: rgba(var(--color-red-rgb, 226, 104, 107), .14);
+	display: flex;
+	flex-direction: column;
+	width: min(780px, calc(100vw - 64px));
+	max-width: min(780px, calc(100vw - 64px));
+	max-height: calc(100vh - 76px);
 }
 
-/* S-SKILL-STORE:已安装 / 商店两栏;窄屏纵向堆叠 */
-.ratel-skill-store-grid {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-	gap: 20px;
+.theme-light .ratel-skill-manage-modal {
+	--ratel-accent-soft: rgba(var(--interactive-accent-rgb, 106, 90, 224), .10);
+	--ratel-orange-soft: rgba(var(--color-orange-rgb, 169, 116, 28), .10);
+	--ratel-green-soft: rgba(var(--color-green-rgb, 47, 143, 99), .10);
+	--ratel-red-soft: rgba(var(--color-red-rgb, 192, 57, 61), .09);
 }
 
-.ratel-skill-store-col {
-	min-width: 0;
+.ratel-skill-manage-modal .modal-content {
+	padding: 0 20px 18px;
+	flex: 1 1 auto;
+	min-height: 0;
 }
 
-@media (max-width: 720px) {
-	.ratel-skill-store-grid {
-		grid-template-columns: 1fr;
-	}
+.ratel-skill-manage-modal .modal-title {
+	padding: 16px 20px 12px;
+	font-size: 16px;
+	font-weight: 600;
+	line-height: 1.4;
+	border-bottom: 1px solid var(--background-modifier-border);
 }
 
-.ratel-skill-store-script-list {
-	margin: 0 0 12px 12px;
+.ratel-skill-sub {
+	margin: 3px 0 0;
+	font-size: 11.5px;
+	font-weight: 400;
+	line-height: 1.5;
+	color: var(--text-faint);
 }
+
+/* Tab */
+.ratel-skill-tabs {
+	position: sticky;
+	top: 0;
+	z-index: 3;
+	display: flex;
+	gap: 22px;
+	margin: 0 -20px;
+	padding: 0 20px;
+	background: var(--background-primary);
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.ratel-skill-tab {
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	appearance: none;
+	border: 0;
+	border-bottom: 2px solid transparent;
+	background: none;
+	padding: 10px 1px 8px;
+	font: inherit;
+	font-size: 13.5px;
+	line-height: 1.55;
+	color: var(--text-muted);
+	cursor: pointer;
+}
+
+.ratel-skill-tab:hover { color: var(--text-normal); background: none; }
+
+.ratel-skill-tab.is-active {
+	color: var(--text-normal);
+	border-bottom-color: var(--interactive-accent);
+	font-weight: 600;
+}
+
+.ratel-skill-tab-count {
+	padding: 0 5px;
+	border-radius: 8px;
+	font-size: 10.5px;
+	line-height: 1.7;
+	font-weight: 500;
+	background: var(--background-secondary-alt);
+	color: var(--text-muted);
+}
+
+/* 分区 */
+.ratel-skill-section-head {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	margin: 18px 0 2px;
+}
+
+.ratel-skill-section-title {
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: .03em;
+	color: var(--text-muted);
+	text-transform: uppercase;
+}
+
+.ratel-skill-section-note { font-size: 11px; color: var(--text-faint); }
+.ratel-skill-section-line { flex: 1; height: 1px; background: var(--background-modifier-border); }
+
+/* 行卡片 */
+.ratel-skill-row {
+	display: flex;
+	gap: 14px;
+	align-items: flex-start;
+	padding: 11px 2px;
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.ratel-skill-row:last-child { border-bottom: 0; }
+.ratel-skill-main { flex: 1; min-width: 0; }
+.ratel-skill-row-head { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+
+.ratel-skill-name {
+	appearance: none;
+	border: 0;
+	background: none;
+	padding: 0;
+	font: inherit;
+	font-size: 13.5px;
+	font-weight: 600;
+	line-height: 1.55;
+	color: var(--text-normal);
+}
+
+.ratel-skill-name.is-clickable { cursor: pointer; }
+.ratel-skill-name.is-clickable:hover { color: var(--interactive-accent); background: none; box-shadow: none; }
+.ratel-skill-desc { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+
+.ratel-skill-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 10px;
+	margin-top: 4px;
+	font-size: 11.5px;
+	line-height: 1.5;
+	color: var(--text-faint);
+}
+
+.ratel-skill-meta .sep { opacity: .5; }
+.ratel-skill-hint { margin-top: 4px; font-size: 11.5px; line-height: 1.5; color: var(--text-faint); }
+
+.ratel-skill-actions {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 6px;
+	flex-shrink: 0;
+	flex-wrap: wrap;
+	max-width: 52%;
+	padding-top: 1px;
+}
+
+/* 徽章 */
+.ratel-skill-tag {
+	display: inline-block;
+	white-space: nowrap;
+	padding: 0 6px;
+	border: 1px solid transparent;
+	border-radius: 9px;
+	font-size: 10.5px;
+	line-height: 1.7;
+	font-weight: 500;
+	color: var(--text-muted);
+}
+
+.ratel-skill-tag.is-official {
+	color: var(--interactive-accent);
+	border-color: rgba(var(--interactive-accent-rgb, 127, 109, 242), .45);
+	background: var(--ratel-accent-soft);
+}
+
+.ratel-skill-tag.is-recommend {
+	color: var(--color-orange);
+	border-color: rgba(var(--color-orange-rgb, 217, 160, 63), .45);
+	background: var(--ratel-orange-soft);
+}
+
+.ratel-skill-tag.is-personal {
+	color: var(--color-green);
+	border-color: rgba(var(--color-green-rgb, 89, 185, 138), .45);
+	background: var(--ratel-green-soft);
+}
+
+.ratel-skill-tag.is-builtin {
+	color: var(--text-muted);
+	border-color: var(--background-modifier-border-strong);
+	background: transparent;
+}
+
+.ratel-skill-tag.is-legacy {
+	color: var(--color-orange);
+	border: 1px dashed rgba(var(--color-orange-rgb, 217, 160, 63), .65);
+	background: var(--ratel-orange-soft);
+}
+
+.ratel-skill-tag.is-beta {
+	color: var(--interactive-accent);
+	border: 1px dashed rgba(var(--interactive-accent-rgb, 127, 109, 242), .55);
+	background: var(--ratel-accent-soft);
+}
+
+.ratel-skill-tag.is-update {
+	color: var(--text-on-accent);
+	background: var(--interactive-accent);
+	border-color: var(--interactive-accent);
+}
+
+.ratel-skill-tag.is-unsigned {
+	color: var(--text-error);
+	border: 1px dashed rgba(var(--color-red-rgb, 226, 104, 107), .5);
+	background: transparent;
+}
+
+.ratel-skill-tag.is-warn {
+	color: var(--text-error);
+	border-color: rgba(var(--color-red-rgb, 226, 104, 107), .45);
+	background: var(--ratel-red-soft);
+}
+
+.ratel-skill-tag.is-muted {
+	color: var(--text-faint);
+	border-color: var(--background-modifier-border);
+	background: transparent;
+}
+
+/* 按钮 */
+.ratel-skill-actions button,
+.ratel-skill-foot button,
+.ratel-skill-panel-actions button,
+.ratel-skill-banner-actions button,
+.ratel-skill-empty button {
+	font-size: 12px;
+	line-height: 1.7;
+	height: auto;
+	padding: 3px 10px;
+	border-radius: var(--radius-s);
+	box-shadow: none;
+}
+
+.ratel-skill-btn:hover {
+	background: var(--background-secondary-alt);
+	border-color: var(--text-faint);
+}
+
+.ratel-skill-btn.is-primary {
+	background: var(--interactive-accent);
+	border-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-weight: 500;
+}
+
+.ratel-skill-btn.is-primary:hover {
+	background: var(--interactive-accent-hover);
+	border-color: var(--interactive-accent-hover);
+}
+
+.ratel-skill-btn.mod-cta {
+	background: var(--interactive-accent);
+	border-color: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-weight: 500;
+}
+
+.ratel-skill-btn.mod-cta:hover {
+	background: var(--interactive-accent-hover);
+	border-color: var(--interactive-accent-hover);
+}
+
+.ratel-skill-btn.is-danger {
+	color: var(--text-error);
+	border-color: rgba(var(--color-red-rgb, 226, 104, 107), .5);
+	background: transparent;
+}
+
+.ratel-skill-btn.is-danger:hover { background: var(--ratel-red-soft); }
+
+/* 链接与详情 */
+.ratel-skill-link {
+	appearance: none;
+	border: 0;
+	background: none;
+	padding: 0;
+	font: inherit;
+	font-size: 11.5px;
+	color: var(--interactive-accent);
+	cursor: pointer;
+}
+
+.ratel-skill-link:hover { text-decoration: underline; background: none; box-shadow: none; }
+.ratel-skill-link.is-warn { color: var(--text-error); }
+
+.ratel-skill-detail {
+	margin: 8px 0 2px;
+	padding: 9px 11px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	background: var(--background-secondary);
+	font-size: 11.5px;
+	line-height: 1.6;
+	color: var(--text-muted);
+}
+
+.ratel-skill-detail pre {
+	margin: 0;
+	white-space: pre-wrap;
+	font-size: 11.5px;
+}
+
+.ratel-skill-fulltext {
+	max-height: 280px;
+	overflow: auto;
+}
+
+/* 脚本授权 */
+.ratel-skill-store-script-list { margin: 8px 0 2px; }
 
 .ratel-skill-store-script-row {
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	font-size: var(--font-ui-small);
+	font-size: 11.5px;
+	color: var(--text-muted);
+}
+
+.ratel-skill-store-script-row .setting-item-description { font-size: 11.5px; }
+
+.ratel-skill-store-loading {
+	margin: 16px 0;
+	font-size: 11.5px;
+	color: var(--text-muted);
 }
 
 .ratel-skill-store-error {
+	margin-top: 6px;
+	padding: 6px 9px;
+	border-left: 3px solid var(--color-red);
+	border-radius: 4px;
+	background: var(--ratel-red-soft);
 	color: var(--text-error);
-	font-size: var(--font-ui-small);
+	font-size: 11.5px;
+	line-height: 1.55;
 }
 
-/* 查看全文:SKILL.md 正文限高滚动,长技能不撑爆弹窗 */
-.modal.ratel-skill-manage-modal details > pre {
-	max-height: 280px;
-	overflow: auto;
+/* Banner / 空态 / 底栏 */
+.ratel-skill-banner {
+	display: flex;
+	gap: 10px;
+	margin: 12px 0;
+	padding: 9px 11px;
+	border-radius: 6px;
+	background: var(--background-secondary);
+	border-left: 3px solid var(--interactive-accent);
+}
+
+.ratel-skill-banner.is-warn { border-left-color: var(--color-red); }
+.ratel-skill-banner.is-muted { border-left-color: var(--background-modifier-border-strong); }
+.ratel-skill-banner-body { flex: 1; min-width: 0; }
+.ratel-skill-banner-title { font-size: 12.5px; font-weight: 600; color: var(--text-normal); }
+.ratel-skill-banner-desc { margin-top: 2px; font-size: 11.5px; line-height: 1.55; color: var(--text-muted); }
+.ratel-skill-banner-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+
+.ratel-skill-panel-actions {
+	display: flex;
+	gap: 8px;
+	justify-content: flex-start;
+	margin: 14px 0 2px;
+}
+
+.ratel-skill-empty {
+	margin: 18px 0;
+	padding: 34px 20px 28px;
+	border: 1px dashed var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	text-align: center;
+	color: var(--text-muted);
+}
+
+.ratel-skill-empty-title {
+	margin-bottom: 4px;
+	font-size: 13px;
+	font-weight: 600;
+	color: var(--text-normal);
+}
+
+.ratel-skill-empty-desc {
+	max-width: 420px;
+	margin: 0 auto 12px;
+	font-size: 11.5px;
+	line-height: 1.6;
+	color: var(--text-faint);
+}
+
+.ratel-skill-foot {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 12px;
+	padding: 10px 20px;
+	border-top: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+	font-size: 11.5px;
+	line-height: 1.5;
+	color: var(--text-faint);
+	flex-shrink: 0;
+}
+
+.ratel-skill-foot-actions { display: flex; gap: 6px; }
+
+/* 焦点与减少动态 */
+.ratel-skill-tab:focus-visible,
+.ratel-skill-btn:focus-visible,
+.ratel-skill-link:focus-visible,
+.ratel-skill-name:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.ratel-skill-manage-modal .ratel-skill-tab,
+	.ratel-skill-manage-modal .ratel-skill-btn,
+	.ratel-skill-manage-modal .ratel-skill-toggle span,
+	.ratel-skill-manage-modal .ratel-skill-toggle span::after {
+		transition: none;
+	}
 }
 
 /* 关键路径:JSON 导入 textarea 用 class,禁止 inputEl.style.*（商店 no-static-styles-assignment） */

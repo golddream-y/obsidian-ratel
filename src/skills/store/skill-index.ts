@@ -95,7 +95,7 @@ export interface SkillIndexLoadResult {
 	/** 索引数据抓取时间(磁盘缓存回落时用于「缓存于 <日期>」)。 */
 	fetchedAt?: string;
 	/** source 为 none 时的失败原因。 */
-	error?: SkillIndexRejectCode | 'network' | 'timeout' | 'cacheCorrupt';
+	error?: SkillIndexRejectCode | 'network' | 'timeout' | 'notFound' | 'cacheCorrupt';
 }
 
 /** 最小 HTTP 响应契约 — 与 Obsidian `requestUrl` 的可用字段对齐,便于测试注入。 */
@@ -357,8 +357,8 @@ export class SkillIndexClient {
 		/** 数据来自网络还是磁盘缓存 — 内存命中时如实回传,避免把离线缓存标成联网。 */
 		source: 'network' | 'cache';
 	} | null = null;
-	/** 最近一次联网失败分类 — 无磁盘缓存时回传给界面区分超时。 */
-	private networkError: 'network' | 'timeout' = 'network';
+	/** 最近一次联网失败分类 — 无磁盘缓存时回传给界面区分超时/未发布。 */
+	private networkError: 'network' | 'timeout' | 'notFound' = 'network';
 
 	constructor(
 		private readonly options: {
@@ -412,6 +412,11 @@ export class SkillIndexClient {
 				}),
 				this.options.timeoutMs ?? SKILL_INDEX_TIMEOUT_MS,
 			);
+			if (response.status === 404) {
+				// 关键路径:404 表示索引未发布/地址失效,与网络不可达分开提示。
+				this.networkError = 'notFound';
+				return null;
+			}
 			if (response.status !== 200 || typeof response.text !== 'string') return null;
 			const parsed = parseSkillIndex(response.text);
 			if (!parsed.ok) return null;
