@@ -232,21 +232,6 @@
 	white-space: nowrap;
 	border: 0;
 }
-/* 删除提示里的撤销按钮。 */
-.ratel-notice-action {
-	margin-left: 10px;
-	padding: 0;
-	border: none;
-	background: transparent;
-	box-shadow: none;
-	color: var(--text-accent);
-	font-size: inherit;
-	font-weight: 600;
-	cursor: pointer;
-}
-.ratel-notice-action:hover {
-	text-decoration: underline;
-}
 @media (prefers-reduced-motion: reduce) {
 	.ratel-chat-profile-row .extra-setting-button.ratel-chat-profile-more {
 		transition: none;
