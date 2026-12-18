@@ -4,7 +4,7 @@
  * @module scripts/skill-index-entry
  */
 
-export { parseSkillIndex } from '../src/skills/store/skill-index';
+export { compareSemver, isPrereleaseVersion, parseSkillIndex } from '../src/skills/store/skill-index';
 export {
 	SkillPackageError,
 	extractAndValidateSkillPackage,
