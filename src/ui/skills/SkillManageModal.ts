@@ -13,8 +13,8 @@ import { langStore, tNow } from '../../i18n';
 import { devLogger } from '../../logging/dev-logger';
 import type { Skill } from '../../skills/types';
 import {
-	isExactSemver,
 	isMinAppVersionSatisfied,
+	isPrereleaseVersion,
 	type SkillIndexEntry,
 	type SkillIndexLoadResult,
 } from '../../skills/store/skill-index';
@@ -68,6 +68,12 @@ export class SkillManageModal extends Modal {
 	private loadingStore = false;
 	/** 正在安装/更新的技能名(串行,其余按钮禁用) */
 	private busyName: string | null = null;
+	/** 确认弹窗打开期间占用的忙态名(防双击并发) */
+	private pendingName: string | null = null;
+	/** 检查更新失败标记(失败时出横幅且底栏保持可重试) */
+	private checkFailed = false;
+	/** 整栏重建后要归还焦点的元素 id */
+	private focusAfterRender: string | null = null;
 	/** 当前行的错误(按技能名) */
 	private rowError: { name: string; error: unknown } | null = null;
 	/** 全局操作错误(修复清单/检查更新等无对应行的动作) */
@@ -80,6 +86,7 @@ export class SkillManageModal extends Modal {
 	private activeTab: SkillTab = 'installed';
 	/** 固定底栏(挂在 modalEl,contentEl 重建不影响) */
 	private footerEl: HTMLElement | null = null;
+	private footerHintEl: HTMLElement | null = null;
 	private checkButton: ButtonComponent | null = null;
 	private rescanButton: ButtonComponent | null = null;
 
@@ -102,9 +109,9 @@ export class SkillManageModal extends Modal {
 		this.onClosed = null;
 	}
 
-	/** 是否禁用全部安装/更新入口(安装任务串行)。 */
+	/** 是否禁用全部安装/更新入口(安装任务串行,确认弹窗打开期间同样占用)。 */
 	private get busy(): boolean {
-		return this.busyName !== null;
+		return this.busyName !== null || this.pendingName !== null;
 	}
 
 	private renderBody(): void {
@@ -132,6 +139,7 @@ export class SkillManageModal extends Modal {
 		if (this.activeTab === 'installed') this.renderInstalledPanel(panel);
 		else this.renderStorePanel(panel);
 		this.updateFooter();
+		this.restoreFocus();
 		// 关键路径:首次渲染后再拉索引,避免 onOpen 阻塞;loadingStore 防重复触发。
 		if (!this.storeLoaded && !this.loadingStore) void this.loadStore();
 	}
@@ -156,7 +164,7 @@ export class SkillManageModal extends Modal {
 	private ensureFooter(): void {
 		if (this.footerEl) return;
 		this.footerEl = this.modalEl.createDiv({ cls: 'ratel-skill-foot' });
-		this.footerEl.createSpan({
+		this.footerHintEl = this.footerEl.createSpan({
 			cls: 'ratel-skill-foot-hint',
 			text: tNow('skillStore.foot.hint'),
 		});
@@ -172,7 +180,12 @@ export class SkillManageModal extends Modal {
 	}
 
 	private updateFooter(): void {
-		this.checkButton?.setDisabled(this.busy || this.loadingStore || !this.indexResult?.index);
+		// 底栏文案随语言设置刷新,不只初始化一次。
+		this.footerHintEl?.setText(tNow('skillStore.foot.hint'));
+		this.checkButton?.setButtonText(tNow('skillStore.store.checkUpdates'));
+		this.rescanButton?.setButtonText(tNow('modal.skillManage.reload'));
+		// 关键路径:检查更新失败时仍保持可点,避免离线状态无法重试。
+		this.checkButton?.setDisabled(this.busy || this.loadingStore);
 		this.rescanButton?.setDisabled(this.busy);
 	}
 
@@ -227,6 +240,16 @@ export class SkillManageModal extends Modal {
 		doc.getElementById(`ratel-skill-tab-${tab}`)?.focus();
 	}
 
+	/** 整栏重建后把焦点还给触发展开/撤销的元素。 */
+	private restoreFocus(): void {
+		const id = this.focusAfterRender;
+		if (!id) return;
+		this.focusAfterRender = null;
+		const doc = this.contentEl.ownerDocument;
+		if (!doc) return;
+		doc.getElementById(id)?.focus();
+	}
+
 	/**
 	 * 加载索引与托管清单,刷新当前 Tab。
 	 *
@@ -234,6 +257,7 @@ export class SkillManageModal extends Modal {
 	 */
 	private async loadStore(force = false): Promise<void> {
 		this.loadingStore = true;
+		this.checkFailed = false;
 		this.renderBody();
 		try {
 			const [result, stateRead] = await Promise.all([
@@ -274,18 +298,30 @@ export class SkillManageModal extends Modal {
 		const orphanViews = this.storeViews.filter(
 			(view) => !this.plugin.skillRegistry.get(view.name),
 		);
-		const pending = this.plugin.builtinRetirement.retained;
+		const allPending = this.plugin.builtinRetirement.retained;
+		const pendingByName = new Map(allPending.map((item) => [item.name, item]));
+		// 关键路径:内置技能仍生效时,待清理标记合并到该行,不再重复出第二个同名区。
+		const pendingOnly = allPending.filter((item) => !this.plugin.skillRegistry.get(item.name));
+		const visibleNames = new Set<string>([
+			...skills.map((skill) => skill.manifest.name),
+			...orphanViews.map((view) => view.name),
+			...pendingOnly.map((item) => item.name),
+		]);
 
-		this.renderGlobalBanners(container);
+		this.renderGlobalBanners(container, visibleNames);
 		this.renderUpdateBanner(container);
 
-		if (skills.length === 0) this.renderInstalledEmpty(container);
+		// 空态只在「生效技能 + 孤儿 + 待清理」全为空时出现,避免与分区并存。
+		if (skills.length === 0 && orphanViews.length === 0 && pendingOnly.length === 0) {
+			this.renderInstalledEmpty(container);
+		}
 		for (const skill of skills) {
 			this.renderSkillRow(
 				container,
 				skill,
 				viewsByName.get(skill.manifest.name),
 				entriesByName.get(skill.manifest.name),
+				pendingByName.get(skill.manifest.name),
 			);
 		}
 
@@ -298,24 +334,42 @@ export class SkillManageModal extends Modal {
 			);
 			for (const view of orphanViews) this.renderOrphanRow(container, view);
 		}
-		if (pending.length > 0) {
+		if (pendingOnly.length > 0) {
 			this.renderSectionHead(
 				container,
 				tNow('skillStore.installed.pendingSection'),
 				tNow('skillStore.installed.pendingNote'),
 			);
-			for (const item of pending) this.renderPendingRow(container, item);
+			for (const item of pendingOnly) this.renderPendingRow(container, item);
 		}
 	}
 
-	/** 全局错误与清单损坏横幅(两个 Tab 都显示)。 */
-	private renderGlobalBanners(container: HTMLElement): void {
+	/** 全局错误、检查更新失败与清单损坏横幅(两个 Tab 都显示)。 */
+	private renderGlobalBanners(container: HTMLElement, visibleNames?: Set<string>): void {
 		if (this.globalError) {
 			this.renderBanner(
 				container,
 				'warn',
 				tNow('skillStore.banner.errorTitle'),
 				this.errorText(this.globalError),
+			);
+		}
+		// 行内错误优先贴在对应行;行已消失或不在当前 Tab 时用顶部横幅兜底。
+		if (this.rowError && (!visibleNames || !visibleNames.has(this.rowError.name))) {
+			this.renderBanner(
+				container,
+				'warn',
+				tNow('skillStore.banner.errorTitle'),
+				this.errorText(this.rowError.error),
+			);
+		}
+		if (this.checkFailed && (this.activeTab === 'installed' || this.indexResult?.index)) {
+			const copy = this.storeErrorCopy(this.indexResult?.error);
+			this.renderBanner(
+				container,
+				'warn',
+				tNow('skillStore.store.checkFailedTitle'),
+				copy.desc,
 			);
 		}
 		if (this.stateCorrupt) {
@@ -337,7 +391,12 @@ export class SkillManageModal extends Modal {
 
 	/** 可更新提示:只提示,不自动安装。 */
 	private renderUpdateBanner(container: HTMLElement): void {
-		const updates = this.storeViews.filter((view) => view.update === 'update' && view.entry);
+		const updates = this.storeViews.filter(
+			(view) =>
+				view.update === 'update' &&
+				view.entry &&
+				this.plugin.skillRegistry.get(view.name)?.source !== 'vault',
+		);
 		if (updates.length === 0) return;
 		const list = updates
 			.map((view) => `${view.name} ${view.record.version} → ${view.entry?.version ?? ''}`)
@@ -375,6 +434,7 @@ export class SkillManageModal extends Modal {
 		skill: Skill,
 		view: InstalledStoreView | undefined,
 		entry: SkillIndexEntry | undefined,
+		pending?: { name: string; reason: 'modified' | 'deleteFailed'; dir: string },
 	): void {
 		const name = skill.manifest.name;
 		const source = skill.source;
@@ -392,17 +452,23 @@ export class SkillManageModal extends Modal {
 		const nameEl = head.createEl('button', {
 			cls: 'ratel-skill-name is-clickable',
 			text: name,
+			attr: { id: `ratel-skill-name-${name}` },
 		});
+		nameEl.setAttribute('aria-expanded', this.openDetails === name ? 'true' : 'false');
+		if (this.openDetails === name) {
+			nameEl.setAttribute('aria-controls', `ratel-skill-detail-${name}`);
+		}
 		nameEl.onclick = () => this.toggleDetails(name);
 
 		this.renderSourceTags(head, skill, view, entry);
 		if (view?.update === 'removed') this.addTag(head, tNow('skillStore.status.removed'), 'is-muted');
 		if (view?.update === 'deprecated') this.addTag(head, tNow('skillStore.status.deprecated'), 'is-muted');
-		if (view?.update === 'update' && entry) {
+		if (view?.update === 'update' && entry && !coveredByVault) {
 			this.addTag(head, tNow('skillStore.badge.update', { version: entry.version }), 'is-update');
 		}
 		if (view?.drift && isStoreManaged) this.addTag(head, tNow('skillStore.badge.drift'), 'is-warn');
 		if (coveredByVault) this.addTag(head, tNow('skillStore.badge.shadowed'), 'is-warn');
+		if (pending) this.addTag(head, tNow('skillStore.badge.pendingCleanup'), 'is-muted');
 
 		main.createDiv({ cls: 'ratel-skill-desc', text: skill.manifest.description });
 
@@ -414,9 +480,14 @@ export class SkillManageModal extends Modal {
 			meta.createSpan({ text });
 			metaCount += 1;
 		};
-		const addMetaButton = (text: string, cls: string, onclick: () => void): void => {
+		const addMetaButton = (
+			text: string,
+			cls: string,
+			onclick: () => void,
+			attrs?: Record<string, string>,
+		): void => {
 			if (metaCount > 0) meta.createSpan({ cls: 'sep', text: '·' });
-			const button = meta.createEl('button', { cls, text });
+			const button = meta.createEl('button', { cls, text, attr: attrs });
 			button.onclick = onclick;
 			metaCount += 1;
 		};
@@ -429,12 +500,17 @@ export class SkillManageModal extends Modal {
 		);
 		addMetaText(tNow('modal.skillManage.usedTimes', { count: usedCount }));
 		if (scriptCount > 0) {
+			const scriptsId = `ratel-skill-scripts-${name}`;
 			addMetaButton(
 				tNow('skillStore.installed.scriptCount', { count: scriptCount }),
 				'ratel-skill-link',
-				() => {
-					this.openScripts = this.openScripts === name ? null : name;
-					this.renderBody();
+				() => this.toggleScripts(name),
+				{
+					id: scriptsId,
+					'aria-expanded': this.openScripts === name ? 'true' : 'false',
+					...(this.openScripts === name
+						? { 'aria-controls': `ratel-skill-scripts-list-${name}` }
+						: {}),
 				},
 			);
 		}
@@ -447,27 +523,55 @@ export class SkillManageModal extends Modal {
 				text: `${tNow('skillStore.builtinOld.hint')} · ${tNow('skillStore.confirm.fieldVersion', { version: entry.version })}`,
 			});
 		}
+		if (pending) {
+			main.createDiv({
+				cls: 'ratel-skill-hint',
+				text:
+					pending.reason === 'modified'
+						? tNow('skillStore.pending.reason.modified')
+						: tNow('skillStore.pending.reason.deleteFailed'),
+			});
+		}
 
 		if (this.openScripts === name && view && scriptCount > 0) {
-			this.renderScriptTrustList(main, view);
+			this.renderScriptTrustList(main, view, `ratel-skill-scripts-list-${name}`);
 		}
 		if (this.openDetails === name) {
-			const detail = main.createDiv({ cls: 'ratel-skill-detail' });
+			const detail = main.createDiv({
+				cls: 'ratel-skill-detail',
+				attr: { id: `ratel-skill-detail-${name}` },
+			});
 			const pre = detail.createEl('pre', { cls: 'ratel-skill-fulltext' });
 			pre.setText(skill.instructions);
 		}
+		if (this.rowError?.name === name) {
+			main.createDiv({ cls: 'ratel-skill-store-error', text: this.errorText(this.rowError.error) });
+		}
 
 		const actions = row.createDiv({ cls: 'ratel-skill-actions' });
-		new ToggleComponent(actions)
-			.setValue(this.plugin.skillRegistry.isEnabled(name))
-			.onChange(async (value) => {
-				// 关键路径:开关持久化到 settings.skillEnabled,禁用时 Registry 清 active。
-				this.plugin.settings.skillEnabled[name] = value;
-				this.plugin.skillRegistry.setEnabled(name, value);
-				await this.plugin.saveSettings();
-			});
+		// 关键路径:被 vault 同名覆盖时该行不生效,开关隐藏,避免误以为能启停。
+		if (!coveredByVault) {
+			new ToggleComponent(actions)
+				.setValue(this.plugin.skillRegistry.isEnabled(name))
+				.onChange(async (value) => {
+					// 关键路径:开关持久化到 settings.skillEnabled,禁用时 Registry 清 active。
+					this.plugin.settings.skillEnabled[name] = value;
+					this.plugin.skillRegistry.setEnabled(name, value);
+					await this.plugin.saveSettings();
+				});
+		}
 
-		if (source === 'vault') {
+		if (coveredByVault) {
+			// spec §7/§10.2:被覆盖项只保留「打开库内版本」与「卸载商店版」。
+			this.addActionButton(actions, tNow('skillStore.action.openVaultVersion')).onClick(() => {
+				void this.app.workspace.openLinkText(`${skill.dir}/SKILL.md`, '', false);
+			});
+			if (view) {
+				this.addActionButton(actions, tNow('skillStore.action.uninstallStore'), { danger: true })
+					.setDisabled(this.busy)
+					.onClick(() => void this.uninstallEntry(view));
+			}
+		} else if (source === 'vault') {
 			this.addActionButton(actions, tNow('modal.skillManage.edit')).onClick(() => {
 				// 有 open-chat-note.ts 先例:UI 层直接 openLinkText(vault 相对路径)。
 				void this.app.workspace.openLinkText(`${skill.dir}/SKILL.md`, '', false);
@@ -576,8 +680,8 @@ export class SkillManageModal extends Modal {
 	}
 
 	/** 脚本授权列表:显示真实托管脚本及其授权状态。 */
-	private renderScriptTrustList(container: HTMLElement, view: InstalledStoreView): void {
-		const list = container.createDiv({ cls: 'ratel-skill-store-script-list' });
+	private renderScriptTrustList(container: HTMLElement, view: InstalledStoreView, id: string): void {
+		const list = container.createDiv({ cls: 'ratel-skill-store-script-list', attr: { id } });
 		for (const rel of Object.keys(view.record.scripts).sort()) {
 			const scriptId = `${view.name}/${rel}`;
 			const trusted = this.plugin.settings.trustedScripts.includes(scriptId);
@@ -598,6 +702,7 @@ export class SkillManageModal extends Modal {
 					);
 					await this.plugin.saveSettings();
 					new Notice(tNow('skillStore.msg.revoked', { id: scriptId }));
+					this.focusAfterRender = `ratel-skill-scripts-${view.name}`;
 					this.renderBody();
 				};
 			}
@@ -653,7 +758,8 @@ export class SkillManageModal extends Modal {
 	// ==================== 商店 Tab ====================
 
 	private renderStorePanel(container: HTMLElement): void {
-		this.renderGlobalBanners(container);
+		const visibleEntries = this.indexResult?.index?.skills ?? [];
+		this.renderGlobalBanners(container, new Set(visibleEntries.map((entry) => entry.name)));
 		if (this.loadingStore) {
 			container.createEl('p', { cls: 'ratel-skill-store-loading', text: tNow('skillStore.store.loading') });
 			return;
@@ -692,20 +798,8 @@ export class SkillManageModal extends Modal {
 
 	/** 商店不可用:按 404/未发布、网络不可达、超时分别说明,并保留内置兜底与动作。 */
 	private renderStoreError(container: HTMLElement, result: SkillIndexLoadResult | null): void {
-		const error = result?.error;
-		let title: string;
-		let desc: string;
-		if (error === 'notFound') {
-			title = tNow('skillStore.store.notFoundTitle');
-			desc = tNow('skillStore.store.notFoundDesc');
-		} else if (error === 'timeout') {
-			title = tNow('skillStore.store.timeoutTitle');
-			desc = tNow('skillStore.store.timeoutDesc');
-		} else {
-			title = tNow('skillStore.store.networkTitle');
-			desc = tNow('skillStore.store.networkDesc');
-		}
-		this.renderBanner(container, 'warn', title, desc);
+		const copy = this.storeErrorCopy(result?.error);
+		this.renderBanner(container, 'warn', copy.title, copy.desc);
 
 		const builtins = this.plugin.skillRegistry
 			.getAll()
@@ -758,6 +852,7 @@ export class SkillManageModal extends Modal {
 	/** 渲染单个索引条目与安装按钮。 */
 	private renderStoreRow(container: HTMLElement, entry: SkillIndexEntry): void {
 		const view = this.storeViews.find((item) => item.name === entry.name);
+		const coveredByVault = this.plugin.skillRegistry.get(entry.name)?.source === 'vault';
 		const row = container.createDiv({ cls: 'ratel-skill-row' });
 		const main = row.createDiv({ cls: 'ratel-skill-main' });
 		const head = main.createDiv({ cls: 'ratel-skill-row-head' });
@@ -768,7 +863,7 @@ export class SkillManageModal extends Modal {
 			this.addTag(head, tNow('skillStore.badge.recommended'), 'is-recommend');
 			this.addTag(head, tNow('skillStore.badge.unsigned'), 'is-unsigned');
 		}
-		if (isPrerelease(entry.version)) {
+		if (isPrereleaseVersion(entry.version)) {
 			this.addTag(head, tNow('skillStore.badge.beta'), 'is-beta');
 		}
 		if (entry.status === 'removed') {
@@ -776,7 +871,9 @@ export class SkillManageModal extends Modal {
 		} else if (entry.status === 'deprecated') {
 			this.addTag(head, tNow('skillStore.status.deprecated'), 'is-muted');
 		}
-		if (view?.dirExists) {
+		if (coveredByVault) {
+			this.addTag(head, tNow('skillStore.badge.shadowed'), 'is-warn');
+		} else if (view?.dirExists) {
 			if (view.update === 'update') {
 				this.addTag(head, tNow('skillStore.badge.update', { version: entry.version }), 'is-update');
 			} else if (view.drift) {
@@ -786,6 +883,8 @@ export class SkillManageModal extends Modal {
 			} else {
 				this.addTag(head, tNow('skillStore.action.installed'), 'is-muted');
 			}
+		} else if (entry.status === 'active') {
+			this.addTag(head, tNow('skillStore.status.notInstalled'), 'is-muted');
 		}
 
 		main.createDiv({ cls: 'ratel-skill-desc', text: this.localizedDescription(entry) });
@@ -806,6 +905,8 @@ export class SkillManageModal extends Modal {
 		button.setDisabled(this.busy);
 		if (this.busyName === entry.name) {
 			button.setButtonText(tNow('skillStore.action.busy')).setDisabled(true);
+		} else if (coveredByVault) {
+			button.setButtonText(tNow('skillStore.badge.shadowed')).setDisabled(true);
 		} else if (entry.status === 'removed') {
 			button.setButtonText(tNow('skillStore.status.removed')).setDisabled(true);
 		} else if (!isMinAppVersionSatisfied(entry, this.plugin.manifest.version)) {
@@ -841,6 +942,23 @@ export class SkillManageModal extends Modal {
 		this.renderBody();
 	}
 
+	/**
+	 * 打开确认弹窗期间占用忙态,防止双击/回车并发打开第二个确认。
+	 *
+	 * @param name - 忙态名(技能名或 '*')
+	 * @param opener - 实际弹窗调用
+	 */
+	private async confirmPending(name: string, opener: () => Promise<boolean>): Promise<boolean> {
+		this.pendingName = name;
+		this.rowError = null;
+		this.renderBody();
+		try {
+			return await opener();
+		} finally {
+			this.pendingName = null;
+		}
+	}
+
 	/** 安装/更新/覆盖重装统一入口(串行)。 */
 	private async installEntry(entry: SkillIndexEntry): Promise<void> {
 		if (this.busy) return;
@@ -852,17 +970,21 @@ export class SkillManageModal extends Modal {
 			const storeView = this.storeViews.find((item) => item.name === peer);
 			return !installed && !storeView?.dirExists;
 		});
-		const confirmed = await showSkillInstallConfirmModal(this.app, {
-			entry,
-			currentVersion: view?.dirExists ? view.record.version : undefined,
-			drift: view?.drift,
-			coveredByVault,
-			peersMissing,
-		});
-		if (!confirmed) return;
+		const confirmed = await this.confirmPending(entry.name, () =>
+			showSkillInstallConfirmModal(this.app, {
+				entry,
+				currentVersion: view?.dirExists ? view.record.version : undefined,
+				drift: view?.drift,
+				coveredByVault,
+				peersMissing,
+			}),
+		);
+		if (!confirmed) {
+			this.renderBody();
+			return;
+		}
 
 		this.busyName = entry.name;
-		this.rowError = null;
 		this.renderBody();
 		try {
 			const result = await this.plugin.skillInstaller.install(entry, [
@@ -897,14 +1019,18 @@ export class SkillManageModal extends Modal {
 		this.clearGlobalError();
 		const previous = view.record.previous;
 		if (!previous) return;
-		const confirmed = await showSkillRollbackConfirmModal(this.app, {
-			name: view.name,
-			from: view.record.version,
-			to: previous.version,
-		});
-		if (!confirmed) return;
+		const confirmed = await this.confirmPending(view.name, () =>
+			showSkillRollbackConfirmModal(this.app, {
+				name: view.name,
+				from: view.record.version,
+				to: previous.version,
+			}),
+		);
+		if (!confirmed) {
+			this.renderBody();
+			return;
+		}
 		this.busyName = view.name;
-		this.rowError = null;
 		this.renderBody();
 		try {
 			const result = await this.plugin.skillInstaller.rollback(view.name, [
@@ -928,13 +1054,17 @@ export class SkillManageModal extends Modal {
 	private async uninstallEntry(view: InstalledStoreView): Promise<void> {
 		if (this.busy) return;
 		this.clearGlobalError();
-		const confirmed = await showSkillUninstallConfirmModal(this.app, {
-			name: view.name,
-			drift: view.drift,
-		});
-		if (!confirmed) return;
+		const confirmed = await this.confirmPending(view.name, () =>
+			showSkillUninstallConfirmModal(this.app, {
+				name: view.name,
+				drift: view.drift,
+			}),
+		);
+		if (!confirmed) {
+			this.renderBody();
+			return;
+		}
 		this.busyName = view.name;
-		this.rowError = null;
 		this.renderBody();
 		try {
 			await this.plugin.skillInstaller.uninstall(view.name);
@@ -982,8 +1112,13 @@ export class SkillManageModal extends Modal {
 	/** 清理目录已丢失的清单条目。 */
 	private async cleanupEntry(name: string): Promise<void> {
 		if (this.busy) return;
-		const confirmed = await showSkillCleanupConfirmModal(this.app, { name });
-		if (!confirmed) return;
+		const confirmed = await this.confirmPending(name, () =>
+			showSkillCleanupConfirmModal(this.app, { name }),
+		);
+		if (!confirmed) {
+			this.renderBody();
+			return;
+		}
 		await this.runBusy(
 			name,
 			async () => {
@@ -996,8 +1131,12 @@ export class SkillManageModal extends Modal {
 
 	/** 修复损坏清单:备份原文件后写空清单,不删除技能目录。 */
 	private async repairState(): Promise<void> {
-		const confirmed = await showSkillRepairConfirmModal(this.app);
-		if (!confirmed) return;
+		if (this.busy) return;
+		const confirmed = await this.confirmPending('*', () => showSkillRepairConfirmModal(this.app));
+		if (!confirmed) {
+			this.renderBody();
+			return;
+		}
 		await this.runBusy('*', async () => {
 			const result = await this.plugin.skillInstaller.repairState();
 			if (!result.repaired) {
@@ -1014,7 +1153,12 @@ export class SkillManageModal extends Modal {
 	private async checkUpdates(): Promise<void> {
 		await this.runBusy('*', async () => {
 			await this.loadStore(true);
-			if (!this.indexResult?.index) return;
+			if (!this.indexResult?.index) {
+				// 关键路径:检查更新失败要留下可见横幅,底栏按钮保持可重试。
+				this.checkFailed = true;
+				return;
+			}
+			this.checkFailed = false;
 			const names = this.storeViews.map((view) => view.name);
 			await this.plugin.skillInstaller.markChecked(names);
 			new Notice(tNow('skillStore.msg.checked', { count: names.length }));
@@ -1095,10 +1239,40 @@ export class SkillManageModal extends Modal {
 		return banner;
 	}
 
+	/** 展开/收起脚本授权列表,重建后焦点回到脚本链接。 */
+	private toggleScripts(name: string): void {
+		this.openScripts = this.openScripts === name ? null : name;
+		this.focusAfterRender = `ratel-skill-scripts-${name}`;
+		this.renderBody();
+	}
+
 	/** 展开/收起全文(行内卡片)。 */
 	private toggleDetails(name: string): void {
 		this.openDetails = this.openDetails === name ? null : name;
+		this.focusAfterRender = `ratel-skill-name-${name}`;
 		this.renderBody();
+	}
+
+	/** 商店错误原因 → 标题/说明(商店错误态与检查更新失败共用)。 */
+	private storeErrorCopy(
+		error: SkillIndexLoadResult['error'] | undefined,
+	): { title: string; desc: string } {
+		if (error === 'notFound') {
+			return {
+				title: tNow('skillStore.store.notFoundTitle'),
+				desc: tNow('skillStore.store.notFoundDesc'),
+			};
+		}
+		if (error === 'timeout') {
+			return {
+				title: tNow('skillStore.store.timeoutTitle'),
+				desc: tNow('skillStore.store.timeoutDesc'),
+			};
+		}
+		return {
+			title: tNow('skillStore.store.networkTitle'),
+			desc: tNow('skillStore.store.networkDesc'),
+		};
 	}
 
 	/** 把安装/卸载错误折算成用户可见文案。 */
@@ -1221,11 +1395,6 @@ export class SkillManageModal extends Modal {
 		}
 		new Notice(tNow('modal.skillManage.editHint', { path: dir }));
 	}
-}
-
-/** 预发布版本(如 1.0.0-beta.1)在商店与确认里标「测试版」。 */
-function isPrerelease(version: string | undefined): boolean {
-	return !!version && isExactSemver(version) && version.includes('-');
 }
 
 /** ISO 时间转本地短日期(缓存日期标注用)。 */

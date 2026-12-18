@@ -122,6 +122,11 @@ export function isExactSemver(value: string): boolean {
 	return SEMVER_PATTERN.test(value);
 }
 
+/** 是否为预发布 semver(如 `1.0.0-beta.1`),商店与确认统一用它标「测试版」。 */
+export function isPrereleaseVersion(value: string | undefined): boolean {
+	return !!value && isExactSemver(value) && value.includes('-');
+}
+
 /**
  * 比较两个 semver,返回 -1/0/1。
  *

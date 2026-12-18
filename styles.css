@@ -248,6 +248,7 @@
 	--ratel-orange-soft: rgba(var(--color-orange-rgb, 217, 160, 63), .14);
 	--ratel-green-soft: rgba(var(--color-green-rgb, 89, 185, 138), .14);
 	--ratel-red-soft: rgba(var(--color-red-rgb, 226, 104, 107), .14);
+	--ratel-font-smaller: var(--font-ui-smaller, 11.5px);
 	display: flex;
 	flex-direction: column;
 	width: min(780px, calc(100vw - 64px));
@@ -270,7 +271,7 @@
 
 .ratel-skill-manage-modal .modal-title {
 	padding: 16px 20px 12px;
-	font-size: 16px;
+	font-size: calc(var(--font-ui-medium, 15px) * 1.07);
 	font-weight: 600;
 	line-height: 1.4;
 	border-bottom: 1px solid var(--background-modifier-border);
@@ -278,7 +279,7 @@
 
 .ratel-skill-sub {
 	margin: 3px 0 0;
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
 	font-weight: 400;
 	line-height: 1.5;
 	color: var(--text-faint);
@@ -304,16 +305,18 @@
 	appearance: none;
 	border: 0;
 	border-bottom: 2px solid transparent;
-	background: none;
+	background: transparent;
 	padding: 10px 1px 8px;
 	font: inherit;
-	font-size: 13.5px;
+	font-size: calc(var(--font-ui-small, 13px) * 1.04);
 	line-height: 1.55;
+	height: auto;
+	box-shadow: none;
 	color: var(--text-muted);
 	cursor: pointer;
 }
 
-.ratel-skill-tab:hover { color: var(--text-normal); background: none; }
+.ratel-skill-tab:hover { color: var(--text-normal); background: transparent; }
 
 .ratel-skill-tab.is-active {
 	color: var(--text-normal);
@@ -324,7 +327,7 @@
 .ratel-skill-tab-count {
 	padding: 0 5px;
 	border-radius: 8px;
-	font-size: 10.5px;
+	font-size: calc(var(--ratel-font-smaller) * .913);
 	line-height: 1.7;
 	font-weight: 500;
 	background: var(--background-secondary-alt);
@@ -340,14 +343,14 @@
 }
 
 .ratel-skill-section-title {
-	font-size: 12px;
+	font-size: calc(var(--ratel-font-smaller) * 1.043);
 	font-weight: 600;
 	letter-spacing: .03em;
 	color: var(--text-muted);
 	text-transform: uppercase;
 }
 
-.ratel-skill-section-note { font-size: 11px; color: var(--text-faint); }
+.ratel-skill-section-note { font-size: calc(var(--ratel-font-smaller) * .957); color: var(--text-faint); }
 .ratel-skill-section-line { flex: 1; height: 1px; background: var(--background-modifier-border); }
 
 /* 行卡片 */
@@ -366,18 +369,26 @@
 .ratel-skill-name {
 	appearance: none;
 	border: 0;
-	background: none;
+	background: transparent;
 	padding: 0;
 	font: inherit;
-	font-size: 13.5px;
+	font-size: calc(var(--font-ui-small, 13px) * 1.04);
 	font-weight: 600;
 	line-height: 1.55;
+	height: auto;
+	box-shadow: none;
+	text-align: left;
 	color: var(--text-normal);
 }
 
 .ratel-skill-name.is-clickable { cursor: pointer; }
-.ratel-skill-name.is-clickable:hover { color: var(--interactive-accent); background: none; box-shadow: none; }
-.ratel-skill-desc { margin-top: 3px; font-size: 12px; line-height: 1.5; color: var(--text-muted); }
+.ratel-skill-name.is-clickable:hover { color: var(--interactive-accent); background: transparent; box-shadow: none; }
+.ratel-skill-desc {
+	margin-top: 3px;
+	font-size: calc(var(--ratel-font-smaller) * 1.043);
+	line-height: 1.5;
+	color: var(--text-muted);
+}
 
 .ratel-skill-meta {
 	display: flex;
@@ -385,13 +396,18 @@
 	align-items: center;
 	gap: 4px 10px;
 	margin-top: 4px;
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
 	line-height: 1.5;
 	color: var(--text-faint);
 }
 
 .ratel-skill-meta .sep { opacity: .5; }
-.ratel-skill-hint { margin-top: 4px; font-size: 11.5px; line-height: 1.5; color: var(--text-faint); }
+.ratel-skill-hint {
+	margin-top: 4px;
+	font-size: var(--ratel-font-smaller);
+	line-height: 1.5;
+	color: var(--text-faint);
+}
 
 .ratel-skill-actions {
 	display: flex;
@@ -411,7 +427,7 @@
 	padding: 0 6px;
 	border: 1px solid transparent;
 	border-radius: 9px;
-	font-size: 10.5px;
+	font-size: calc(var(--ratel-font-smaller) * .913);
 	line-height: 1.7;
 	font-weight: 500;
 	color: var(--text-muted);
@@ -483,7 +499,7 @@
 .ratel-skill-panel-actions button,
 .ratel-skill-banner-actions button,
 .ratel-skill-empty button {
-	font-size: 12px;
+	font-size: calc(var(--ratel-font-smaller) * 1.043);
 	line-height: 1.7;
 	height: auto;
 	padding: 3px 10px;
@@ -532,15 +548,18 @@
 .ratel-skill-link {
 	appearance: none;
 	border: 0;
-	background: none;
+	background: transparent;
 	padding: 0;
 	font: inherit;
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
+	line-height: inherit;
+	height: auto;
+	box-shadow: none;
 	color: var(--interactive-accent);
 	cursor: pointer;
 }
 
-.ratel-skill-link:hover { text-decoration: underline; background: none; box-shadow: none; }
+.ratel-skill-link:hover { text-decoration: underline; background: transparent; box-shadow: none; }
 .ratel-skill-link.is-warn { color: var(--text-error); }
 
 .ratel-skill-detail {
@@ -549,7 +568,7 @@
 	border: 1px solid var(--background-modifier-border);
 	border-radius: 6px;
 	background: var(--background-secondary);
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
 	line-height: 1.6;
 	color: var(--text-muted);
 }
@@ -557,7 +576,7 @@
 .ratel-skill-detail pre {
 	margin: 0;
 	white-space: pre-wrap;
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
 }
 
 .ratel-skill-fulltext {
@@ -572,15 +591,15 @@
 	display: flex;
 	align-items: center;
 	gap: 8px;
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
 	color: var(--text-muted);
 }
 
-.ratel-skill-store-script-row .setting-item-description { font-size: 11.5px; }
+.ratel-skill-store-script-row .setting-item-description { font-size: var(--ratel-font-smaller); }
 
 .ratel-skill-store-loading {
 	margin: 16px 0;
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
 	color: var(--text-muted);
 }
 
@@ -591,7 +610,7 @@
 	border-radius: 4px;
 	background: var(--ratel-red-soft);
 	color: var(--text-error);
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
 	line-height: 1.55;
 }
 
@@ -609,8 +628,17 @@
 .ratel-skill-banner.is-warn { border-left-color: var(--color-red); }
 .ratel-skill-banner.is-muted { border-left-color: var(--background-modifier-border-strong); }
 .ratel-skill-banner-body { flex: 1; min-width: 0; }
-.ratel-skill-banner-title { font-size: 12.5px; font-weight: 600; color: var(--text-normal); }
-.ratel-skill-banner-desc { margin-top: 2px; font-size: 11.5px; line-height: 1.55; color: var(--text-muted); }
+.ratel-skill-banner-title {
+	font-size: calc(var(--ratel-font-smaller) * 1.087);
+	font-weight: 600;
+	color: var(--text-normal);
+}
+.ratel-skill-banner-desc {
+	margin-top: 2px;
+	font-size: var(--ratel-font-smaller);
+	line-height: 1.55;
+	color: var(--text-muted);
+}
 .ratel-skill-banner-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
 
 .ratel-skill-panel-actions {
@@ -631,7 +659,7 @@
 
 .ratel-skill-empty-title {
 	margin-bottom: 4px;
-	font-size: 13px;
+	font-size: var(--font-ui-small, 13px);
 	font-weight: 600;
 	color: var(--text-normal);
 }
@@ -639,7 +667,7 @@
 .ratel-skill-empty-desc {
 	max-width: 420px;
 	margin: 0 auto 12px;
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
 	line-height: 1.6;
 	color: var(--text-faint);
 }
@@ -652,7 +680,7 @@
 	padding: 10px 20px;
 	border-top: 1px solid var(--background-modifier-border);
 	background: var(--background-secondary);
-	font-size: 11.5px;
+	font-size: var(--ratel-font-smaller);
 	line-height: 1.5;
 	color: var(--text-faint);
 	flex-shrink: 0;

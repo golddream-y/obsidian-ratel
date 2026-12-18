@@ -1687,6 +1687,7 @@ export interface SkillStoreStrings {
 	'skillStore.store.retry': string;
 	'skillStore.store.retryStore': string;
 	'skillStore.store.viewInstalled': string;
+	'skillStore.store.checkFailedTitle': string;
 	'skillStore.store.checkUpdates': string;
 	'skillStore.store.corrupt': string;
 	'skillStore.store.notFoundTitle': string;
@@ -1733,6 +1734,7 @@ export interface SkillStoreStrings {
 	'skillStore.channel.recommended': string;
 	'skillStore.status.deprecated': string;
 	'skillStore.status.removed': string;
+	'skillStore.status.notInstalled': string;
 	'skillStore.badge.store': string;
 	'skillStore.badge.drift': string;
 	'skillStore.badge.builtinOld': string;
@@ -1748,6 +1750,8 @@ export interface SkillStoreStrings {
 	'skillStore.action.installed': string;
 	'skillStore.action.busy': string;
 	'skillStore.action.uninstall': string;
+	'skillStore.action.uninstallStore': string;
+	'skillStore.action.openVaultVersion': string;
 	'skillStore.action.rollback': string;
 	'skillStore.action.cleanupEntry': string;
 	'skillStore.action.repairState': string;
