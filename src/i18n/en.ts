@@ -1617,7 +1617,7 @@ export const en: Strings = {
   'skillStore.tab.listLabel': 'Skill views',
   'skillStore.tab.installed': 'Installed',
   'skillStore.tab.store': 'Store',
-  'skillStore.subtitle': '{count} active skills · Priority personal > official/recommended > built-in',
+  'skillStore.subtitle': '{count} skills · {enabled} enabled',
   'skillStore.foot.hint': 'Skill folders: ~/.ratel/skills · vault .ratel/skills · built-in read-only',
   'skillStore.foot.hintLabel': 'Skill folders ⓘ',
   'skillStore.source.vault': 'vault · in vault',

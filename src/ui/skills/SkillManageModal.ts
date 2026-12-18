@@ -204,7 +204,11 @@ export class SkillManageModal extends Modal {
 		this.titleEl.setText(tNow('modal.skillManage.title'));
 		let subtitle: string;
 		if (this.activeTab === 'installed') {
-			subtitle = tNow('skillStore.subtitle', { count: this.plugin.skillRegistry.getAll().length });
+			const skills = this.plugin.skillRegistry.getAll();
+			const enabled = skills.filter((skill) =>
+				this.plugin.skillRegistry.isEnabled(skill.manifest.name),
+			).length;
+			subtitle = tNow('skillStore.subtitle', { count: skills.length, enabled });
 		} else if (this.loadingStore) {
 			subtitle = tNow('skillStore.store.subtitleLoading');
 		} else if (!this.indexResult?.index) {
@@ -1843,17 +1847,25 @@ export class SkillManageModal extends Modal {
 		this.checkFailed = false;
 		this.renderBody();
 		try {
-			const [result, stateRead] = await Promise.all([
-				this.plugin.skillIndex.load(force),
-				this.plugin.skillInstaller.getState(),
-			]);
-			this.indexResult = result;
-			this.stateCorrupt = stateRead.corrupt;
-			this.storeViews = await this.plugin.skillInstaller.describeInstalled(result.index?.skills ?? []);
-			this.storeLoaded = true;
-		} catch (err) {
-			devLogger.error('skill', '读取技能商店失败', err);
-			this.indexResult = { index: null, source: 'none', error: 'network' };
+			// 关键路径:索引错误分类(network/timeout/notFound)必须原样保留;
+			// 托管清单读取失败不能把 404 覆盖成「网络不可达」。
+			try {
+				this.indexResult = await this.plugin.skillIndex.load(force);
+			} catch (err) {
+				devLogger.error('skill', '读取技能商店索引失败', err);
+				this.indexResult = { index: null, source: 'none', error: 'network' };
+			}
+			try {
+				const stateRead = await this.plugin.skillInstaller.getState();
+				this.stateCorrupt = stateRead.corrupt;
+				this.storeViews = await this.plugin.skillInstaller.describeInstalled(
+					this.indexResult?.index?.skills ?? [],
+				);
+			} catch (err) {
+				devLogger.error('skill', '读取技能托管清单失败', err);
+				this.stateCorrupt = false;
+				this.storeViews = [];
+			}
 			this.storeLoaded = true;
 		} finally {
 			this.loadingStore = false;
