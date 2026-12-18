@@ -52,8 +52,9 @@ export async function classifyIntent(
 		// 关键路径:maxTokens=5 限制输出长度,降低成本(意图词 + 少量噪声)
 		const stream = deps.llm.chat({
 			messages,
-			options: { maxTokens: 5 },
 			signal: deps.signal,
+			// 辅助短任务:关掉 thinking,只留分类词的空间。
+			options: { maxTokens: 5, thinking: 'disabled' },
 		});
 		for await (const delta of stream) {
 			if (deps.signal?.aborted) throw new Error('请求已取消');

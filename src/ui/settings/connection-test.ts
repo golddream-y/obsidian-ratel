@@ -108,7 +108,8 @@ export async function runConnectionTest(
 		// 关键路径:只为确认鉴权与模型可用，收到首个增量即 break；不消费内容，故不绑定变量。
 		for await (const _ of client.chat({
 			messages: [{ role: "user", content: "hi" }],
-			options: { maxTokens: 1 },
+			// 连通性探测:关掉 thinking,不花推理 token。
+			options: { maxTokens: 1, thinking: 'disabled' },
 			signal: controller.signal,
 		})) {
 			break;

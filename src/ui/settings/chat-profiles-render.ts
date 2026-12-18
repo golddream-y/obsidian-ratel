@@ -34,6 +34,11 @@ import {
 } from "../../settings/chat-profiles";
 import { planChatProfileDeletion } from "../../settings/chat-profile-delete";
 import { requestChatProfileDelete } from "./chat-profile-delete-actions";
+import {
+	openChatProfilePageOnce,
+	releaseChatProfilePage,
+	returnToSettingsList,
+} from "./chat-profile-page-nav";
 import { renderChatProfileRow } from "./chat-profile-row";
 import { activateChatProfile } from "../chat/activate-chat-profile";
 import {
@@ -149,14 +154,11 @@ function openProfilePage(
 	plugin: RatelVaultPlugin,
 	profileId: string,
 ): boolean {
-	const modal = (
-		app as unknown as {
-			setting?: { openPage?: (page: unknown) => void };
-		}
-	).setting;
-	if (typeof modal?.openPage !== "function") return false;
-	modal.openPage(new ChatProfileSettingPage(app, plugin, profileId));
-	return true;
+	return openChatProfilePageOnce(
+		app,
+		profileId,
+		() => new ChatProfileSettingPage(app, plugin, profileId),
+	);
 }
 
 /**
@@ -251,13 +253,10 @@ export function buildChatProfileList(
  * 某一套配置的编辑页。标题就是这套的名字，由设置框架的返回回到列表。
  */
 export class ChatProfileSettingPage extends SettingPage {
-	private closed = false;
 	/** 在这一页里再进「选择供应商」，框架的返回仍回到配置列表。 */
 	private pickingProvider = false;
 	/** 进入本页时列表上显示的名称和模型。返回后用来找到那一行。 */
 	private listSnapshot: { name: string; model: string } | null = null;
-	/** 列表行回到设置面板时改名称。返回动画结束后才插回，不能只刷一次。 */
-	private listObserver: MutationObserver | null = null;
 
 	constructor(
 		private app: App,
@@ -271,6 +270,18 @@ export class ChatProfileSettingPage extends SettingPage {
 		this.renderPage();
 	}
 
+	/**
+	 * 复用当前页换一套配置 — 栈上已有详情页时不再入栈，避免返回要按多次。
+	 *
+	 * @param profileId - 要显示的配置 id
+	 */
+	openProfile(profileId: string): void {
+		this.profileId = profileId;
+		this.pickingProvider = false;
+		this.listSnapshot = null;
+		this.display();
+	}
+
 	/** 宿主 display 保留为入口，页面内刷新复用独立渲染方法。 */
 	private renderPage(): void {
 		const { containerEl } = this;
@@ -279,14 +290,13 @@ export class ChatProfileSettingPage extends SettingPage {
 			(item) => item.id === this.profileId,
 		);
 		if (!profile) {
-			// 关键路径:这一套已被删除时不再渲染一页空白,直接退回列表。
-			this.hide();
+			// 关键路径:这一套已被删除时不再渲染一页空白,关掉再打开设置让框架回到列表。
+			returnToSettingsList(this.app);
 			return;
 		}
 		if (!this.listSnapshot) {
 			this.listSnapshot = { name: profile.name, model: profile.model };
 		}
-		this.ensureListWatch();
 		// 与高级里声明式二级页相同：setting-group > setting-items，内边距交给框架。
 		const body = containerEl
 			.createDiv({ cls: "setting-group" })
@@ -340,46 +350,30 @@ export class ChatProfileSettingPage extends SettingPage {
 				const root = this.plugin.settingTab?.containerEl;
 				if (root) this.writeListRow(root);
 			},
-			// 删除成功后这一套已经不存在，直接退回列表；hide() 会重画列表行。
-			() => this.hide(),
+			// 删除成功后这一套已经不存在：请求框架回到列表，而不是只 hide 内容。
+			() => returnToSettingsList(this.app),
 		);
 	}
 
+	/**
+	 * 框架在返回、切 Tab、关设置时调用。这里只做清理与列表行同步，不再触发重绘。
+	 *
+	 * 关键路径(hide 不是导航命令):之前在这里 setTimeout 里调 `tab.update()`，
+	 * 返回时重绘会把刚出栈的页面又画回来，表现为「返回要按两次」。
+	 */
 	override hide(): void {
-		if (this.closed) return;
-		this.closed = true;
+		releaseChatProfilePage(this);
+		this.syncListRow();
 		super.hide();
-		const tab = this.plugin.settingTab;
-		if (!tab?.containerEl) return;
-		const scope =
-			tab.containerEl.closest(".modal") ??
-			tab.containerEl.parentElement ??
-			tab.containerEl;
-		// 返回动画结束后列表才插回。晚一拍重画，并用当时的文字把那一行改掉。
-		window.setTimeout(() => {
-			if (!tab.containerEl.isConnected) return;
-			tab.update();
-			this.writeListRow(scope);
-		}, 50);
-		window.setTimeout(() => this.stopListWatch(), 2000);
 	}
 
-	/** 监听设置面板。列表行一旦插回来，就写成当前名称和模型。 */
-	private ensureListWatch(): void {
-		if (this.listObserver) return;
+	/** 把列表里这一行同步成当前名称与模型；配置已被删除时移除该行。 */
+	private syncListRow(): void {
 		const tab = this.plugin.settingTab;
-		const scope = tab?.containerEl?.closest(".modal") ?? tab?.containerEl;
-		if (!scope) return;
-		this.listObserver = new MutationObserver(() => {
-			if (!this.writeListRow(scope)) return;
-			if (this.closed) this.stopListWatch();
-		});
-		this.listObserver.observe(scope, { childList: true, subtree: true });
-	}
-
-	private stopListWatch(): void {
-		this.listObserver?.disconnect();
-		this.listObserver = null;
+		const root = tab?.containerEl;
+		if (!root) return;
+		const scope = root.closest(".modal") ?? root.parentElement ?? root;
+		this.writeListRow(scope);
 	}
 
 	/**
@@ -389,10 +383,14 @@ export class ChatProfileSettingPage extends SettingPage {
 	 */
 	private writeListRow(root: ParentNode): boolean {
 		const snapshot = this.listSnapshot;
+		if (!snapshot) return false;
 		const profile = this.plugin.settings.chatProfiles.find(
 			(item) => item.id === this.profileId,
 		);
-		if (!snapshot || !profile) return false;
+		if (!profile) {
+			// 删除后返回列表：目标行已不存在，直接把这一行摘掉，不整页重绘。
+			return this.removeListRow(root, snapshot.name);
+		}
 		if (snapshot.name === profile.name && snapshot.model === profile.model)
 			return true;
 		let wrote = false;
@@ -429,6 +427,23 @@ export class ChatProfileSettingPage extends SettingPage {
 		snapshot.name = profile.name;
 		snapshot.model = profile.model;
 		return true;
+	}
+
+	/** 按进入时记下的名称找到列表行并移除。 */
+	private removeListRow(root: ParentNode, name: string): boolean {
+		const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+		let current = walker.nextNode();
+		while (current) {
+			if (current.textContent?.trim() === name) {
+				const item = current.parentElement?.closest(".setting-item");
+				if (item && item.querySelectorAll(".setting-item-name").length === 1) {
+					item.remove();
+					return true;
+				}
+			}
+			current = walker.nextNode();
+		}
+		return false;
 	}
 }
 
@@ -864,7 +879,7 @@ function renderProviderFields(
  *
  * 名单里存在 0.003 这类小单价，固定两位小数会显示成 0，因此按三位截断再去尾零。
  */
-function usdUnitPrice(price: number | undefined): string | null {
+export function usdUnitPrice(price: number | undefined): string | null {
 	if (typeof price !== "number" || !Number.isFinite(price) || price < 0)
 		return null;
 	return String(Math.round(price * 1000) / 1000);
@@ -874,7 +889,7 @@ function usdUnitPrice(price: number | undefined): string | null {
  * 下拉选项文字：模型 id 后附每百万 tokens 的美元单价。
  * 输入或输出缺一侧就不凑数，避免把未知价格显示成 0。
  */
-function modelOptionLabel(id: string, cost: CatalogCost | undefined): string {
+export function modelOptionLabel(id: string, cost: CatalogCost | undefined): string {
 	if (!cost) return id;
 	const input = usdUnitPrice(cost.input);
 	const output = usdUnitPrice(cost.output);

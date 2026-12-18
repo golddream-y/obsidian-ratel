@@ -59,7 +59,8 @@ export async function rewriteQuery(
 
 		let output = '';
 		// 关键路径:maxTokens=100,2 个改写 * ~50 tokens。
-		const stream = deps.llm.chat({ messages, options: { maxTokens: 100 } });
+		// 辅助短任务:关掉 thinking,避免推理 token 吃满 maxTokens 导致改写为空。
+		const stream = deps.llm.chat({ messages, options: { maxTokens: 100, thinking: 'disabled' } });
 		for await (const delta of stream) {
 			if (delta.text) output += delta.text;
 		}
