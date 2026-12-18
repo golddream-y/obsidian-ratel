@@ -332,10 +332,10 @@
 
 **包与版本**
 
-| 技能 | npm 包（建议名，最终以索引为准） | channel | 版本 | scripts |
+| 技能 | npm 包（最终名） | channel | 版本（beta 快照） | scripts |
 | --- | --- | --- | --- | --- |
-| `install-diary-plugins` | `ratel-skill-install-diary-plugins` | official | `1.0.0` | 无 |
-| `diary-month-ledger` | `ratel-skill-diary-month-ledger` | official | `1.0.0` | 无 |
+| `install-diary-plugins` | `@ratel-works/obsidian-skill-install-diary-plugins` | official | `1.0.0-beta.1` | 无 |
+| `diary-month-ledger` | `@ratel-works/obsidian-skill-diary-month-ledger` | official | `1.0.0-beta.1` | 无 |
 
 两个索引条目互填 `peers`，`hasScripts: false`；`minAppVersion` 填首个带商店的插件版本。
 
