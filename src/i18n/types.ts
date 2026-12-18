@@ -1691,6 +1691,8 @@ export interface SkillStoreStrings {
 	'skillStore.detail.scriptsNote': string;
 	'skillStore.detail.metadata': string;
 	'skillStore.detail.openInFiles': string;
+	'skillStore.detail.copyPath': string;
+	'skillStore.detail.copied': string;
 	'skillStore.detail.fileReadonly': string;
 	'skillStore.detail.fileExec': string;
 	'skillStore.detail.fileTrusted': string;

@@ -1636,6 +1636,8 @@ export const en: Strings = {
   'skillStore.detail.scriptsNote': 'listed only, never run',
   'skillStore.detail.metadata': 'Metadata',
   'skillStore.detail.openInFiles': 'Open in files',
+  'skillStore.detail.copyPath': 'Copy path',
+  'skillStore.detail.copied': 'Path copied',
   'skillStore.detail.fileReadonly': 'Read-only · preview',
   'skillStore.detail.fileExec': 'Executable · needs trust',
   'skillStore.detail.fileTrusted': 'Trusted',

@@ -399,11 +399,22 @@ export class SkillManageModal extends Modal {
 			text: this.detailSourceLine(skill, view),
 		});
 		head.createDiv({ cls: 'ratel-skill-row-spacer' });
+		const actions = this.buildActions(skill, view, entry, pending);
+		// 原型详情顶部始终保留 ⋯:builtin 没有编辑/删除,只提供复制路径。
+		if (actions.length === 0 && skill.source === 'builtin') {
+			actions.push({
+				text: tNow('skillStore.detail.copyPath'),
+				onClick: () => {
+					this.menuFor = null;
+					this.copySkillPath(skill);
+				},
+			});
+		}
 		this.renderRowMenu(
 			head,
 			`detail:${name}`,
 			`ratel-skill-detail-menu-${name}`,
-			this.buildActions(skill, view, entry, pending),
+			actions,
 			tNow('skillStore.menu.label'),
 		);
 		if (!coveredByVault) this.renderToggle(head, name);
@@ -667,6 +678,19 @@ export class SkillManageModal extends Modal {
 
 	private isCoveredByVault(skill: Skill, view: InstalledStoreView | undefined): boolean {
 		return skill.source === 'vault' && view !== undefined;
+	}
+
+	/** 复制技能目录(builtin 为打包目录),失败时退回路径提示。 */
+	private copySkillPath(skill: Skill): void {
+		const clipboard = navigator.clipboard as Clipboard | undefined;
+		if (!clipboard) {
+			new Notice(tNow('modal.skillManage.editHint', { path: skill.dir }));
+			return;
+		}
+		void clipboard.writeText(skill.dir).then(
+			() => new Notice(tNow('skillStore.detail.copied')),
+			() => new Notice(tNow('modal.skillManage.editHint', { path: skill.dir })),
+		);
 	}
 
 	private isScriptTrusted(name: string, rel: string): boolean {

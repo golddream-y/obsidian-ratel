@@ -1666,6 +1666,8 @@ const skillStoreZh: SkillStoreStrings = {
   'skillStore.detail.scriptsNote': '只列不跑',
   'skillStore.detail.metadata': '元数据',
   'skillStore.detail.openInFiles': '在文件中打开',
+  'skillStore.detail.copyPath': '复制路径',
+  'skillStore.detail.copied': '已复制路径',
   'skillStore.detail.fileReadonly': '只读 · 预览',
   'skillStore.detail.fileExec': '可执行 · 需授权',
   'skillStore.detail.fileTrusted': '已授权',
