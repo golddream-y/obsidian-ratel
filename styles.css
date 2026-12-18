@@ -748,6 +748,7 @@
 	display: flex;
 	flex: 0 0 auto;
 	align-items: center;
+	box-sizing: border-box;
 	gap: 8px;
 	min-height: 56px;
 	padding: 11px 18px;
@@ -782,6 +783,7 @@
 
 .ratel-skill-detail-body {
 	flex: 1 1 auto;
+	box-sizing: border-box;
 	max-height: 540px;
 	min-height: 0;
 	padding: 0 20px 18px;
@@ -926,6 +928,7 @@
 .ratel-skill-file-row {
 	display: flex;
 	align-items: center;
+	box-sizing: border-box;
 	gap: 8px;
 	min-height: 30px;
 	padding: 3px 7px;
@@ -1184,6 +1187,7 @@
 	flex: 0 0 auto;
 	align-items: center;
 	justify-content: space-between;
+	box-sizing: border-box;
 	gap: 12px;
 	min-height: 48px;
 	padding: 9px 18px;
