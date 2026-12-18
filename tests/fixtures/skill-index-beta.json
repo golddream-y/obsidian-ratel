@@ -1,0 +1,50 @@
+{
+	"schemaVersion": 1,
+	"updatedAt": "2026-12-17T00:00:00Z",
+	"skills": [
+		{
+			"name": "install-diary-plugins",
+			"channel": "official",
+			"status": "active",
+			"description": "安装日记环境：Day Planner、Templater、Dataview 与日记/台账模板",
+			"descriptionI18n": {
+				"en": "Set up the diary environment: Day Planner, Templater, Dataview, and diary/ledger templates"
+			},
+			"package": "@ratel-works/obsidian-skill-install-diary-plugins",
+			"version": "1.0.0-beta.1",
+			"integrity": "sha512-a3O+vl/XVpjvBA75z9eWv+B3WuqgFUpU54bGjqvxV1K0lxCMK7JW0PElsTgrzNIccBXzdKTf2CpEOWVdSNBLsQ==",
+			"minAppVersion": "1.6.0",
+			"author": {
+				"name": "golddream-y",
+				"url": "https://github.com/golddream-y"
+			},
+			"repo": "https://github.com/golddream-y/obsidian-ratel",
+			"license": "MIT",
+			"hasScripts": false,
+			"peers": ["diary-month-ledger"],
+			"publishedAt": "2026-12-17T00:00:00Z"
+		},
+		{
+			"name": "diary-month-ledger",
+			"channel": "official",
+			"status": "active",
+			"description": "日记与月度台账：晨间计划、收尾同步、月末复盘",
+			"descriptionI18n": {
+				"en": "Diary and monthly ledger: morning plan, wrap-up sync, and month-end review"
+			},
+			"package": "@ratel-works/obsidian-skill-diary-month-ledger",
+			"version": "1.0.0-beta.1",
+			"integrity": "sha512-tQS/8L61Yxry+hjuicfPyEulo227Z1wH5JcbxVghnW8fHQ/FYzFC1sRnSrMq16TBiQjQQmKHtBBa2jhiYNIXxQ==",
+			"minAppVersion": "1.6.0",
+			"author": {
+				"name": "golddream-y",
+				"url": "https://github.com/golddream-y"
+			},
+			"repo": "https://github.com/golddream-y/obsidian-ratel",
+			"license": "MIT",
+			"hasScripts": false,
+			"peers": ["install-diary-plugins"],
+			"publishedAt": "2026-12-17T00:00:00Z"
+		}
+	]
+}

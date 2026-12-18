@@ -16,12 +16,20 @@ import { pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 const REPO_ROOT = process.cwd();
-const INDEX_PATH = path.join(REPO_ROOT, 'docs/skill-index.json');
+const ARGS = process.argv.slice(2);
+const INDEX_ARG = ARGS.indexOf('--index');
+const INDEX_PATH = path.join(
+	REPO_ROOT,
+	INDEX_ARG >= 0 && ARGS[INDEX_ARG + 1] ? ARGS[INDEX_ARG + 1] : 'docs/skill-index.json',
+);
+const ALLOW_EMPTY = ARGS.includes('--allow-empty');
+const OFFLINE = ARGS.includes('--offline');
 const MAX_INDEX_BYTES = 512 * 1024;
 const MAX_TARBALL_BYTES = 5 * 1024 * 1024;
 const MAX_INSTRUCTIONS_BYTES = 8192;
 const REGISTRY_HOST = 'registry.npmjs.org';
 const DIARY_SKILLS = ['install-diary-plugins', 'diary-month-ledger'];
+const MIN_DIARY_VERSION = '1.0.0-beta.1';
 
 const failures = [];
 
@@ -81,7 +89,12 @@ async function main() {
 		}
 		const entries = parsed.index.skills;
 		if (entries.length === 0) {
-			console.log('索引为空:仅做结构与共享模块校验(官方包发布后需补登记)。');
+			// 关键路径:空索引意味着商店不可用,发布必须阻断;仅迁移期允许显式放行。
+			if (!ALLOW_EMPTY) {
+				fail('index', '索引为空:发布前必须登记官方技能(仅迁移期可用 --allow-empty)');
+			} else {
+				console.log('索引为空:--allow-empty 已放行,不执行商店校验。');
+			}
 			return;
 		}
 
@@ -94,13 +107,23 @@ async function main() {
 			if (!entry.repo) fail(entry.name, 'repo 为空');
 		}
 
-		// 9. 日记两件成对、同为 official、版本 1.0.0
+		// 9. 日记两件必须同时存在、同为 official、版本不低于首发预发布
 		const presentDiary = DIARY_SKILLS.filter((name) => entries.some((entry) => entry.name === name));
-		if (presentDiary.length === 1) {
-			fail('index', `日记两件必须成对出现,当前只有 ${presentDiary[0]}`);
+		if (presentDiary.length !== DIARY_SKILLS.length) {
+			const missing = DIARY_SKILLS.filter((name) => !presentDiary.includes(name));
+			fail('index', `日记两件必须同时存在,缺少 ${missing.join('、')}`);
 		}
 
 		for (const entry of entries) {
+			// 10. 日记包约束(不依赖网络,离线模式同样执行)
+			if (DIARY_SKILLS.includes(entry.name)) {
+				if (entry.channel !== 'official') fail(entry.name, '日记包必须为 official');
+				if (module.compareSemver(entry.version, MIN_DIARY_VERSION) < 0) {
+					fail(entry.name, `日记包版本必须不低于 ${MIN_DIARY_VERSION}`);
+				}
+			}
+
+			if (OFFLINE) continue;
 			try {
 				// 4. npm 固定版本、integrity、tarball host
 				const dist = await readRegistryDist(entry);
@@ -142,14 +165,10 @@ async function main() {
 					if (repoResponse.status >= 400) fail(entry.name, `repo 不可访问: ${repoResponse.status}`);
 				}
 
-				// 10. 日记包约束
-				if (DIARY_SKILLS.includes(entry.name)) {
-					if (entry.channel !== 'official') fail(entry.name, '日记包必须为 official');
-					if (entry.version !== '1.0.0') fail(entry.name, '日记包版本必须为 1.0.0');
-					if (entry.name === 'install-diary-plugins') {
-						for (const rel of ['references/daily-note-template.md', 'references/month-note-template.md']) {
-							if (!extracted.files.has(rel)) fail(entry.name, `缺少 ${rel}`);
-						}
+				// 10b. 日记包模板文件(tarball 内容,离线模式跳过)
+				if (entry.name === 'install-diary-plugins') {
+					for (const rel of ['references/daily-note-template.md', 'references/month-note-template.md']) {
+						if (!extracted.files.has(rel)) fail(entry.name, `缺少 ${rel}`);
 					}
 				}
 			} catch (err) {
