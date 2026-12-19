@@ -321,6 +321,15 @@ function findButton(text: string): FakeButton | undefined {
 	return ui.buttons.find((button) => button.text === text);
 }
 
+/** 读取 styles.css 中某个选择器后的第一个声明块(样式契约测试用)。 */
+function cssBlock(css: string, selector: string): string {
+	const index = css.indexOf(selector);
+	expect(index).toBeGreaterThan(-1);
+	const start = css.indexOf('{', index);
+	const end = css.indexOf('}', start);
+	return css.slice(start + 1, end);
+}
+
 /** 构造假的插件依赖。 */
 function makePlugin(skills: Skill[]) {
 	return {
@@ -681,6 +690,7 @@ describe('技能管理 Modal 交互回归', () => {
 		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
 		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
 		expect(texts.some((text) => text.includes('网络不可达'))).toBe(true);
+		expect(texts.some((text) => text.includes('索引未发布'))).toBe(false);
 		expect(texts.some((text) => text.includes('已安装技能仍可正常启停'))).toBe(true);
 		// 离线态不再重复内置长列表。
 		expect(texts).not.toContain('ratel-config');
@@ -1180,6 +1190,41 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(findAllByClass(contentEl, 'ratel-skill-md').length).toBeGreaterThan(0);
 	});
 
+	it('索引 404 - 托管清单读取失败也不改判为网络不可达', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		plugin.skillIndex.load.mockResolvedValue({ index: null, source: 'none', error: 'notFound' } as never);
+		plugin.skillInstaller.describeInstalled.mockRejectedValue(new Error('injected state failure'));
+		const modal = new SkillManageModal({} as never, plugin as never);
+		modal.open();
+		await flush();
+		await flush();
+
+		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
+		const texts = collectText(ui.modals[ui.modals.length - 1]!.contentEl);
+		expect(texts.some((text) => text.includes('索引未发布'))).toBe(true);
+		expect(texts.some((text) => text.includes('网络不可达'))).toBe(false);
+	});
+
+	it('Header 副标题 - 只留计数与启用数 - 不再写优先级', () => {
+		ui.buttons.length = 0;
+		const modal = openModal(makePlugin([VAULT_SKILL]));
+		const titleTexts = collectText((modal as unknown as { titleEl: FakeEl }).titleEl);
+		expect(titleTexts).toContain('共 1 个技能 · 1 个已启用');
+		expect(titleTexts.some((text) => text.includes('优先级'))).toBe(false);
+	});
+
+	it('Tab 结构 - 两个原生 button - 计数徽标独立 span', () => {
+		ui.buttons.length = 0;
+		const modal = openModal(makePlugin([VAULT_SKILL, BUILTIN_SKILL]));
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		const tabs = findAllByClass(contentEl, 'ratel-skill-tab');
+		expect(tabs).toHaveLength(2);
+		expect(tabs.every((tab) => tab.tag === 'button')).toBe(true);
+		expect(findAllByClass(contentEl, 'ratel-skill-tab-count')).toHaveLength(1);
+		expect(findAllByClass((modal as unknown as { modalEl: FakeEl }).modalEl, 'ratel-skill-foot')).toHaveLength(1);
+	});
+
 	it('列表按个人 / 内置分区 - 内置来源徽标只在分区头出现一次', () => {
 		ui.buttons.length = 0;
 		const modal = openModal(makePlugin([VAULT_SKILL, BUILTIN_SKILL]));
@@ -1189,6 +1234,92 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(titles).toContain('内置');
 		const tags = findAllByClass(contentEl, 'ratel-skill-tag').map((el) => el.textContent);
 		expect(tags.filter((text) => text === '内置')).toHaveLength(0);
+	});
+});
+
+describe('技能商店 v2 样式契约', () => {
+	const css = readFileSync(path.join(process.cwd(), 'styles.css'), 'utf8');
+
+	it('Tab - 36px 透明底 - active 仅 2px 下划线 - count 18px', () => {
+		const tabs = cssBlock(css, '.ratel-skill-tabs {');
+		expect(tabs).toContain('background: transparent');
+
+		const tab = cssBlock(css, '.ratel-skill-manage-modal .ratel-skill-tabs button.ratel-skill-tab {');
+		expect(tab).toContain('height: 36px');
+		expect(tab).toContain('background: transparent');
+		expect(tab).toContain('border: 0');
+		expect(tab).toContain('box-shadow: none');
+		// 不能残留 Obsidian 默认按钮灰底。
+		expect(tab).not.toContain('--interactive-normal');
+
+		const active = cssBlock(
+			css,
+			'.ratel-skill-manage-modal .ratel-skill-tabs button.ratel-skill-tab.is-active::after {',
+		);
+		expect(active).toContain('height: 2px');
+		expect(active).toContain('background: var(--interactive-accent)');
+
+		const count = cssBlock(css, '.ratel-skill-tab-count {');
+		expect(count).toContain('height: 18px');
+		expect(count).toContain('line-height: 18px');
+	});
+
+	it('开关 - 36×20 轨道 - 16px 圆点 - 2px 内边距', () => {
+		const track = cssBlock(css, '.ratel-skill-manage-modal .ratel-skill-toggle {');
+		expect(track).toContain('width: 36px');
+		expect(track).toContain('height: 20px');
+		expect(track).toContain('border-radius: 10px');
+
+		const dot = cssBlock(css, '.ratel-skill-manage-modal .ratel-skill-toggle::after {');
+		expect(dot).toContain('top: 2px');
+		expect(dot).toContain('left: 2px');
+		expect(dot).toContain('width: 16px');
+		expect(dot).toContain('height: 16px');
+
+		const enabled = cssBlock(css, '.ratel-skill-manage-modal .ratel-skill-toggle.is-enabled::after {');
+		expect(enabled).toContain('translateX(16px)');
+	});
+
+	it('行内 ⋯ - 默认透明 - hover / focus-within 才显示', () => {
+		const hidden = cssBlock(css, '.ratel-skill-row .ratel-skill-more {');
+		expect(hidden).toContain('opacity: 0');
+
+		const hover = cssBlock(css, '.ratel-skill-row:hover .ratel-skill-more');
+		expect(hover).toContain('opacity: 1');
+		const focus = cssBlock(css, '.ratel-skill-row:focus-within .ratel-skill-more');
+		expect(focus).toContain('opacity: 1');
+
+		const icon = cssBlock(css, '.ratel-skill-manage-modal button.ratel-skill-icon-btn {');
+		expect(icon).toContain('width: 28px');
+		expect(icon).toContain('height: 28px');
+		expect(icon).toContain('background: transparent');
+	});
+
+	it('Header / Footer / Modal 尺寸', () => {
+		const title = cssBlock(css, '.ratel-skill-manage-modal .modal-title {');
+		expect(title).toContain('font-size: 18px');
+		const sub = cssBlock(css, '.ratel-skill-sub {');
+		expect(sub).toContain('font-size: 13px');
+
+		const modal = cssBlock(css, '.modal.ratel-skill-manage-modal {');
+		expect(modal).toContain('max-height: 80vh');
+		expect(modal).toContain('padding: 0');
+
+		const foot = cssBlock(css, '\n.ratel-skill-foot {');
+		expect(foot).toContain('min-height: 48px');
+		expect(foot).toContain('padding: 0 18px');
+		expect(foot).toContain('background: var(--background-primary)');
+		expect(foot).not.toContain('--background-secondary');
+
+		const row = cssBlock(css, '.ratel-skill-row {');
+		expect(row).toContain('min-height: 70px');
+		expect(row).toContain('padding: 12px');
+	});
+
+	it('离线卡 - max-width 560 / padding 16', () => {
+		const card = cssBlock(css, '.ratel-skill-offline-card {');
+		expect(card).toContain('max-width: 560px');
+		expect(card).toContain('padding: 16px');
 	});
 });
 

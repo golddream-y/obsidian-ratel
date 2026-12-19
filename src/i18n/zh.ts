@@ -1666,7 +1666,7 @@ const skillStoreZh: SkillStoreStrings = {
   'skillStore.tab.listLabel': '技能视图',
   'skillStore.tab.installed': '已安装',
   'skillStore.tab.store': '商店',
-  'skillStore.subtitle': '共 {count} 个生效技能 · 优先级 个人 > 官方/推荐 > 内置',
+  'skillStore.subtitle': '共 {count} 个技能 · {enabled} 个已启用',
   'skillStore.foot.hint': '技能目录：~/.ratel/skills · 库内 .ratel/skills · 内置只读',
   'skillStore.foot.hintLabel': '技能目录 ⓘ',
   'skillStore.source.vault': 'vault · 库内',
