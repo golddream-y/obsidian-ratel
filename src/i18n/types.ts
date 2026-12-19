@@ -1702,6 +1702,7 @@ export interface SkillStoreStrings {
 	'skillStore.detail.loadingFiles': string;
 	'skillStore.detail.previewLoading': string;
 	'skillStore.detail.previewFailed': string;
+	'skillStore.detail.fileMissing': string;
 	'skillStore.detail.previewTruncated': string;
 	'skillStore.detail.fieldSource': string;
 	'skillStore.detail.fieldPath': string;

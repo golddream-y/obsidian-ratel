@@ -1647,6 +1647,7 @@ export const en: Strings = {
   'skillStore.detail.loadingFiles': 'Reading files…',
   'skillStore.detail.previewLoading': 'Reading…',
   'skillStore.detail.previewFailed': 'Could not read this file',
+  'skillStore.detail.fileMissing': 'Skill file not found: {path}',
   'skillStore.detail.previewTruncated': '(content too long; truncated)',
   'skillStore.detail.fieldSource': 'Source',
   'skillStore.detail.fieldPath': 'Full path',

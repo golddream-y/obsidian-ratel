@@ -689,24 +689,31 @@
 	width: 36px;
 	height: 20px;
 	min-width: 36px;
+	margin: 0;
 	padding: 0;
 	border: 0;
 	border-radius: 10px;
 	background: var(--background-modifier-border-strong, var(--background-modifier-border));
 	box-shadow: none;
+	vertical-align: middle;
 	transition: background-color .14s ease;
 }
 
+/* 关键路径:圆点用 50% + translateY(-50%) 居中;主题若自带 transform 也必须被覆盖。 */
 .ratel-skill-manage-modal .ratel-skill-toggle::after {
 	content: "";
 	position: absolute;
-	top: 2px;
+	top: 50%;
 	left: 2px;
+	box-sizing: border-box;
 	width: 16px;
 	height: 16px;
+	margin: 0;
+	border: 0;
 	border-radius: 50%;
 	background: var(--text-on-accent);
 	box-shadow: none;
+	transform: translate(0, -50%);
 	transition: transform .14s ease;
 }
 
@@ -714,8 +721,8 @@
 	background: var(--interactive-accent);
 }
 
-.ratel-skill-manage-modal .ratel-skill-toggle.is-enabled::after {
-	transform: translateX(16px);
+.modal.ratel-skill-manage-modal .ratel-skill-toggle.is-enabled::after {
+	transform: translate(16px, -50%);
 }
 
 /* ==================== ⋯ 菜单 ==================== */

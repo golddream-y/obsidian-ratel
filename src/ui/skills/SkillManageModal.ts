@@ -5,7 +5,7 @@
  * @depends obsidian, node:fs/promises, node:path, ../../main, ../../i18n, ../../logging/dev-logger, ../../skills/store/*
  */
 
-import { App, ButtonComponent, Modal, Notice, ToggleComponent } from 'obsidian';
+import { App, ButtonComponent, Modal, Notice, TFile, ToggleComponent } from 'obsidian';
 import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { get } from 'svelte/store';
@@ -404,8 +404,8 @@ export class SkillManageModal extends Modal {
 		});
 		head.createDiv({ cls: 'ratel-skill-row-spacer' });
 		const actions = this.buildActions(skill, view, entry, pending);
-		// 原型详情顶部始终保留 ⋯:builtin 没有编辑/删除,只提供复制路径。
-		if (actions.length === 0 && skill.source === 'builtin') {
+		// 详情 ⋯ 始终保留「复制路径」,承接元数据里移除的完整路径。
+		if (!actions.some((action) => action.text === tNow('skillStore.detail.copyPath'))) {
 			actions.push({
 				text: tNow('skillStore.detail.copyPath'),
 				onClick: () => {
@@ -556,7 +556,7 @@ export class SkillManageModal extends Modal {
 		}
 	}
 
-	/** 元数据区:来源 / 路径 / 版本 / 激活 / 使用 / 更新策略 / warnings。 */
+	/** 元数据区:来源 / 版本 / 激活 / 使用次数 / 更新策略 / warnings(后三项按需显示)。 */
 	private renderMetadata(
 		container: HTMLElement,
 		skill: Skill,
@@ -573,19 +573,14 @@ export class SkillManageModal extends Modal {
 			open.onClick(() => this.openSkillInFile(skill));
 		}
 		const dl = section.createEl('dl', { cls: 'ratel-skill-meta-grid' });
-		const add = (label: string, value: string, options: { code?: boolean; warn?: boolean } = {}): void => {
+		const add = (label: string, value: string, warn = false): void => {
 			dl.createEl('dt', { text: label });
-			const dd = dl.createEl('dd', { cls: options.warn ? 'is-warn' : undefined });
-			if (options.code) dd.createEl('code', { text: value });
-			else dd.setText(value);
+			const dd = dl.createEl('dd', { cls: warn ? 'is-warn' : undefined });
+			dd.setText(value);
 		};
 		const version = this.skillVersion(skill, view);
+		// 关键路径:完整路径移出元数据,统一收进 ⋯ 的「复制路径」,避免低频信息占版面。
 		add(tNow('skillStore.detail.fieldSource'), this.sourceLabel(skill));
-		add(
-			tNow('skillStore.detail.fieldPath'),
-			skill.source === 'builtin' ? tNow('skillStore.detail.pathBuiltin') : skill.dir,
-			{ code: skill.source !== 'builtin' },
-		);
 		add(tNow('skillStore.detail.fieldVersion'), version ? `v${version}` : tNow('skillStore.detail.unknown'));
 		add(
 			tNow('skillStore.detail.fieldActivation'),
@@ -593,17 +588,15 @@ export class SkillManageModal extends Modal {
 				? tNow('skillStore.activation.manual')
 				: tNow('skillStore.activation.auto'),
 		);
-		add(
-			tNow('skillStore.detail.fieldUsage'),
-			String(this.plugin.usageStats.getAll().skills[skill.manifest.name] ?? 0),
-		);
-		add(tNow('skillStore.detail.fieldPolicy'), this.updatePolicy(skill, view, entry));
+		const usage = this.plugin.usageStats.getAll().skills[skill.manifest.name] ?? 0;
+		if (usage > 0) add(tNow('skillStore.detail.fieldUsage'), String(usage));
+		// 更新策略只对商店的官方/推荐渠道有意义。
+		const policy = this.updatePolicy(skill, view, entry);
+		if (policy) add(tNow('skillStore.detail.fieldPolicy'), policy);
 		const warnings = this.detailWarnings(skill, view, entry, pending);
-		add(
-			tNow('skillStore.detail.fieldWarnings'),
-			warnings.length > 0 ? warnings.join('；') : tNow('skillStore.detail.warningNone'),
-			{ warn: warnings.length > 0 },
-		);
+		if (warnings.length > 0) {
+			add(tNow('skillStore.detail.fieldWarnings'), warnings.join('；'), true);
+		}
 	}
 
 	/** 详情来源行:如 `vault · 库内 · v0.1.0`。 */
@@ -630,18 +623,17 @@ export class SkillManageModal extends Modal {
 		return storeManaged ? view?.record.version : skill.manifest.version;
 	}
 
-	/** 更新策略文案,按来源/渠道区分。 */
+	/** 更新策略文案 — 只对商店官方/推荐渠道展示,其余来源隐藏。 */
 	private updatePolicy(
 		skill: Skill,
 		view: InstalledStoreView | undefined,
 		entry: SkillIndexEntry | undefined,
-	): string {
-		if (skill.source === 'builtin') return tNow('skillStore.detail.policyBuiltin');
-		if (skill.source === 'vault') return tNow('skillStore.detail.policyVault');
-		const channel = entry?.channel ?? view?.record.channel;
-		if (channel === 'recommended') return tNow('skillStore.detail.policyRecommended');
+	): string | null {
+		if (skill.source !== 'global' || !view?.dirExists) return null;
+		const channel = entry?.channel ?? view.record.channel;
 		if (channel === 'official') return tNow('skillStore.detail.policyStore');
-		return tNow('skillStore.detail.policyGlobal');
+		if (channel === 'recommended') return tNow('skillStore.detail.policyRecommended');
+		return null;
 	}
 
 	/** 详情 warnings:把已有状态折算成用户可读条目。 */
@@ -671,13 +663,36 @@ export class SkillManageModal extends Modal {
 		return warnings;
 	}
 
-	/** 在 Obsidian / 系统文件管理器中打开技能目录。 */
+	/** 在 Obsidian / 系统文件管理器中打开技能文件或目录。 */
 	private openSkillInFile(skill: Skill): void {
 		if (skill.source === 'vault') {
-			void this.app.workspace.openLinkText(`${skill.dir}/SKILL.md`, '', false);
+			this.openVaultSkillFile(skill);
 			return;
 		}
 		this.openInSystem(skill.dir);
+	}
+
+	/**
+	 * vault 技能:必须打开真实 TFile,不能把目录路径交给 openLinkText。
+	 *
+	 * 关键路径:openLinkText 会把不存在的路径当新笔记创建,目录已存在时报
+	 * 「Folder already exists」;这里先查 TFile,缺失时提示并给出可复制路径。
+	 */
+	private openVaultSkillFile(skill: Skill): void {
+		const target = `${skill.dir.replace(/\/+$/, '')}/SKILL.md`;
+		const file = this.app.vault.getAbstractFileByPath(target);
+		if (!(file instanceof TFile)) {
+			devLogger.warn('skill', `找不到技能文件: ${target}`);
+			this.notifyWithCopy(tNow('skillStore.detail.fileMissing', { path: target }), target);
+			return;
+		}
+		void this.app.workspace
+			.getLeaf(false)
+			.openFile(file)
+			.catch((err) => {
+				devLogger.warn('skill', `打开技能文件失败: ${target}`, err);
+				this.notifyWithCopy(tNow('modal.skillManage.editHint', { path: target }), target);
+			});
 	}
 
 	private isCoveredByVault(skill: Skill, view: InstalledStoreView | undefined): boolean {
@@ -686,15 +701,34 @@ export class SkillManageModal extends Modal {
 
 	/** 复制技能目录(builtin 为打包目录),失败时退回路径提示。 */
 	private copySkillPath(skill: Skill): void {
+		this.copyText(skill.dir);
+	}
+
+	/** 复制文本;剪贴板不可用时用 Notice 展示路径。 */
+	private copyText(text: string): void {
 		const clipboard = navigator.clipboard as Clipboard | undefined;
 		if (!clipboard) {
-			new Notice(tNow('modal.skillManage.editHint', { path: skill.dir }));
+			new Notice(tNow('modal.skillManage.editHint', { path: text }));
 			return;
 		}
-		void clipboard.writeText(skill.dir).then(
+		void clipboard.writeText(text).then(
 			() => new Notice(tNow('skillStore.detail.copied')),
-			() => new Notice(tNow('modal.skillManage.editHint', { path: skill.dir })),
+			() => new Notice(tNow('modal.skillManage.editHint', { path: text })),
 		);
+	}
+
+	/** 带「复制路径」按钮的 Notice — 系统打开失败时的降级出口。 */
+	private notifyWithCopy(message: string, pathText: string): void {
+		const notice = new Notice(message, 8000);
+		const button = notice.messageEl.createEl('button', {
+			cls: 'ratel-skill-text-btn',
+			text: tNow('skillStore.detail.copyPath'),
+		});
+		button.onclick = (event) => {
+			event.stopPropagation();
+			this.copyText(pathText);
+			notice.hide();
+		};
 	}
 
 	private isScriptTrusted(name: string, rel: string): boolean {
@@ -1142,7 +1176,7 @@ export class SkillManageModal extends Modal {
 				text: tNow('skillStore.action.openVaultVersion'),
 				onClick: () => {
 					this.menuFor = null;
-					void this.app.workspace.openLinkText(`${skill.dir}/SKILL.md`, '', false);
+					this.openVaultSkillFile(skill);
 				},
 			});
 			actions.push({
@@ -1157,7 +1191,7 @@ export class SkillManageModal extends Modal {
 				text: tNow('modal.skillManage.edit'),
 				onClick: () => {
 					this.menuFor = null;
-					void this.app.workspace.openLinkText(`${skill.dir}/SKILL.md`, '', false);
+					this.openVaultSkillFile(skill);
 				},
 			});
 			actions.push({
@@ -2080,28 +2114,34 @@ export class SkillManageModal extends Modal {
 
 	/**
 	 * 系统文件管理器打开全局技能目录(Electron shell;仅桌面端可用)。
-	 * 失败降级为 Notice 显示路径,用户自行前往。
+	 * 失败降级为带「复制路径」的 Notice,不再走 openLinkText。
 	 */
 	private openInSystem(dir: string): void {
 		try {
-			const electron = (
-				window as unknown as {
-					require?: (m: string) => { shell: { openPath: (p: string) => Promise<string> } };
-				}
-			).require?.('electron');
-			if (electron) {
-				// 关键路径: openPath 失败时 resolve 错误字符串而非 reject,需显式检查。
-				void electron.shell.openPath(dir).then((errMsg) => {
-					if (errMsg) {
-						new Notice(tNow('modal.skillManage.editHint', { path: dir }));
+			if (typeof window !== 'undefined') {
+				const electron = (
+					window as unknown as {
+						require?: (m: string) => { shell: { openPath: (p: string) => Promise<string> } };
 					}
-				});
-				return;
+				).require?.('electron');
+				if (electron) {
+					// 关键路径: openPath 失败时 resolve 错误字符串而非 reject,需显式检查。
+					void electron.shell
+						.openPath(dir)
+						.then((errMsg) => {
+							if (errMsg) this.notifyWithCopy(tNow('modal.skillManage.editHint', { path: dir }), dir);
+						})
+						.catch((err) => {
+							devLogger.warn('skill', 'electron shell openPath 失败,降级显示路径', err);
+							this.notifyWithCopy(tNow('modal.skillManage.editHint', { path: dir }), dir);
+						});
+					return;
+				}
 			}
 		} catch (err) {
 			devLogger.warn('skill', 'electron shell 不可用,降级显示路径', err);
 		}
-		new Notice(tNow('modal.skillManage.editHint', { path: dir }));
+		this.notifyWithCopy(tNow('modal.skillManage.editHint', { path: dir }), dir);
 	}
 }
 
