@@ -1696,6 +1696,7 @@ const skillStoreZh: SkillStoreStrings = {
   'skillStore.detail.loadingFiles': '正在读取文件…',
   'skillStore.detail.previewLoading': '正在读取…',
   'skillStore.detail.previewFailed': '无法读取该文件',
+  'skillStore.detail.fileMissing': '找不到技能文件：{path}',
   'skillStore.detail.previewTruncated': '（内容过长，已截断）',
   'skillStore.detail.fieldSource': '来源',
   'skillStore.detail.fieldPath': '完整路径',

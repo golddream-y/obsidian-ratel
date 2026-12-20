@@ -14,6 +14,7 @@ const ui = vi.hoisted(() => ({
 	buttons: [] as FakeButton[],
 	toggles: [] as { value: boolean; toggleEl: FakeEl }[],
 	rows: [] as { name: string; desc: string }[],
+	notices: [] as string[],
 }));
 
 /** 最小事件对象(只覆盖被测代码用到的字段)。 */
@@ -259,20 +260,33 @@ vi.mock('obsidian', () => {
 		}
 	}
 
+	class TFile {
+		path = '';
+		constructor(path = '') {
+			this.path = path;
+		}
+	}
+
 	class Notice {
-		constructor(_message?: unknown) {}
+		messageEl = new El();
+		constructor(message?: unknown, _timeout?: number) {
+			ui.notices.push(String(message ?? ''));
+		}
+		hide(): void {}
 	}
 
 	return {
 		Modal,
 		Setting,
 		Notice,
+		TFile,
 		ButtonComponent: Button,
 		ToggleComponent: Toggle,
 		App: class {},
 	};
 });
 
+import { TFile } from 'obsidian';
 import { SkillManageModal } from '../../../src/ui/skills/SkillManageModal';
 import { showSkillInstallConfirmModal } from '../../../src/ui/skills/SkillStoreModals';
 import type { Skill } from '../../../src/skills/types';
@@ -373,8 +387,8 @@ function makePlugin(skills: Skill[]) {
 }
 
 /** 构造已加载完成的 Modal(跳过联网)。 */
-function openModal(plugin: ReturnType<typeof makePlugin>): SkillManageModal {
-	const modal = new SkillManageModal({} as never, plugin as never);
+function openModal(plugin: ReturnType<typeof makePlugin>, app: unknown = {}): SkillManageModal {
+	const modal = new SkillManageModal(app as never, plugin as never);
 	(modal as unknown as { storeLoaded: boolean }).storeLoaded = true;
 	(modal as unknown as { indexResult: unknown }).indexResult = {
 		index: null,
@@ -397,6 +411,13 @@ const BUILTIN_SKILL: Skill = {
 	source: 'builtin',
 	instructions: '# 何时使用\n\n- 第一条\n- 第二条',
 	dir: '/plugin/skills/ratel-config',
+} as Skill;
+
+const GLOBAL_SKILL: Skill = {
+	manifest: { name: 'daily-ledger', version: '1.0.0', description: '全局技能' },
+	source: 'global',
+	instructions: '全局正文',
+	dir: '/tmp/daily-ledger',
 } as Skill;
 
 /** 已安装商店技能视图。 */
@@ -825,12 +846,18 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(ui.toggles).toHaveLength(0);
 	});
 
-	it('被覆盖项 - 打开库内版本 - 走 vault 相对路径', async () => {
+	it('被覆盖项 - 打开库内版本 - 用 openFile 打开 SKILL.md - 不调用 openLinkText', async () => {
 		ui.buttons.length = 0;
 		ui.toggles.length = 0;
 		const skill = { ...VAULT_SKILL, manifest: { ...VAULT_SKILL.manifest, name: 'daily-ledger' } } as Skill;
 		const plugin = makePlugin([skill]);
-		const app = { workspace: { openLinkText: vi.fn(async () => {}) } };
+		const file = new TFile();
+		file.path = '.ratel/skills/my-skill/SKILL.md';
+		const openFile = vi.fn(async () => {});
+		const app = {
+			vault: { getAbstractFileByPath: vi.fn(() => file) },
+			workspace: { getLeaf: vi.fn(() => ({ openFile })), openLinkText: vi.fn(async () => {}) },
+		};
 		const modal = new SkillManageModal(app as never, plugin as never);
 		(modal as unknown as { storeLoaded: boolean }).storeLoaded = true;
 		(modal as unknown as { storeViews: unknown[] }).storeViews = [makeView()];
@@ -838,11 +865,9 @@ describe('技能管理 Modal 交互回归', () => {
 
 		const openVault = findButton('打开库内版本');
 		await openVault?.click();
-		expect(app.workspace.openLinkText).toHaveBeenCalledWith(
-			'.ratel/skills/my-skill/SKILL.md',
-			'',
-			false,
-		);
+		expect(app.vault.getAbstractFileByPath).toHaveBeenCalledWith('.ratel/skills/my-skill/SKILL.md');
+		expect(openFile).toHaveBeenCalledWith(file);
+		expect(app.workspace.openLinkText).not.toHaveBeenCalled();
 	});
 
 	it('卸载成功 - 同时清理 skillEnabled 与脚本信任', async () => {
@@ -1035,7 +1060,8 @@ describe('技能管理 Modal 交互回归', () => {
 		const texts = collectText(contentEl);
 		expect(texts).toContain('没有 references 文件');
 		expect(texts).toContain('没有 scripts；此技能不运行脚本');
-		expect(texts).toContain('随 main.js 打包，无磁盘路径');
+		expect(texts).not.toContain('完整路径');
+		expect(findButton('复制路径')).toBeTruthy();
 		expect(texts).not.toContain('在文件中打开');
 		// 说明区把 Markdown 标题/列表渲染成结构,而不是原样显示 #。
 		expect(texts).toContain('何时使用');
@@ -1235,6 +1261,108 @@ describe('技能管理 Modal 交互回归', () => {
 		const tags = findAllByClass(contentEl, 'ratel-skill-tag').map((el) => el.textContent);
 		expect(tags.filter((text) => text === '内置')).toHaveLength(0);
 	});
+
+	it('详情元数据 - 只留来源/版本/激活 - 无值不显示使用/策略/警告 - 无完整路径', () => {
+		ui.buttons.length = 0;
+		const modal = openModal(makePlugin([VAULT_SKILL]));
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		findAllByClass(contentEl, 'ratel-skill-row')[0]?.onclick?.();
+
+		const texts = collectText(contentEl);
+		expect(texts).toContain('来源');
+		expect(texts).toContain('版本');
+		expect(texts).toContain('激活');
+		expect(texts).not.toContain('完整路径');
+		expect(texts).not.toContain('使用次数');
+		expect(texts).not.toContain('更新策略');
+		expect(texts).not.toContain('Warnings');
+		// 完整路径改由详情 ⋯ 的「复制路径」承接。
+		expect(findButton('复制路径')).toBeTruthy();
+	});
+
+	it('详情元数据 - 有使用次数才显示 - 官方渠道才显示更新策略与警告', () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([GLOBAL_SKILL]);
+		plugin.usageStats.getAll = () => ({ skills: { 'daily-ledger': 3 } });
+		const view = makeView();
+		view.drift = true;
+		const modal = new SkillManageModal({} as never, plugin as never);
+		(modal as unknown as { storeLoaded: boolean }).storeLoaded = true;
+		(modal as unknown as { storeViews: unknown[] }).storeViews = [view];
+		modal.open();
+
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		findAllByClass(contentEl, 'ratel-skill-row')[0]?.onclick?.();
+		const texts = collectText(contentEl);
+		expect(texts).toContain('使用次数');
+		expect(texts).toContain('3');
+		expect(texts).toContain('更新策略');
+		expect(texts).toContain('Warnings');
+		expect(texts).not.toContain('完整路径');
+	});
+
+	it('在文件中打开 - vault 用 openFile(SKILL.md) - 不调用 openLinkText', async () => {
+		ui.buttons.length = 0;
+		ui.notices.length = 0;
+		const file = new TFile();
+		file.path = '.ratel/skills/my-skill/SKILL.md';
+		const openFile = vi.fn(async () => {});
+		const app = {
+			vault: { getAbstractFileByPath: vi.fn(() => file) },
+			workspace: { getLeaf: vi.fn(() => ({ openFile })), openLinkText: vi.fn() },
+		};
+		const modal = openModal(makePlugin([VAULT_SKILL]), app);
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		findAllByClass(contentEl, 'ratel-skill-row')[0]?.onclick?.();
+
+		await findButton('在文件中打开')?.click();
+		expect(app.vault.getAbstractFileByPath).toHaveBeenCalledWith('.ratel/skills/my-skill/SKILL.md');
+		expect(openFile).toHaveBeenCalledWith(file);
+		expect(app.workspace.openLinkText).not.toHaveBeenCalled();
+	});
+
+	it('在文件中打开 - vault 文件缺失 - Notice 提示且不调用 openLinkText', async () => {
+		ui.buttons.length = 0;
+		ui.notices.length = 0;
+		const app = {
+			vault: { getAbstractFileByPath: vi.fn(() => null) },
+			workspace: { openLinkText: vi.fn() },
+		};
+		const modal = openModal(makePlugin([VAULT_SKILL]), app);
+		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
+		findAllByClass(contentEl, 'ratel-skill-row')[0]?.onclick?.();
+
+		await findButton('在文件中打开')?.click();
+		expect(app.workspace.openLinkText).not.toHaveBeenCalled();
+		expect(ui.notices.some((text) => text.includes('找不到技能文件'))).toBe(true);
+	});
+
+	it('在文件中打开 - global/builtin 走 shell.openPath - 不调用 openLinkText', async () => {
+		const originalWindow = (globalThis as unknown as { window?: unknown }).window;
+		const openPath = vi.fn(async () => '');
+		(globalThis as unknown as { window?: unknown }).window = {
+			require: () => ({ shell: { openPath } }),
+		};
+		try {
+			ui.buttons.length = 0;
+			const globalApp = { workspace: { openLinkText: vi.fn() } };
+			const globalModal = openModal(makePlugin([GLOBAL_SKILL]), globalApp);
+			const globalContent = (globalModal as unknown as { contentEl: FakeEl }).contentEl;
+			findAllByClass(globalContent, 'ratel-skill-row')[0]?.onclick?.();
+			await findButton('在文件中打开')?.click();
+			expect(openPath).toHaveBeenCalledWith('/tmp/daily-ledger');
+			expect(globalApp.workspace.openLinkText).not.toHaveBeenCalled();
+
+			// builtin 详情按既有口径不展示「在文件中打开」,直接验证底层分流。
+			const builtinModal = openModal(makePlugin([BUILTIN_SKILL]));
+			(builtinModal as unknown as { openSkillInFile: (skill: Skill) => void }).openSkillInFile(
+				BUILTIN_SKILL,
+			);
+			expect(openPath).toHaveBeenCalledWith('/plugin/skills/ratel-config');
+		} finally {
+			(globalThis as unknown as { window?: unknown }).window = originalWindow;
+		}
+	});
 });
 
 describe('技能商店 v2 样式契约', () => {
@@ -1264,20 +1392,24 @@ describe('技能商店 v2 样式契约', () => {
 		expect(count).toContain('line-height: 18px');
 	});
 
-	it('开关 - 36×20 轨道 - 16px 圆点 - 2px 内边距', () => {
+	it('开关 - 36×20 轨道 - 16px 圆点 - 50% 垂直居中', () => {
 		const track = cssBlock(css, '.ratel-skill-manage-modal .ratel-skill-toggle {');
 		expect(track).toContain('width: 36px');
 		expect(track).toContain('height: 20px');
 		expect(track).toContain('border-radius: 10px');
+		expect(track).toContain('margin: 0');
+		expect(track).toContain('border: 0');
+		expect(track).toContain('box-sizing: border-box');
 
 		const dot = cssBlock(css, '.ratel-skill-manage-modal .ratel-skill-toggle::after {');
-		expect(dot).toContain('top: 2px');
+		expect(dot).toContain('top: 50%');
 		expect(dot).toContain('left: 2px');
 		expect(dot).toContain('width: 16px');
 		expect(dot).toContain('height: 16px');
+		expect(dot).toContain('translate(0, -50%)');
 
-		const enabled = cssBlock(css, '.ratel-skill-manage-modal .ratel-skill-toggle.is-enabled::after {');
-		expect(enabled).toContain('translateX(16px)');
+		const enabled = cssBlock(css, '.modal.ratel-skill-manage-modal .ratel-skill-toggle.is-enabled::after {');
+		expect(enabled).toContain('translate(16px, -50%)');
 	});
 
 	it('行内 ⋯ - 默认透明 - hover / focus-within 才显示', () => {
