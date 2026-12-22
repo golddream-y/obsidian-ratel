@@ -8,6 +8,7 @@ on:
             - 'scripts/validate-skill-index.mjs'
             - 'scripts/skill-index-entry.ts'
             - 'src/skills/store/**'
+            - '.github/workflows/skill-index.yml'
     pull_request:
         branches: [main]
         paths:
@@ -15,6 +16,7 @@ on:
             - 'scripts/validate-skill-index.mjs'
             - 'scripts/skill-index-entry.ts'
             - 'src/skills/store/**'
+            - '.github/workflows/skill-index.yml'
 
 jobs:
     validate:
@@ -34,5 +36,7 @@ jobs:
 
             # 关键路径:校验脚本复用 src/skills/store 的运行时实现(esbuild 现场打包),
             # 失败即阻塞 PR,不允许「先合并后补」。
+            # 关键路径:当前商店索引为空（迁移期，逐步上架官方技能）。校验脚本要求此时显式带
+            # --allow-empty；索引有官方技能后移除该参数，恢复强制校验。
             - name: Validate skill index
-              run: node scripts/validate-skill-index.mjs
+              run: node scripts/validate-skill-index.mjs --allow-empty
