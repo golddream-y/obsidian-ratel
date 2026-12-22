@@ -279,7 +279,7 @@ export class ChatProfileSettingPage extends SettingPage {
 		this.profileId = profileId;
 		this.pickingProvider = false;
 		this.listSnapshot = null;
-		this.display();
+		this.renderPage();
 	}
 
 	/** 宿主 display 保留为入口，页面内刷新复用独立渲染方法。 */
