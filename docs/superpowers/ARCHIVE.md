@@ -11,14 +11,14 @@
 
 > **统计口径**:「条」= 下方按月索引表的**数据行数**(同一 spec 多次归档按多行计);「目录」= `archive/` 下的目录个数。两者分别统计,不相加。
 
-**按月归档记录数**(共 97 条,87 个目录)
+**按月归档记录数**(共 100 条,90 个目录)
 
 ```mermaid
 xychart-beta
     title "按月归档记录数"
     x-axis ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]
     y-axis "记录数" 0 --> 25
-    bar [17, 23, 25, 19, 12, 1, 1]
+    bar [17, 23, 25, 19, 12, 1, 4]
 ```
 
 **归档形态分布**
@@ -27,7 +27,7 @@ xychart-beta
 
 ```mermaid
 pie showData title 归档形态分布
-    "完成归档" : 85
+    "完成归档" : 88
     "Abandoned(未实施/中途废弃)" : 3
     "Superseded(被取代)" : 9
 ```
@@ -39,6 +39,9 @@ pie showData title 归档形态分布
 | ID | 归档目录 | 日期 | 备注 |
 |---|---|---|---|
 | S-MULTI-SESSION-RUNTIME | [archive/S-MULTI-SESSION-RUNTIME/](archive/S-MULTI-SESSION-RUNTIME/) | 12-08 | REQ-1-SESS-001：运行与视图分离（切走不打断）、同会话 FIFO 排队轮边界派发、并发上限 4 + 队列超限等待空位、当前静默 + 后台 Notice 送达；A 方案交互（chip 融合计数、下拉分段、队列区）。7 Task 双评审，351 文件 / 3249 测试通过；随 1.6.0 发布（`028314c`，tag `1.6.0`） |
+| S-CHAT-PROFILE-DELETE | [archive/S-CHAT-PROFILE-DELETE/](archive/S-CHAT-PROFILE-DELETE/) | 12-23 | 对话配置删除：列表行「⋯」菜单 + 详情页危险区、确认弹窗、删当前套自动切相邻、密钥序号高水位；同步修复详情页返回/空白页/窗口覆盖/模型价格。随 1.7.0 发布（`7674dfa`，tag `1.7.0`） |
+| S-THINKING-DEFAULT | [archive/S-THINKING-DEFAULT/](archive/S-THINKING-DEFAULT/) | 12-23 | thinking 默认策略：主循环默认 enabled、辅助短任务 disabled、已知不支持端点省略、未知端点 400 去掉字段重试一次并按 `apiBase/model` 记住；不加设置项。随 1.7.0 发布（`7674dfa`，tag `1.7.0`） |
+| S-SKILL-STORE | [archive/S-SKILL-STORE/](archive/S-SKILL-STORE/) | 12-23 | 技能分发 V1：技能商店、安装/更新/卸载/回滚、索引固定版本与 sha512 校验、不跑 npm 安装脚本、托管清单与修复清单；索引暂为空（后续上架）。随 1.7.0 发布（`7674dfa`，tag `1.7.0`） |
 
 ## 2026-11
 
