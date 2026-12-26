@@ -72,9 +72,11 @@ To compare how you handled similar tasks across projects, open the status area i
 3. Use **Open passage** to check who did what, under which conditions, and whether the outcome actually occurred. Similar wording may describe different people's work.
 4. For help from a model, check the selected passages, model, and destination first. **Send for analysis** sends the selected passages to the configured model service. The passages themselves may contain names, paths, or other private information. Refresh and review the sources again if notes or permissions change.
 
-Write down your conclusions and preview them with their references before creating a Markdown note. When you start from the sidebar you can also add them to a chat draft and decide when to send it.
+5. Review each extract separately. For example, you can confirm that you ran a trial while correcting who proposed it. You can also reject an extract or undo a review. Confirmations and rejections return when the note content, quote and its position, action, and interpretation still match. Corrections may mention other notes, so they appear only for the same set of passages and note versions, in any order.
 
-Caching across sessions is off by default. If enabled, representative vectors, headings, and paths are stored in the plugin folder and may sync with the vault. **Remember for this selection** stores your corrections separately. Clearing the analysis cache keeps the index and corrections. You can clear corrections separately.
+Choose **Append to selection notes** to copy your correction into the text box. The preview includes only your selection notes and references. You can create a Markdown note or, when you started from the sidebar, add the text to a chat draft and decide when to send it. Undoing a review leaves any text you already copied in place.
+
+Individual reviews are saved in the plugin folder. **Remember for this selection** saves your selection notes separately. Both may sync with the vault. Model analysis excludes both. **Clear selection notes** keeps individual reviews. To remove both, choose **Clear all notes and reviews** and confirm. Caching across sessions is off by default. Enabling it stores representative vectors, headings, and paths. Clearing the analysis cache keeps the index, notes, and reviews.
 
 ### Write a document from several notes
 

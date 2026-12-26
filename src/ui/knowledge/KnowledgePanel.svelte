@@ -7,16 +7,16 @@
 	import { onMount } from 'svelte';
 	import { t, type StringKey } from '../../i18n';
 	import type { Overview } from '../../core/knowledge-session';
-	import type { Fact } from '../../core/knowledge-evidence';
+	import { MAX_CORRECTION_LENGTH } from '../../core/knowledge-review';
 	import type { MiningLink, MiningTopic } from '../../core/knowledge-mining';
-	import type { KnowledgeActions, Comparison } from './actions';
+	import type { KnowledgeActions, Comparison, ReviewedFact, FactReview } from './actions';
 
 	let { actions }: { actions: KnowledgeActions } = $props();
 	const tabs = ['topics', 'connections', 'sources'] as const;
 	const modeLabel = {
 		记录: 'knowledge.record', 预期: 'knowledge.forecast',
 		否定: 'knowledge.denied', 未知: 'knowledge.unknown',
-	} satisfies Record<Fact['mode'], StringKey>;
+	} satisfies Record<ReviewedFact['mode'], StringKey>;
 	const pageSize = 12;
 
 	let folder = $state('');
@@ -32,7 +32,7 @@
 	let sample = $state.raw<{links: MiningLink[]; count: number}>();
 	let comparison = $state.raw<Comparison>();
 	let decision = $state('');
-	let facts = $state.raw<Fact[]>();
+	let facts = $state.raw<ReturnType<typeof factRow>[]>();
 	let preview = $state(false);
 	let confirmForget = $state(false);
 	let busy = $state<'scan' | 'analyze' | 'action' | null>(null);
@@ -151,6 +151,33 @@
 		});
 	}
 
+	function analyze(): void {
+		if (busy) return;
+		facts = undefined;
+		void run(() => actions.analyze(), data => { facts = data.map(factRow); }, 'analyze');
+	}
+
+	function factRow(fact: ReviewedFact) {
+		// 关键路径:宿主按对象身份校验摘录。只代理界面状态，保留原对象并在写入成功后更新判断。
+		const state = $state<{review?: FactReview; draft?: string}>({review: fact.review});
+		function save(review: FactReview | null): void {
+			void run(() => actions.reviewFact(fact, review), remaining => {
+				state.review = review ?? remaining ?? undefined;
+				state.draft = undefined;
+			});
+		}
+		return { fact, state, save };
+	}
+
+	function appendCorrection(text: string): void {
+		decision = [decision, text].filter(Boolean).join('\n\n');
+		notify('knowledge.appended');
+	}
+
+	function focusCorrection(field: HTMLTextAreaElement): void {
+		field.focus();
+	}
+
 	function select(path: string, checked: boolean): void {
 		// 修复:分页后先前的复选框已卸载，不能从当前页面的表单反推所有选择。
 		if (!checked) selected = selected.filter(item => item !== path);
@@ -160,6 +187,7 @@
 	function clearAll(): void {
 		void run(() => actions.forget(), () => {
 			confirmForget = false;
+			facts = undefined;
 			decision = '';
 			notify('knowledge.forgotten');
 		});
@@ -333,25 +361,62 @@
 					{/if}
 				</div>
 				{#if comparison.model && comparison.estimated <= 4000}
-					<button type="button" disabled={!!busy} onclick={() => {
-						facts = undefined;
-						void run(() => actions.analyze(), data => { facts=data; }, 'analyze');
-					}}>{$t('knowledge.send')}</button>
+					<button type="button" disabled={!!busy} onclick={analyze}>{$t('knowledge.send')}</button>
 				{/if}
 			</div>
 			{#if facts}
 				<p>{facts.length ? $t('knowledge.review') : $t('knowledge.none')}</p>
-				{#each facts as fact}
+				{#each facts as {fact, state, save}, i (fact)}
 					{@const source = comparison.excerpts[fact.source-1]}
-					<div class="ratel-km-row ratel-km-item">
-						<div class="ratel-km-stat">
-							<span class="ratel-km-label">{$t(modeLabel[fact.mode])}</span> {fact.action}
-							<p>{fact.quote}</p>
+					{@const review = state.review}
+					{@const label = $t('knowledge.modelFact', {n:i+1})}
+					<div class="ratel-km-fact ratel-km-item" role="group" aria-label={label}>
+						<div class="ratel-km-row">
+							<div class="ratel-km-stat">
+								<span class="ratel-km-label">{label} · {$t(modeLabel[fact.mode])}</span>
+								<span class:ratel-km-rejected={review?.kind === 'rejected'}>{fact.action}</span>
+								<p class="ratel-km-quote">{fact.quote}</p>
+							</div>
+							{#if source}
+								<button type="button" disabled={!!busy} onclick={() => run(() => actions.open(source), () => notify())}>
+									{$t('knowledge.open')} · {fact.source}
+								</button>
+							{/if}
 						</div>
-						{#if source}
-							<button type="button" disabled={!!busy} onclick={() => run(() => actions.open(source), () => notify())}>
-								{$t('knowledge.open')} · {fact.source}
-							</button>
+						{#if state.draft !== undefined}
+							{@const text = state.draft.trim()}
+							{@const tooLong = text.length > MAX_CORRECTION_LENGTH}
+							<label class="ratel-km-note" class:ratel-km-error={tooLong}>
+								<span>
+									{$t('knowledge.correctionPrompt', {limit:MAX_CORRECTION_LENGTH})}
+									{#if tooLong}{text.length} / {MAX_CORRECTION_LENGTH}{/if}
+								</span>
+								<textarea rows="2" use:focusCorrection bind:value={state.draft} aria-invalid={tooLong} disabled={!!busy}></textarea>
+							</label>
+							<div class="ratel-km-row">
+								<button type="button" disabled={!!busy || !text || tooLong} onclick={() => save({kind:'corrected',text})}>
+									{$t('knowledge.saveCorrection')}
+								</button>
+								<button type="button" disabled={!!busy} onclick={() => {state.draft=undefined; notify();}}>{$t('common.cancel')}</button>
+							</div>
+						{:else if review}
+							<div class="ratel-km-row">
+								<div class="ratel-km-stat" role="status">
+									<strong>{$t(`knowledge.${review.kind}`)}</strong>
+									{#if review.kind === 'corrected'}<div class="ratel-km-text">{review.text}</div>{/if}
+								</div>
+								{#if review.kind === 'corrected'}
+									<button type="button" disabled={!!busy} onclick={() => appendCorrection(review.text)}>{$t('knowledge.appendCorrection')}</button>
+									<button type="button" disabled={!!busy} onclick={() => {state.draft=review.text;}}>{$t('knowledge.editCorrection')}</button>
+								{/if}
+								<button type="button" disabled={!!busy} onclick={() => save(null)}>{$t('knowledge.undoReview')}</button>
+							</div>
+						{:else}
+							<div class="ratel-km-row">
+								<button type="button" disabled={!!busy} onclick={() => save({kind:'confirmed'})}>{$t('knowledge.confirmFact')}</button>
+								<button type="button" disabled={!!busy} onclick={() => save({kind:'rejected'})}>{$t('knowledge.rejectFact')}</button>
+								<button type="button" disabled={!!busy} onclick={() => {state.draft='';}}>{$t('knowledge.correctFact')}</button>
+							</div>
 						{/if}
 					</div>
 				{/each}
@@ -364,7 +429,7 @@
 				<button type="button" disabled={!!busy || !decision.trim()} onclick={() => run(() => actions.remember(decision.trim()), () => notify('knowledge.remembered'))}>
 					{$t('knowledge.remember')}
 				</button>
-				<button type="button" disabled={!!busy} onclick={() => run(() => actions.remember(''), () => {decision='';notify('knowledge.forgotten');})}>
+				<button type="button" disabled={!!busy} onclick={() => run(() => actions.remember(''), () => {decision='';notify('knowledge.decisionCleared');})}>
 					{$t('knowledge.clearDecision')}
 				</button>
 				<button type="button" class="ratel-km-primary" disabled={!!busy || !markdown} onclick={() => {preview=true; notify();}}>{$t('knowledge.preview')}</button>
@@ -414,6 +479,9 @@
 	.ratel-km-row, .ratel-km nav, .ratel-km-source { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 	.ratel-km-row > span, .ratel-km-stat { flex:1 1 200px; min-width:0; }
 	.ratel-km-item { padding-bottom:10px; border-bottom:1px solid var(--background-modifier-border); }
+	.ratel-km-fact { display:grid; gap:8px; grid-template-columns:minmax(0,1fr); }
+	.ratel-km-quote { padding-inline-start:8px; border-inline-start:2px solid var(--background-modifier-border); white-space:pre-wrap; }
+	.ratel-km-rejected { color:var(--text-muted); text-decoration:line-through; }
 	.ratel-km nav { padding-block:4px; border-bottom:1px solid var(--background-modifier-border); }
 	.ratel-km nav button[aria-pressed="true"] { color: var(--text-accent); background: var(--background-secondary); font-weight:var(--font-semibold); }
 	.ratel-km-label { font-size:var(--font-ui-smaller); color:var(--text-accent); }

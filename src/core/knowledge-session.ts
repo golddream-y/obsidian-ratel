@@ -73,6 +73,13 @@ export class KnowledgeSession {
 	/** 仅供当前操作绑定模型请求的信号。 */
 	get signal():AbortSignal {return this.controller.signal;}
 
+	/** 仅返回本次已复核来源的版本，手工对照与索引对照使用同一种内容摘要。 */
+	sourceVersion(path:string):string {
+		this.guard(this.signal);
+		this.check(path);
+		return this.stamps.get(path)?.hash || fail();
+	}
+
 	private guard(signal:AbortSignal):void {
 		if (signal.aborted || !this.host.current()) fail();
 	}

@@ -8,7 +8,7 @@ import { runInContext, type Context } from 'node:vm';
 import { build } from 'esbuild';
 import esbuildSvelte from 'esbuild-svelte';
 import { beforeAll, expect, it, vi } from 'vitest';
-import type { KnowledgeActions } from '../../src/ui/knowledge/actions';
+import type { KnowledgeActions, ReviewedFact } from '../../src/ui/knowledge/actions';
 import type { Overview } from '../../src/core/knowledge-session';
 
 // 测试使用项目现有 jsdom，不依赖全局窗口或外部插件。
@@ -45,7 +45,7 @@ function fixture(overrides:Partial<KnowledgeActions>={}) {
 			model:'试验模型', estimated:900, decision:'只负责试行',
 			excerpts:files.map(path=>({path,text:'核验原文',offset:0,line:2})),
 		})),
-		open:vi.fn(), analyze:vi.fn(async ()=>[]), save:vi.fn(), insert:vi.fn(), forget:vi.fn(),remember:vi.fn(),
+		open:vi.fn(), analyze:vi.fn(async ()=>[]), reviewFact:vi.fn(), save:vi.fn(), insert:vi.fn(), forget:vi.fn(),remember:vi.fn(),
 		...overrides,
 	};
 	const dom=new JSDOM('<!doctype html><html><body></body></html>',{runScripts:'outside-only'});
@@ -57,14 +57,184 @@ function fixture(overrides:Partial<KnowledgeActions>={}) {
 	};
 	ui.mount(ui.Panel,{target:document.body,props:{actions}});
 	const settle=async()=>{await ui.tick();await ui.tick();};
-	const click=async(label:string)=>{
-		const button=Array.from(document.querySelectorAll('button')).find(b=>b.textContent.trim()===label);
-		expect(button,label).toBeDefined();
-		button!.click();
+	const button=(label:string, root:ParentNode=document)=>{
+		const found=Array.from(root.querySelectorAll('button')).find(b=>b.textContent.trim()===label);
+		expect(found,label).toBeDefined();
+		return found!;
+	};
+	const click=async(label:string, root?:ParentNode)=>{
+		button(label,root).click();
 		await settle();
 	};
-	return {actions, document, click, settle, invalidate:()=>invalidate()};
+	const input=async(field:HTMLTextAreaElement, text:string)=>{
+		field.value=text;
+		field.dispatchEvent(new document.defaultView!.Event('input',{bubbles:true}));
+		await settle();
+	};
+	return {actions, document, click, button, input, settle, invalidate:()=>invalidate()};
 }
+
+const proposed:ReviewedFact={source:1,mode:'记录',quote:'我提出提前检查。',action:'提出'};
+const tested:ReviewedFact={source:2,mode:'预期',quote:'计划下周试行。',action:'试行'};
+
+async function analyzed(overrides:Partial<KnowledgeActions>={}) {
+	const ui=fixture({
+		compare:async()=>({
+			model:'试验模型', estimated:900, decision:'只负责试行',
+			excerpts:files.map((path,i)=>({path,text:'核验原文\n'+(i===0?proposed:tested).quote,offset:0,line:2})),
+		}),
+		analyze:vi.fn(async()=>[proposed,tested]),
+		...overrides,
+	});
+	await ui.click('开始梳理');
+	await ui.click('对照原文');
+	await ui.click('发送并分析');
+	const row=(index:number)=>ui.document.querySelectorAll<HTMLElement>('[role="group"]')[index]!;
+	return {...ui,row};
+}
+
+it('逐条核对 - 撤销本组纠正后原有拒绝仍然生效 - 立即显示原拒绝且不重新请求模型',async()=>{
+	const {click,row,actions}=await analyzed({
+		analyze:vi.fn(async()=>[{...proposed,review:{kind:'corrected' as const,text:'本组纠正'}}]),
+		reviewFact:async()=>({kind:'rejected' as const}),
+	});
+	await click('撤销判断');
+	expect(row(0).textContent).toContain('我已拒绝');
+	expect(row(0).textContent).not.toContain('本组纠正');
+	expect(actions.analyze).toHaveBeenCalledOnce();
+});
+
+it('逐条核对 - 拒绝并确认不同摘录 - 按原始对象保存并在重分析后按返回结果展示',async()=>{
+	const analyze=vi.fn<KnowledgeActions['analyze']>()
+		.mockResolvedValueOnce([proposed,tested])
+		.mockResolvedValueOnce([{...tested,review:{kind:'confirmed'}},{...proposed,review:{kind:'rejected'}}]);
+	const {actions,document,click,row}=await analyzed({analyze});
+	expect(document.body.textContent).toContain('可能随库同步');
+	expect(actions.reviewFact).not.toHaveBeenCalled();
+	await click('拒绝',row(0));
+	expect(vi.mocked(actions.reviewFact).mock.calls[0]![0]).toBe(proposed);
+	expect(actions.reviewFact).toHaveBeenCalledWith(proposed,{kind:'rejected'});
+	expect(row(0).textContent).toContain('我已拒绝');
+	expect(row(0).textContent).toContain(proposed.quote);
+	expect(row(1).textContent).not.toContain('我已拒绝');
+	await click('确认',row(1));
+	expect(actions.reviewFact).toHaveBeenCalledWith(tested,{kind:'confirmed'});
+	expect(row(1).textContent).toContain('我已确认');
+	expect(proposed.review).toBeUndefined();
+	expect(tested.review).toBeUndefined();
+	await click('发送并分析');
+	expect(row(0).textContent).toContain('我已确认');
+	expect(row(1).textContent).toContain('我已拒绝');
+	expect(row(1).textContent).toContain(proposed.quote);
+	await click('撤销判断',row(1));
+	expect(actions.reviewFact).toHaveBeenLastCalledWith(expect.objectContaining({action:'提出'}),null);
+	expect(row(1).textContent).not.toContain('我已拒绝');
+	expect(row(0).textContent).toContain('我已确认');
+});
+
+it('逐条纠正 - 手动输入并保存 - 只在明确追加后将用户文字带入整组判断与预览',async()=>{
+	const {actions,document,click,button,input,row}=await analyzed();
+	await click('纠正',row(0));
+	const field=row(0).querySelector('textarea')!;
+	expect(document.activeElement===field).toBe(true);
+	expect(field.value).toBe('');
+	await input(field,'   ');
+	expect(button('保存纠正').disabled).toBe(true);
+	await input(field,'字'.repeat(1001));
+	expect(button('保存纠正').disabled).toBe(true);
+	expect(row(0).textContent).toContain('1001 / 1000');
+	await input(field,'字'.repeat(1000));
+	expect(button('保存纠正').disabled).toBe(false);
+	await input(field,'  同事提出，我协助试行。  ');
+	await click('保存纠正');
+	expect(actions.reviewFact).toHaveBeenCalledWith(proposed,{kind:'corrected',text:'同事提出，我协助试行。'});
+	expect(row(0).textContent).toContain(proposed.quote);
+	expect(row(0).textContent).toContain('我的纠正');
+	expect(row(0).textContent).toContain('同事提出，我协助试行。');
+	await click('确认',row(1));
+	expect(document.querySelector('textarea')?.value).toBe('只负责试行');
+	await click('预览复用内容');
+	const before=document.querySelector('pre')!.textContent;
+	expect(before).toContain('只负责试行');
+	expect(before).not.toContain('同事提出');
+	expect(before).not.toContain(proposed.quote);
+	expect(before).not.toContain(tested.quote);
+	expect(before).not.toContain('核验原文');
+	await click('返回编辑');
+	await click('追加到整组判断',row(0));
+	expect(document.querySelector('textarea')?.value).toBe('只负责试行\n\n同事提出，我协助试行。');
+	await click('预览复用内容');
+	expect(document.querySelector('pre')!.textContent).toContain('同事提出，我协助试行。');
+	expect(actions.remember).not.toHaveBeenCalled();
+	expect(actions.analyze).toHaveBeenCalledExactlyOnceWith();
+	expect(actions.save).not.toHaveBeenCalled();
+	expect(actions.insert).not.toHaveBeenCalled();
+});
+
+it('逐条纠正 - 保存失败再取消 - 保留已存纠正、原文和草稿，取消后不更新判断',async()=>{
+	const previous:ReviewedFact={...proposed,review:{kind:'corrected',text:'之前的纠正'}};
+	const {click,input,row,document,actions}=await analyzed({
+		analyze:async()=>[previous],reviewFact:vi.fn(async()=>{throw new Error('内部错误');}),
+	});
+	await click('编辑纠正');
+	const field=row(0).querySelector('textarea')!;
+	expect(field.value).toBe('之前的纠正');
+	await input(field,'新纠正');
+	await click('保存纠正');
+	expect(document.body.textContent).toContain('本次操作未完成');
+	expect(document.body.textContent).not.toContain('内部错误');
+	expect(field.value).toBe('新纠正');
+	await click('取消');
+	expect(actions.reviewFact).toHaveBeenCalledOnce();
+	expect(row(0).textContent).toContain('之前的纠正');
+	expect(row(0).textContent).toContain(proposed.quote);
+	expect(row(0).textContent).not.toContain('新纠正');
+	await click('清除整组判断');
+	expect(actions.remember).toHaveBeenCalledWith('');
+	expect(row(0).textContent).toContain('之前的纠正');
+	expect(document.body.textContent).not.toContain('已清除全部本地判断');
+});
+
+it('逐条核对 - 保存中权限失效 - 禁止重复提交且迟到的结果不能恢复旧判断',async()=>{
+	let finish!:()=>void;
+	const {click,button,document,invalidate,settle,actions,row}=await analyzed({
+		reviewFact:vi.fn(()=>new Promise<void>(resolve=>{finish=resolve;})),
+	});
+	await click('拒绝',row(0));
+	expect(button('拒绝',row(0)).disabled).toBe(true);
+	expect(button('发送并分析').disabled).toBe(true);
+	expect(button('预览复用内容').disabled).toBe(true);
+	expect(row(0).textContent).not.toContain('我已拒绝');
+	invalidate();
+	await settle();
+	finish();
+	await settle();
+	expect(document.body.textContent).toContain('来源或权限发生变化');
+	expect(document.body.textContent).not.toContain(proposed.quote);
+	expect(document.querySelector('textarea')).toBeNull();
+	expect(actions.reviewFact).toHaveBeenCalledOnce();
+	await click('开始梳理');
+	await click('对照原文');
+	await click('发送并分析');
+	expect(row(0).textContent).not.toContain('我已拒绝');
+});
+
+it('逐条纠正 - 重分析、离开和清除全部 - 不恢复未保存的草稿',async()=>{
+	const {click,input,row,actions,document}=await analyzed();
+	await click('纠正',row(0));
+	await input(row(0).querySelector('textarea')!,'旧草稿');
+	await click('发送并分析');
+	expect(row(0).querySelector('textarea')).toBeNull();
+	await click('纠正',row(0));
+	expect(row(0).querySelector('textarea')?.value).toBe('');
+	await click('← 返回梳理结果');
+	await click('清除所有判断');
+	await click('确认清除全部本地判断');
+	expect(actions.forget).toHaveBeenCalledOnce();
+	expect(document.body.textContent).toContain('已清除全部本地判断');
+	await click('对照原文');
+	expect(document.querySelector('[role="group"]')).toBeNull();
+});
 
 it('本地梳理 - 点击后开始 - 预览前不分析也不导出',async()=>{
 	const {actions,document,click,settle}=fixture();

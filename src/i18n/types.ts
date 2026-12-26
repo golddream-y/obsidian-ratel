@@ -1957,6 +1957,19 @@ export interface KnowledgeStrings {
   'knowledge.tooLarge': string;
   'knowledge.noModel': string;
   'knowledge.review': string;
+  'knowledge.modelFact': string;
+  'knowledge.confirmFact': string;
+  'knowledge.rejectFact': string;
+  'knowledge.correctFact': string;
+  'knowledge.confirmed': string;
+  'knowledge.rejected': string;
+  'knowledge.corrected': string;
+  'knowledge.correctionPrompt': string;
+  'knowledge.saveCorrection': string;
+  'knowledge.editCorrection': string;
+  'knowledge.undoReview': string;
+  'knowledge.appendCorrection': string;
+  'knowledge.appended': string;
   'knowledge.record': string;
   'knowledge.forecast': string;
   'knowledge.denied': string;
@@ -1966,6 +1979,7 @@ export interface KnowledgeStrings {
   'knowledge.prompt': string;
   'knowledge.remember': string;
   'knowledge.clearDecision': string;
+  'knowledge.decisionCleared': string;
   'knowledge.remembered': string;
   'knowledge.forget': string;
   'knowledge.forgetConfirm': string;

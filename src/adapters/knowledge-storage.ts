@@ -28,6 +28,15 @@ export class KnowledgePolicy {
 			return ok;
 		} catch {this.rules=undefined;return false;}
 	}
+	/** 提交前只读比对，不更新轮询基线，也不在写队列里触发清理。 */
+	async unchanged():Promise<boolean> {
+		if (!this.rules) return false;
+		const snapshot=this.prior;
+		try {
+			const latest=await optional(join(this.root,'.ratelignore'));
+			return !!this.rules && snapshot===this.prior && latest===snapshot;
+		} catch {return false;}
+	}
 	/** 以相对路径作判断，不允许从列表以外注入路径。 */
 	allows(path:string):boolean {
 		return !!this.rules && !path.split('/').some(x=>!x||x.startsWith('.')) && !this.rules.ignores(path);
@@ -41,7 +50,7 @@ const digest=(p:string)=>createHash('sha256').update(p).digest('hex');
 export class KnowledgeDecisions {
 	private readonly file:string;
 	private queue:Promise<void>=Promise.resolve();
-	constructor(root:string) {this.file=join(root,'knowledge-decisions.json');}
+	constructor(root:string,private readonly policy?:KnowledgePolicy) {this.file=join(root,'knowledge-decisions.json');}
 
 	private async entries():Promise<Entry[]> {
 		const text=await optional(this.file);
@@ -51,14 +60,18 @@ export class KnowledgeDecisions {
 			Array.isArray(x.sources) && x.sources.length>0 && /^[a-f0-9]{64}$/.test(x.key))) throw new Error('无效的纠正记录');
 		return rows as Entry[];
 	}
-	private update(fn:(rows:Entry[])=>Entry[]):Promise<void> {
+	private update(fn:(rows:Entry[])=>Entry[],active?:()=>boolean):Promise<void> {
 		const pending=this.queue.then(async()=>{
 			const old=await this.entries();
+			// 撤权清理必须能继续执行，只限制来自对照页的决定写入。
+			if (active && ((this.policy && !await this.policy.unchanged()) || !active())) throw new Error('判断已失效');
 			const next=fn(old);
 			if (next===old) return;
 			const tmp=this.file+'.'+randomUUID()+'.tmp';
 			try {
 				await writeFile(tmp,JSON.stringify(next),{mode:0o600,flag:'wx'});
+				// 关键路径:排队或写临时文件期间可能发生撤权，替换正式文件前再检查一次。
+				if (active && ((this.policy && !await this.policy.unchanged()) || !active())) throw new Error('判断已失效');
 				await rename(tmp,this.file);
 			} finally {await unlink(tmp).catch(()=>{});}
 		});
@@ -70,14 +83,21 @@ export class KnowledgeDecisions {
 		await this.queue;
 		return (await this.entries()).find(x=>x.key===key)?.text??'';
 	}
+	/** 同一批判断只解析一次决定文件，不向面板返回其他来源的内容。 */
+	async readMany(keys:string[]):Promise<Map<string,string>> {
+		if (!keys.length) return new Map();
+		await this.queue;
+		const requested=new Set(keys);
+		return new Map((await this.entries()).filter(x=>requested.has(x.key)).map(x=>[x.key,x.text]));
+	}
 	/** 保存或删除单条纠正。 */
-	async write(key:string,text:string,paths:string[]):Promise<void> {
+	async write(key:string,text:string,paths:string[],active:()=>boolean=()=>true):Promise<void> {
 		if (!/^[a-f0-9]{64}$/.test(key) || !paths.length || text.length>4000) throw new Error('无效的判断');
 		await this.update(rows=>{
 			const next=rows.filter(v=>v.key!==key);
 			if (text) next.push({key,sources:paths.map(digest),text});
 			return next;
-		});
+		},active);
 	}
 	/** 撤权或文件删除后清理相关决定，保留其他来源。 */
 	async prune(allowed:string[]):Promise<void> {

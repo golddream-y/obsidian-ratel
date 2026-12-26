@@ -14,6 +14,8 @@ function fixture() {
 	const notes=new Map([['a.md','我把检查提前到排期前。'],['b.md','先核验证照，再定开业日期。']]);
 	const saved=new Map<string,string>();
 	const allow=new Set(notes.keys());
+	const beforeWrite=vi.fn();
+	const dependencies=new Map<string,string[]>();
 	const host:MiningHost={
 		identity:'local',dimensions:512,files:()=>Array.from(notes.keys()),
 		allowed:p=>allow.has(p),stat:()=>({mtime:1,size:10}),read:async p=>notes.get(p)!,
@@ -28,11 +30,17 @@ function fixture() {
 		open:async()=>{},save:async()=>{},insert,
 		decisions:{
 			read:async key=>saved.get(key)??'',
-			write:async (key,text)=>{saved.set(key,text);},
+			readMany:async keys=>new Map([...saved].filter(([k])=>keys.includes(k))),
+			write:async (key,text,paths,active)=>{
+				beforeWrite();
+				if (!active()) throw new Error('任务过期');
+				dependencies.set(key,paths);
+				saved.set(key,text);
+			},
 			clear:async()=>{saved.clear();},
 		},
 	});
-	return {actions,chat,notes,insert,allow};
+	return {actions,chat,notes,insert,allow,saved,beforeWrite,dependencies};
 }
 it('对照 - 用户纠正后再次查看 - 不自动发给模型，纠正仅绑定原始证据',async()=>{
 	const {actions,chat,notes}=fixture();
@@ -67,4 +75,140 @@ it('取消 - 拒绝旧请求 - 不把过期的对照带入新任务',async()=>{
 	await expect(late).rejects.toThrow();
 	await expect(actions.insert!('foo')).rejects.toThrow();
 	expect(insert).not.toHaveBeenCalled();
+});
+
+function withFacts() {
+	const ctx=fixture();
+	const quote='我参与试行，由同事提出方案。';
+	ctx.notes.set('a.md',quote);
+	const respond=(source=1)=>{
+		ctx.chat.mockImplementation(async function*(){
+			const facts=['试行','提出方案','试行'].map(action=>({source,quote,action,mode:'记录'}));
+			yield {text:JSON.stringify({facts}),finishReason:'stop' as const};
+		});
+	};
+	respond();
+	return {...ctx,respond,quote};
+}
+
+it('逐条核对 - 相同原句中多个动作与重复返回 - 各自可纠正、拒绝和撤销',async()=>{
+	const {actions,respond,saved,quote,chat}=withFacts();
+	await actions.scan({},()=>{});
+	await actions.compare(['a.md','b.md']);
+	await actions.remember('整组备注');
+	const facts=await actions.analyze();
+	expect(facts).toHaveLength(2);
+	await actions.reviewFact(facts[0]!,{kind:'corrected',text:'  我只负责执行  '});
+	await actions.reviewFact(facts[1]!,{kind:'rejected'});
+	expect(chat).toHaveBeenCalledOnce();
+	expect(saved.size).toBe(3);
+	expect(JSON.stringify([...saved])).not.toContain(quote);
+	expect(JSON.stringify([...saved])).not.toContain('a.md');
+	respond(2);
+	expect((await actions.compare(['b.md','a.md'])).decision).toBe('整组备注');
+	const next=await actions.analyze();
+	expect(next.map(x=>x.review)).toEqual([{kind:'corrected',text:'我只负责执行'},{kind:'rejected'}]);
+	expect(JSON.stringify(chat.mock.calls)).not.toContain('我只负责执行');
+	await actions.reviewFact(next[0]!,null);
+	expect((await actions.analyze()).map(x=>x.review)).toEqual([undefined,{kind:'rejected'}]);
+	await actions.forget();
+	expect((await actions.analyze()).every(x=>!x.review)).toBe(true);
+});
+
+it('逐条核对 - 同句换来源或原文其他位置有修改 - 旧确认不能套给新版本',async()=>{
+	const {actions,notes,quote}=withFacts();
+	notes.set('b.md',quote);
+	await actions.scan({},()=>{});
+	await actions.compare(['a.md']);
+	const [one]=await actions.analyze();
+	await actions.reviewFact(one!,{kind:'confirmed'});
+	expect((await actions.analyze())[0]?.review).toEqual({kind:'confirmed'});
+	await actions.compare(['b.md']);
+	expect((await actions.analyze())[0]?.review).toBeUndefined();
+	notes.set('a.md',quote+'\n'+'长'.repeat(700));
+	await actions.scan({},()=>{});
+	expect((await actions.compare(['a.md'])).excerpts[0]?.text).toBe(quote);
+	expect((await actions.analyze())[0]?.review).toBeUndefined();
+});
+
+it('逐条核对 - 伪造、过期、空纠正、越界或撤权 - 不写入决定',async()=>{
+	const {actions,saved,allow}=withFacts();
+	await actions.scan({},()=>{});
+	await actions.compare(['a.md']);
+	const [old]=await actions.analyze();
+	const [now]=await actions.analyze();
+	await expect(actions.reviewFact(old!,{kind:'confirmed'})).rejects.toThrow();
+	await expect(actions.reviewFact({...now!},{kind:'confirmed'})).rejects.toThrow();
+	for (const text of ['  ','长'.repeat(1001)]) {
+		await expect(actions.reviewFact(now!,{kind:'corrected',text})).rejects.toThrow();
+	}
+	allow.clear();
+	await expect(actions.reviewFact(now!,{kind:'confirmed'})).rejects.toThrow();
+	expect(saved.size).toBe(0);
+});
+
+it('纠正原句 - 缩小对照范围或对照笔记变化 - 隐藏可能引用其他来源的文字',async()=>{
+	const {actions,notes,dependencies,allow}=withFacts();
+	await actions.scan({},()=>{});
+	await actions.compare(['a.md','b.md']);
+	const [a,b]=await actions.analyze();
+	await actions.reviewFact(a!,{kind:'corrected',text:notes.get('b.md')!});
+	await actions.reviewFact(b!,{kind:'rejected'});
+	await actions.compare(['a.md']);
+	expect((await actions.analyze()).map(f=>f.review)).toEqual([undefined,{kind:'rejected'}]);
+	expect([...dependencies.values()]).toEqual([['a.md','b.md'],['a.md']]);
+	notes.set('b.md',notes.get('b.md')+'\n'+'长'.repeat(700));
+	await actions.scan({},()=>{});
+	await actions.compare(['a.md','b.md']);
+	expect((await actions.analyze())[0]?.review).toBeUndefined();
+	allow.delete('b.md');
+	await actions.scan({},()=>{});
+	await actions.compare(['a.md']);
+	expect((await actions.analyze())[0]?.review).toBeUndefined();
+});
+
+it('纠正原句 - 等待写入时排除其他对照来源且通知未到达 - 拒绝保存',async()=>{
+	const {actions,allow,beforeWrite,saved}=withFacts();
+	await actions.scan({},()=>{});
+	await actions.compare(['a.md','b.md']);
+	const [one]=await actions.analyze();
+	beforeWrite.mockImplementationOnce(()=>allow.delete('b.md'));
+	await expect(actions.reviewFact(one!,{kind:'corrected',text:'摘自另一篇的描述'})).rejects.toThrow();
+	expect(saved.size).toBe(0);
+});
+
+it('纠正原句 - 同一动作在两组材料分别纠正 - 切换及撤销时互不覆盖',async()=>{
+	const {actions,notes,allow}=withFacts();
+	notes.set('c.md','另一份试行计划。');
+	allow.add('c.md');
+	await actions.scan({},()=>{});
+	const select=async (other:string)=>{
+		await actions.compare(['a.md',other]);
+		return (await actions.analyze())[0]!;
+	};
+	const first={kind:'corrected',text:'第一组的角色'} as const;
+	const second={kind:'corrected',text:'另一组的角色'} as const;
+	await actions.reviewFact(await select('b.md'),first);
+	const next=await select('c.md');
+	expect(next.review).toBeUndefined();
+	await actions.reviewFact(next,second);
+	expect((await select('b.md')).review).toEqual(first);
+	await actions.reviewFact(await select('c.md'),null);
+	expect((await select('c.md')).review).toBeUndefined();
+	expect((await select('b.md')).review).toEqual(first);
+});
+
+it('撤销 - 本组纠正与其他组的单项拒绝并存 - 立即返回仍有效的拒绝',async()=>{
+	const {actions}=withFacts();
+	await actions.scan({},()=>{});
+	await actions.compare(['a.md','b.md']);
+	await actions.reviewFact((await actions.analyze())[0]!,{kind:'corrected',text:'在本组中参与试行'});
+	await actions.compare(['a.md']);
+	await actions.reviewFact((await actions.analyze())[0]!,{kind:'rejected'});
+	await actions.compare(['a.md','b.md']);
+	const [one]=await actions.analyze();
+	expect(one?.review?.kind).toBe('corrected');
+	await expect(actions.reviewFact(one!,null)).resolves.toEqual({kind:'rejected'});
+	await actions.reviewFact(one!,null);
+	expect((await actions.analyze())[0]?.review).toBeUndefined();
 });

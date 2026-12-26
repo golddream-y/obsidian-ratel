@@ -47,13 +47,14 @@ export class KnowledgeModal extends Modal {
 		super(plugin.app);
 		this.policy=new KnowledgePolicy(root);
 		this.cache=new KnowledgeCache(join(root,this.app.vault.configDir,'plugins',plugin.manifest.id));
-		this.decisions=new KnowledgeDecisions(join(root,this.app.vault.configDir,'plugins',plugin.manifest.id));
+		this.decisions=new KnowledgeDecisions(join(root,this.app.vault.configDir,'plugins',plugin.manifest.id),this.policy);
 		this.actions=new KnowledgeController({
 			host:()=>this.host(),
 			check:()=>this.check(),
 			decisions:{
 				read:key=>this.decisions.read(key).catch(()=>{this.warnDecisions();return '';}),
-				write:(key,text,paths)=>this.decisions.write(key,text,paths),
+				readMany:keys=>this.decisions.readMany(keys).catch(()=>{this.warnDecisions();return new Map<string,string>();}),
+				write:(key,text,paths,active)=>this.decisions.write(key,text,paths,active),
 				clear:()=>this.decisions.clear(),
 			},
 			clearCache:()=>{this.worker.dispose();return this.cache.clear();},

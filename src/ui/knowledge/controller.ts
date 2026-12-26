@@ -5,7 +5,8 @@
  */
 import { KnowledgeSession, type MiningHost, type MiningScope, type Overview } from '../../core/knowledge-session';
 import { practiceLinks, type MiningLink } from '../../core/knowledge-mining';
-import { analyzeEvidence, requestSize, type Fact, type Excerpt } from '../../core/knowledge-evidence';
+import { analyzeEvidence, requestSize, type Excerpt } from '../../core/knowledge-evidence';
+import { encodeReview, restoreReview, reviewKeys, type FactReview, type ReviewedFact, type ReviewKeys } from '../../core/knowledge-review';
 import type { LLMClient } from '../../ports/llm';
 import { sha256 } from '../../utils/hash';
 import type { Comparison, KnowledgeActions } from './actions';
@@ -21,7 +22,8 @@ interface Services {
 	insert?:(markdown:string)=>void;
 	decisions:{
 		read(key:string):Promise<string>;
-		write(key:string,value:string,paths:string[]):Promise<void>;
+		readMany(keys:string[]):Promise<Map<string,string>>;
+		write(key:string,value:string,paths:string[],active:()=>boolean):Promise<void>;
 		clear():Promise<void>;
 	};
 }
@@ -32,7 +34,10 @@ function expired():never { throw new Error('过期的知识梳理操作'); }
 export class KnowledgeController implements KnowledgeActions {
 	private session?:KnowledgeSession;
 	private overview?:Overview;
-	private selection?: {parts:Excerpt[]; key:string; model:string; route?:string; offsets?:number[]};
+	private selection?: {
+		parts:Excerpt[]; key:string; scope:string; model:string; route?:string; offsets?:number[];
+		factKeys?:Map<ReviewedFact,ReviewKeys>;
+	};
 	private seq=0;
 	private changed?:()=>void;
 	private analyzing=false;
@@ -113,12 +118,14 @@ export class KnowledgeController implements KnowledgeActions {
 		const parts=await session.excerpts(paths,1,offsets);
 		if (parts.length!==new Set(paths).size) expired();
 		const key=await sha256(JSON.stringify(parts.map(p=>[p.path,p.offset,p.text]).sort()));
+		const versions=parts.map(p=>[p.path,session.sourceVersion(p.path)]).sort();
+		const scope=await sha256(JSON.stringify([key,versions]));
 		const decision=await this.services.decisions.read(key);
 		await session.verify();
 		await this.checked(seq);
 		const target=this.services.model();
 		const model=target?.label??'';
-		this.selection={parts,key,model,route:target?.route,offsets};
+		this.selection={parts,key,scope,model,route:target?.route,offsets};
 		return {excerpts:parts,decision,model,estimated:requestSize(parts)};
 	}
 
@@ -134,11 +141,12 @@ export class KnowledgeController implements KnowledgeActions {
 	}
 
 	/** 只有显式操作才发送预览的原文。模型变更要求重新预览。 */
-	async analyze():Promise<Fact[]> {
+	async analyze():Promise<ReviewedFact[]> {
 		if (this.analyzing) expired();
 		this.analyzing=true;
 		try {
 			const {session,current}=await this.revalidate();
+			current.factKeys=undefined;
 			const model=this.services.model();
 			if (!model || model.label!==current.model || model.route!==current.route) expired();
 			const abort=new AbortController();
@@ -149,14 +157,52 @@ export class KnowledgeController implements KnowledgeActions {
 			try {
 				const facts=await analyzeEvidence(model.client,current.parts,abort.signal,model.context);
 				if (signal.aborted || this.selection!==current) expired();
+				// 关键路径:不使用模型返回的序号作存储键。同一原句中的不同动作分别复核。
+				const entries=await Promise.all(facts.map(async fact=>{
+					const part=current.parts[fact.source-1]!;
+					const keys=await reviewKeys(fact,part,session.sourceVersion(part.path),current.scope);
+					return [keys.fact,{keys,fact}] as const;
+				}));
+				const unique=new Map(entries);
+				if (signal.aborted || this.selection!==current) expired();
+				const stored=await this.services.decisions.readMany([...unique.values()].flatMap(({keys})=>[keys.fact,keys.correction]));
 				await this.revalidate();
 				if (this.selection!==current) expired();
-				return facts;
+				current.factKeys=new Map();
+				for (const {keys,fact} of unique.values()) {
+					const review=restoreReview(keys,stored,current.scope);
+					const item=Object.freeze(review ? {...fact,review} : fact);
+					current.factKeys.set(item,keys);
+				}
+				return [...current.factKeys.keys()];
 			} finally {
 				window.clearTimeout(timer);
 				signal.removeEventListener('abort',stop);
 			}
 		} finally {this.analyzing=false;}
+	}
+
+	/** 只接受当前分析实际展示的对象。写入与撤销只影响这一来源中的一个动作。 */
+	async reviewFact(fact:ReviewedFact,review:FactReview | null):Promise<void | FactReview> {
+		const {session,current}=await this.revalidate();
+		const keys=current.factKeys?.get(fact)??expired();
+		const value=encodeReview(review,current.scope);
+		const key=review===null ? keys.selected??expired() : review.kind==='corrected' ? keys.correction : keys.fact;
+		const dependencies=key===keys.correction ? current.parts : [current.parts[fact.source-1]!];
+		// 写入可能因其他操作排队。不能仅依赖宿主异步派发的撤权通知。
+		const active=()=>!this.analyzing && this.selection===current && current.factKeys?.get(fact)===keys
+			&& current.parts.every(part=>!!session.sourceVersion(part.path));
+		if (!active()) expired();
+		await this.services.decisions.write(key,value,dependencies.map(part=>part.path),active);
+		if (!active()) expired();
+		if (!review && key===keys.correction && keys.underlying) {
+			const remaining=keys.underlying;
+			keys.selected=keys.fact;
+			keys.underlying=undefined;
+			return remaining;
+		}
+		keys.selected=review ? key : undefined;
+		return undefined;
 	}
 
 	/** 定位之前重读原文，拒绝传入未预览过的位置。 */
@@ -168,8 +214,10 @@ export class KnowledgeController implements KnowledgeActions {
 	}
 	/** 纠正仅在相同证据组中复用，绝不拼接到外发请求。 */
 	async remember(decision:string):Promise<void> {
-		const {current}=await this.revalidate();
-		await this.services.decisions.write(current.key,decision.trim(),current.parts.map(p=>p.path));
+		const {session,current}=await this.revalidate();
+		const active=()=>this.selection===current && current.parts.every(part=>!!session.sourceVersion(part.path));
+		await this.services.decisions.write(current.key,decision.trim(),current.parts.map(p=>p.path),active);
+		if (!active()) expired();
 	}
 	/** 取消当前任务后删除可重建的本地代表。 */
 	async clearCache():Promise<void> {

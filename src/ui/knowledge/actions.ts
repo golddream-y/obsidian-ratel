@@ -3,7 +3,9 @@
  * @description 梳理面板可用的操作。宿主核对权限后才能发布、写回和调用模型
  * @module ui/knowledge/actions
  */
-import type { Excerpt, Fact } from '../../core/knowledge-evidence';
+import type { Excerpt } from '../../core/knowledge-evidence';
+import type { FactReview, ReviewedFact } from '../../core/knowledge-review';
+export type { FactReview, ReviewedFact } from '../../core/knowledge-review';
 import type { MiningScope, Overview } from '../../core/knowledge-session';
 import type { MiningLink } from '../../core/knowledge-mining';
 
@@ -20,7 +22,9 @@ export interface KnowledgeActions {
 	onInvalidated(fn:()=>void):()=>void;
 	sample():Promise<{links:MiningLink[]; count:number}>;
 	compare(paths:string[],offsets?:number[]):Promise<Comparison>;
-	analyze():Promise<Fact[]>;
+	analyze():Promise<ReviewedFact[]>;
+	/** 撤销本组纠正后，返回仍适用于当前动作的单项判断。 */
+	reviewFact(fact:ReviewedFact,review:FactReview | null):Promise<void | FactReview>;
 	open(part:Excerpt):Promise<void>;
 	remember(decision:string):Promise<void>;
 	forget():Promise<void>;
