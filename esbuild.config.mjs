@@ -400,6 +400,25 @@ const mainContext = await esbuild.context({
 		inlineEmbeddingWorkerPlugin(),
 		inlineSkillScriptWorkerPlugin(),
 		inlineRuntimeWorkerPlugin(),
+		{
+			name: 'inline-knowledge-worker',
+			setup(build) {
+				build.onResolve({ filter: /^@ratel\/knowledge-worker-code$/ }, () => ({
+					path: 'knowledge-worker', namespace: 'ratel-analysis',
+				}));
+				// 分析线程完全在浏览器中运行。只内联，不增加安装文件。
+				build.onLoad({ filter: /.*/, namespace: 'ratel-analysis' }, async () => {
+					const result = await esbuild.build({
+						entryPoints: ['src/worker/knowledge-worker.ts'], bundle: true,
+						platform: 'browser', target: 'es2021', write: false, minify: true, metafile: true,
+					});
+					return {
+						contents: 'export const KNOWLEDGE_WORKER_CODE = ' + JSON.stringify(result.outputFiles[0].text),
+						watchFiles: Object.keys(result.metafile.inputs).map(file => path.resolve(file)),
+					};
+				});
+			},
+		},
 		inlineBuiltinSkillsPlugin(),
 	],
 });

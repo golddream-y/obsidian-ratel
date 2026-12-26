@@ -24,6 +24,8 @@ import type { IndexFileJournal } from '../core/index-file-journal';
 import { sha256 } from '../utils/hash';
 import { IndexManifest, resolveIndexManifestPath, type IndexManifestData } from '../core/index-manifest';
 import type { RuntimeHandlers, RuntimeHandlerContext } from './index-runtime-worker';
+import { ANALYSIS_METHODS } from './index-runtime-protocol';
+import { IndexAnalysisReader } from './index-runtime-analysis';
 
 /** 会话依赖。 */
 export interface IndexSessionOptions {
@@ -144,6 +146,13 @@ export function createIndexSessionHandlers(options: IndexSessionOptions): Runtim
 	};
 	// 修复:服务循环会并发派发会话请求,存储访问必须由会话自身保证提交互斥与查询优先级。
 	const storeGate = new SessionStoreGate();
+	let analysis: IndexAnalysisReader | undefined;
+
+	/** 分析只借用已装配且带有完成记录的存储。 */
+	const requireAnalysis = (): IndexAnalysisReader => {
+		if (!analysis) throw new Error('analysis-unavailable');
+		return analysis;
+	};
 	const createStorage = options.createStorage ?? ((root: string) => new AtomicIndexStorage({ generationRoot: root }));
 	// 关键路径:存储与日志必须共用同一份原子存储,否则写入结果记录与提交语义会分叉。
 	const createStore = options.createStore
@@ -331,7 +340,10 @@ export function createIndexSessionHandlers(options: IndexSessionOptions): Runtim
 	const upsertFile = async (payload: unknown, ctx: RuntimeHandlerContext | undefined) => {
 		const prepared = await prepareUpsertFile(payload, ctx);
 		if (prepared.skipped) return { chunkCount: prepared.chunkCount, skipped: true };
-		return storeGate.runCommit(prepared.commit);
+		return storeGate.runCommit(() => {
+			analysis?.beforeWrite([prepared.path]);
+			return prepared.commit();
+		});
 	};
 
 	const handlers: RuntimeHandlers = {
@@ -375,6 +387,8 @@ export function createIndexSessionHandlers(options: IndexSessionOptions): Runtim
 					expectedDimension: typeof journalPayload.expectedDimension === 'number' ? journalPayload.expectedDimension : undefined,
 					storage,
 				});
+				analysis = new IndexAnalysisReader(store, state.journal,
+					typeof journalPayload.expectedDimension === 'number' ? journalPayload.expectedDimension : undefined);
 			}
 			return { alreadyOpen: false, journal: state.journal !== null };
 		},
@@ -425,6 +439,7 @@ export function createIndexSessionHandlers(options: IndexSessionOptions): Runtim
 				return { removed };
 			}
 			return storeGate.runCommit(async () => {
+				analysis?.beforeWrite([filePath]);
 				const receipt = await journal.readReceipt(filePath);
 				// 关键路径(块级记账):删除必须落墓碑完成记录,否则失效记录会一直留在
 				// 完成记录里,启动对账每轮重新排队删除,分母预估也永远收敛不了。
@@ -461,6 +476,13 @@ export function createIndexSessionHandlers(options: IndexSessionOptions): Runtim
 			await state.manifest.save(manifest as IndexManifestData);
 			return { ok: true };
 		},
+
+		[ANALYSIS_METHODS.list]: () => storeGate.runRead(() => requireAnalysis().list()),
+		[ANALYSIS_METHODS.open]: payload => storeGate.runRead(() =>
+			requireAnalysis().open((payload as { sources?: unknown } | null)?.sources)),
+		[ANALYSIS_METHODS.page]: payload => storeGate.runRead(() =>
+			requireAnalysis().page(stringField(payload, 'cursor'))),
+		[ANALYSIS_METHODS.close]: payload => analysis?.close(stringField(payload, 'cursor')),
 
 		'session.listCommitted': async () => {
 			if (state.journal === null) throw new Error('会话未启用日志,没有可信完成记录');
@@ -512,7 +534,12 @@ export function createIndexSessionHandlers(options: IndexSessionOptions): Runtim
 			const pending = await state.journal.listPendingPaths();
 			if (pending.length === 0) return { pending: 0, decisions: 0, failures: 0, cleanupPending: 0 };
 			// 关键路径:恢复只重放「输入仍是当前内容」的事务;不匹配的一律不重放。
-			const report = await state.journal.recover({ currentInputs });
+			const journal = state.journal;
+			// 恢复可能重写任意分片，必须与分页读取互斥。
+			const report = await storeGate.runCommit(() => {
+				analysis?.close();
+				return journal.recover({ currentInputs });
+			});
 			return {
 				pending: pending.length,
 				decisions: report.decisions.length,
@@ -525,6 +552,8 @@ export function createIndexSessionHandlers(options: IndexSessionOptions): Runtim
 			// 关键路径:关会话即放弃写权,后续写入必须失败;在途提交未结算时如实报告。
 			const inflight = state.owner?.inflightCommits ?? 0;
 			state.owner?.revoke('会话关闭');
+			analysis?.close();
+			analysis = undefined;
 			state.journal = null;
 			state.owner = null;
 			state.manifest = null;
@@ -562,6 +591,7 @@ export function createIndexSessionHandlers(options: IndexSessionOptions): Runtim
 			// 关键路径:整批写入必须走同一把提交闸门,否则批内查询会插进提交中间,
 			// 读到半批状态。
 			await storeGate.runCommit(async () => {
+				analysis?.beforeWrite(prepared.map(item => item.path));
 				// 关键路径:全部日志 prepare 都在提交门内且先于向量批,查询不能穿过前驱结算或分片落盘。
 				for (const item of prepared) await item.prepare();
 				try {

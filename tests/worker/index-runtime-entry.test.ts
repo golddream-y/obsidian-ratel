@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { guardReadOnly, isInitMessage, startIndexRuntimeWorker } from '../../src/worker/index-runtime-entry';
 import type { RuntimeFileSystem } from '../../src/worker/index-runtime-fs-handlers';
+import { INDEX_RUNTIME_PROTOCOL_VERSION } from '../../src/worker/index-runtime-protocol';
 
 /** 记录出站消息的假作用域。 */
 function makeScope(): { scope: { postMessage: (m: unknown) => void; onmessage: ((e: { data: unknown }) => void) | null }; out: Array<Record<string, unknown>> } {
@@ -37,7 +38,7 @@ function makeFs(): RuntimeFileSystem {
 
 /** 一条协议请求。 */
 function request(runtimeId: string, method: string, payload?: unknown, requestId = 'r1'): Record<string, unknown> {
-	return { kind: 'request', protocolVersion: 1, runtimeId, epoch: 1, requestId, method, payload };
+	return { kind: 'request', protocolVersion: INDEX_RUNTIME_PROTOCOL_VERSION, runtimeId, epoch: 1, requestId, method, payload };
 }
 
 let root = '';
@@ -124,7 +125,7 @@ function makeEmbedScope(): {
 			void Promise.resolve().then(() => {
 				scope.onmessage?.({
 					data: {
-						kind: 'call-result', protocolVersion: 1, runtimeId: 'rt-1', epoch: 1,
+						kind: 'call-result', protocolVersion: INDEX_RUNTIME_PROTOCOL_VERSION, runtimeId: 'rt-1', epoch: 1,
 						callId: frame.callId, ok: true,
 						result: texts.map(() => Array.from({ length: 8 }, () => 0.1)),
 					},
@@ -180,7 +181,7 @@ describe('撤销时的会话收尾', () => {
 		scope.onmessage?.({ data: request('rt-1', 'session.open', {}, 'r1') });
 		await vi.waitFor(() => expect(out.some((m) => m.requestId === 'r1')).toBe(true));
 
-		scope.onmessage?.({ data: { kind: 'control', protocolVersion: 1, runtimeId: 'rt-1', epoch: 1, control: 'revoke', reason: '用户暂停' } });
+		scope.onmessage?.({ data: { kind: 'control', protocolVersion: INDEX_RUNTIME_PROTOCOL_VERSION, runtimeId: 'rt-1', epoch: 1, control: 'revoke', reason: '用户暂停' } });
 		await vi.waitFor(() => expect(out.some((m) => m.control === 'revoked-and-drained')).toBe(true));
 
 		scope.onmessage?.({ data: request('rt-1', 'session.upsertFile', { path: 'a.md', content: '正文' }, 'r2') });

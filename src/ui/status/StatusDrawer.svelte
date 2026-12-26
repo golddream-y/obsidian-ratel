@@ -19,6 +19,7 @@
 		embedKind,
 		onCompact,
 		onFeedback,
+		onKnowledge,
 		onMemory,
 		onGoal,
 		onMcp,
@@ -32,6 +33,7 @@
 		onCompact: () => void;
 		/** 问题反馈入口(可选) */
 		onFeedback?: () => void;
+		onKnowledge?: () => void;
 		/** 记忆管理入口(可选) */
 		onMemory?: () => void;
 		/** 目标管理入口(可选,S-GOAL v1.7) */
@@ -299,7 +301,7 @@
 		>
 			<div class="ratel-drawer-meter-fill" style={`width: ${ctxPct}%;`}></div>
 		</div>
-		{#if onFeedback || onMemory || onGoal || onMcp || onSkill || onSponsor}
+		{#if onKnowledge || onFeedback || onMemory || onGoal || onMcp || onSkill || onSponsor}
 			<!-- 左功能(目标/记忆/MCP) · 右反馈类(反馈/赞助);无 aria-label,避免 Obsidian「相关操作」提示 -->
 			<nav class="ratel-drawer-actions">
 				{#if onGoal}
@@ -316,6 +318,15 @@
 							<circle cx="12" cy="12" r="2.4" fill="currentColor" />
 						</svg>
 						<span>{$t('status.drawer.goal')}</span>
+					</button>
+				{/if}
+				{#if onKnowledge}
+					<button type="button" class="ratel-drawer-action" onclick={onKnowledge}>
+						<svg class="ratel-drawer-action-ico" viewBox="0 0 24 24" width="13" height="13" aria-hidden="true" stroke="currentColor" stroke-width="1.75" fill="none">
+							<circle cx="6" cy="6" r="3" /><circle cx="18" cy="8" r="3" /><circle cx="10" cy="18" r="3" />
+							<path d="M9 6.5 15 7.5M7 9l2 6m3-0 4-5" />
+						</svg>
+						<span>{$t('knowledge.short')}</span>
 					</button>
 				{/if}
 				{#if onMemory}

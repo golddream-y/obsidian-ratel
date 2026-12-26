@@ -568,6 +568,11 @@ export class IndexThreadCoordinator implements IndexTaskCoordinatorPort {
 		if (sampleIndex >= 0) this.failureSamples.splice(sampleIndex, 1);
 	}
 
+	/** 单篇经本轮核验，允许在其他篇失败时仍消费有效结果。 */
+	isSourceVerified(path: string): boolean {
+		return this.verified.has(path) && !this.failing.has(path) && !this.destroyed && !this.stopping;
+	}
+
 	/** 当前是否可标记 ready。 */
 	isReady(): boolean {
 		return this.scanCompleted && this.queue.size === 0 && this.deferred.size === 0 && this.activeCount === 0 && this.failing.size === 0;

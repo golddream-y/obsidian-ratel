@@ -17,6 +17,7 @@ import { shardCountForBlocks, shardDirectoryName, shardIdForPath } from '../core
 import { AtomicIndexStorage } from './atomic-index-storage';
 import {
 	VectraStore,
+	type BorrowedIndexBlock,
 	type FileReplacement,
 	type PreparedBlock,
 } from './vector-vectra';
@@ -142,6 +143,18 @@ export class ShardedVectorStore {
 	async inspectFile(relativePath: string): Promise<PreparedBlock[]> {
 		const store = await this.storeOf(this.shardIdOf(relativePath));
 		return store.inspectFile(relativePath);
+	}
+
+	/** 按分片预检可用性，未装配的分片不因分析自动创建。 */
+	async canAnalyzeShard(shardId: number): Promise<boolean> {
+		return this.stores.get(shardId)?.canAnalyze() ?? false;
+	}
+
+	/** 只借用已装配的单一分片，分析不会在读取时创建新的索引文件。 */
+	async borrowAnalysisShard(shardId: number, paths: readonly string[]): Promise<ReadonlyMap<string, readonly BorrowedIndexBlock[]>> {
+		const store = this.stores.get(shardId);
+		if (!store || paths.some(filePath => this.shardIdOf(filePath) !== shardId)) throw new Error('analysis-shard-invalid');
+		return store.borrowAnalysisBlocks(paths);
 	}
 
 	/** 批量枚举 — 按片分组,每片只做一次全量枚举。 */

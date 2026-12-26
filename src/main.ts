@@ -178,6 +178,7 @@ import { createTokenCounter, TOKEN_BUDGET_RESERVE } from './core/token-counter';
 import { Indexer } from './subagents/indexer';
 import { ChatView, VIEW_TYPE_CHAT } from './ui/chat/ChatView';
 import { MemoryModal, shouldCreateMemoryModal } from './ui/memory-panel/MemoryModal';
+import { KnowledgeModal } from './ui/knowledge/KnowledgeModal';
 import { McpManageModal, shouldCreateMcpManageModal } from './ui/mcp/McpManageModal';
 import { SkillManageModal, shouldCreateSkillManageModal } from './ui/skills/SkillManageModal';
 import { requestMcpSpawnConfirmation } from './ui/mcp/mcp-spawn-confirm-modal';
@@ -431,6 +432,7 @@ export default class RatelVaultPlugin extends Plugin {
 	private feedbackController?: FeedbackController;
 	/** 记忆管理 Modal 单例 — 已打开则忽略再次 open */
 	private memoryModal: MemoryModal | null = null;
+	private knowledgeModal: KnowledgeModal | null = null;
 	/** 目标管理 Modal 单例 — 已打开则忽略再次 open */
 	private goalManageModal: GoalManageModal | null = null;
 	/** MCP 管理 Modal 单例 — 已打开则忽略再次 open */
@@ -1122,7 +1124,13 @@ export default class RatelVaultPlugin extends Plugin {
 			}),
 		);
 
-		// 命令:Ask vault — 唤起聊天侧栏。
+	this.addCommand({
+		id: 'discover-knowledge',
+		name: tNow('knowledge.title'),
+		callback: () => this.openKnowledge(),
+	});
+
+	// 命令:Ask vault — 唤起聊天侧栏。
 	this.addCommand({
 		id: 'ask-vault',
 		name: tNow('cmd.askVault'),
@@ -1697,6 +1705,7 @@ export default class RatelVaultPlugin extends Plugin {
 		// 全部用可选链,避免卸载时二次 TypeError 掩盖根因。
 		this.feedbackController?.destroy();
 		// 关键路径:热重载/禁用时若记忆 Modal 仍开,close 走 onClose→unmount,onClosed 清单例引用。
+		this.knowledgeModal?.close();
 		this.memoryModal?.close();
 		this.mcpManageModal?.close();
 		this.skillManageModal?.close();
@@ -2201,6 +2210,27 @@ export default class RatelVaultPlugin extends Plugin {
 			// 关键路径(S-CTX-TRIM):历史上限随窗口推导,与 ask() 路径保持一致
 			tailBudget(getEffectiveChatModelMaxTokens(this.settings)),
 		);
+	}
+
+	/** 显式打开梳理入口，只在当前活动的本地向量空间上执行分析。 */
+	openKnowledge(insert?: (text: string) => void): void {
+		if (this.knowledgeModal) return;
+		const modal = new KnowledgeModal(this, this.vaultBase, () => {
+			const identity = this.indexConfigIdentity;
+			if (!identity || this.indexUnavailable || !this.settings.autoIndex || !this.settings.indexThreadMode
+				|| this.settings.embedProvider !== 'local' || this.settings.embedLocalModel !== 'Xenova/bge-small-zh-v1.5'
+				|| this.embedding.dimensions !== 512 || !this.activeGenerationId
+				|| this.activeGenerationId !== this.resolvedGenerationId || !this.indexThreadClient
+				|| this.configIdentityOf(this.currentIndexConfig()) !== identity) return undefined;
+			return {
+				identity: this.activeGenerationId + '/' + this.indexConfigFingerprint + '/mean-1',
+				client: this.indexThreadClient,
+				ready: (this.indexThreadCoordinator?.counters().committed ?? 0) > 0,
+				verified: (path: string) => this.indexThreadCoordinator?.isSourceVerified(path) === true,
+			};
+		}, () => { if (this.knowledgeModal === modal) this.knowledgeModal = null; }, insert);
+		this.knowledgeModal = modal;
+		modal.open();
 	}
 
 	// ==================== 索引运行时装配(代际 / owner / 日志 / 协调器 / 看护)====================

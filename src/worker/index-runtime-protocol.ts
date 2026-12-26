@@ -11,7 +11,37 @@
  */
 
 /** 协议版本;存储格式与内容指纹不受它影响。 */
-export const INDEX_RUNTIME_PROTOCOL_VERSION = 1 as const;
+export const INDEX_RUNTIME_PROTOCOL_VERSION = 2 as const;
+
+/** 只读扫描的协议入口与预算。 */
+export const ANALYSIS_METHODS = { list: 'analysis.list', open: 'analysis.open', page: 'analysis.page', close: 'analysis.close' } as const;
+export const ANALYSIS_PAGE_ROWS = 128;
+export const ANALYSIS_PAGE_BYTES = 512 * 1024;
+
+/** 宿主已筛选的来源快照。 */
+export interface AnalysisSource {
+	path: string;
+	revision: number;
+	inputHash: string;
+	chunkCount: number;
+}
+
+/** 只允许传递定位信息与独立的向量副本。 */
+export interface AnalysisRow {
+	path: string;
+	revision: number;
+	chunkIndex: number;
+	startOffset: number;
+	headingPath: string[];
+	vector: Float32Array<ArrayBuffer>;
+}
+
+/** 同一游标每次只交付一页，下一次请求表示上一页已消费。 */
+export interface AnalysisPage {
+	cursor: string;
+	rows: AnalysisRow[];
+	done: boolean;
+}
 
 /** 运行时执行权描述。 */
 export interface IndexRuntimeGrant {
@@ -172,6 +202,9 @@ export function estimatePayloadBytes(payload: unknown, depth = 0): number {
 	if (payload === null || payload === undefined) return 0;
 	if (typeof payload === 'string') return payload.length * 2;
 	if (typeof payload === 'number' || typeof payload === 'boolean') return 8;
+	// 性能:类型化数组走二进制计费，普通结构化克隆会携带视图的完整底层缓冲。
+	if (ArrayBuffer.isView(payload)) return payload.buffer.byteLength;
+	if (payload instanceof ArrayBuffer) return payload.byteLength;
 	if (Array.isArray(payload)) {
 		let total = 0;
 		for (const item of payload) total += estimatePayloadBytes(item, depth + 1);

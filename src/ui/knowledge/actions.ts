@@ -1,0 +1,30 @@
+/**
+ * @file src/ui/knowledge/actions.ts
+ * @description 梳理面板可用的操作。宿主核对权限后才能发布、写回和调用模型
+ * @module ui/knowledge/actions
+ */
+import type { Excerpt, Fact } from '../../core/knowledge-evidence';
+import type { MiningScope, Overview } from '../../core/knowledge-session';
+import type { MiningLink } from '../../core/knowledge-mining';
+
+export interface Comparison {
+	excerpts: Excerpt[];
+	model: string;
+	estimated: number;
+	decision: string;
+}
+export interface KnowledgeActions {
+	scan(scope: MiningScope, progress:(done:number,total:number)=>void):Promise<Overview>;
+	pause(value:boolean):void;
+	cancel():void;
+	onInvalidated(fn:()=>void):()=>void;
+	sample():Promise<{links:MiningLink[]; count:number}>;
+	compare(paths:string[],offsets?:number[]):Promise<Comparison>;
+	analyze():Promise<Fact[]>;
+	open(part:Excerpt):Promise<void>;
+	remember(decision:string):Promise<void>;
+	forget():Promise<void>;
+	clearCache?():Promise<void>;
+	save(markdown:string):Promise<void>;
+	insert?: (markdown:string)=>Promise<void>;
+}

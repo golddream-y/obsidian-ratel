@@ -11,6 +11,8 @@
  */
 
 import {
+	ANALYSIS_METHODS,
+	type AnalysisPage,
 	INDEX_RUNTIME_PROTOCOL_VERSION,
 	parseRuntimeMessage,
 	type IndexRuntimeControl,
@@ -27,7 +29,7 @@ const backgroundTimers = globalThis;
 
 /** 可注入的线程端口。 */
 export interface RuntimeServerPort {
-	postMessage(message: unknown): void;
+	postMessage(message: unknown, transfer?: Transferable[]): void;
 	onmessage: ((event: { data: unknown }) => void) | null;
 }
 
@@ -78,9 +80,9 @@ export function serveRuntime(options: RuntimeServerOptions): RuntimeServer {
 	const pendingCalls = new Map<string, { resolve: (value: unknown) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> | null }>();
 	let callSequence = 0;
 
-	const send = (message: IndexRuntimeMessage): void => {
+	const send = (message: IndexRuntimeMessage, transfer?: Transferable[]): void => {
 		try {
-			port.postMessage(message);
+			port.postMessage(message, transfer);
 		} catch {
 			// 端口已关闭:不再重试,宿主退出由生命周期处理。
 		}
@@ -97,7 +99,9 @@ export function serveRuntime(options: RuntimeServerOptions): RuntimeServer {
 			result,
 			error,
 		};
-		send(response);
+		// 关键路径:只有分析页的向量是可脱离的独立拷贝，绝不转移索引持有的缓冲。
+		const page = ok && request.method === ANALYSIS_METHODS.page ? result as AnalysisPage : null;
+		send(response, page?.rows.map(row => row.vector.buffer));
 	};
 
 	port.onmessage = (event) => {

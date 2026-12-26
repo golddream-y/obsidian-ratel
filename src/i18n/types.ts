@@ -1893,12 +1893,99 @@ export interface SkillStoreStrings {
 }
 
 // ==================== 合并 ====================
+export interface KnowledgeStrings {
+  'knowledge.title': string;
+  'knowledge.short': string;
+  'knowledge.intro': string;
+  'knowledge.persist': string;
+  'knowledge.persistHint': string;
+  'knowledge.clearCache': string;
+  'knowledge.cacheCleared': string;
+  'knowledge.linkSample': string;
+  'knowledge.folder': string;
+  'knowledge.all': string;
+  'knowledge.since': string;
+  'knowledge.until': string;
+  'knowledge.dates': string;
+  'knowledge.start': string;
+  'knowledge.again': string;
+  'knowledge.change': string;
+  'knowledge.local': string;
+  'knowledge.scanning': string;
+  'knowledge.progress': string;
+  'knowledge.pause': string;
+  'knowledge.resume': string;
+  'knowledge.paused': string;
+  'knowledge.stopped': string;
+  'knowledge.outdated': string;
+  'knowledge.decisionsUnavailable': string;
+  'knowledge.failed': string;
+  'knowledge.analyzeFailed': string;
+  'knowledge.busy': string;
+  'knowledge.coverage': string;
+  'knowledge.skipped': string;
+  'knowledge.limited': string;
+  'knowledge.empty': string;
+  'knowledge.topics': string;
+  'knowledge.connections': string;
+  'knowledge.sources': string;
+  'knowledge.other': string;
+  'knowledge.count': string;
+  'knowledge.compare': string;
+  'knowledge.allInTopic': string;
+  'knowledge.noTopics': string;
+  'knowledge.sampleHint': string;
+  'knowledge.sample': string;
+  'knowledge.sampled': string;
+  'knowledge.semantic': string;
+  'knowledge.practice': string;
+  'knowledge.contrast': string;
+  'knowledge.noLinks': string;
+  'knowledge.selection': string;
+  'knowledge.filter': string;
+  'knowledge.selected': string;
+  'knowledge.clear': string;
+  'knowledge.previous': string;
+  'knowledge.next': string;
+  'knowledge.back': string;
+  'knowledge.open': string;
+  'knowledge.line': string;
+  'knowledge.noPassages': string;
+  'knowledge.analysis': string;
+  'knowledge.destination': string;
+  'knowledge.send': string;
+  'knowledge.tooLarge': string;
+  'knowledge.noModel': string;
+  'knowledge.review': string;
+  'knowledge.record': string;
+  'knowledge.forecast': string;
+  'knowledge.denied': string;
+  'knowledge.unknown': string;
+  'knowledge.none': string;
+  'knowledge.decision': string;
+  'knowledge.prompt': string;
+  'knowledge.remember': string;
+  'knowledge.clearDecision': string;
+  'knowledge.remembered': string;
+  'knowledge.forget': string;
+  'knowledge.forgetConfirm': string;
+  'knowledge.forgotten': string;
+  'knowledge.preview': string;
+  'knowledge.previewHint': string;
+  'knowledge.save': string;
+  'knowledge.insert': string;
+  'knowledge.saved': string;
+  'knowledge.inserted': string;
+  'knowledge.unsafe': string;
+  'knowledge.edit': string;
+}
+
 export interface Strings extends
   BaseStrings, SettingsStrings, ChatStrings, ToolNameStrings,
   SlashStrings, NoticeStrings, ModalStrings, StatusStrings,
   DiagnosticsStrings, ErrorStrings, PromptLabelStrings, MemoryStrings, NoteAgentsStrings,
   CmdStrings, ToolPermStrings, SkillStrings, GoalStrings, EcosystemStrings, ToolArgsStrings,
-  SkillStoreStrings {
+  SkillStoreStrings, KnowledgeStrings {
   // 后续新功能按 namespace 追加 extends
 }
 

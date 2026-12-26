@@ -63,6 +63,19 @@ Ask by topic, or specify an active note, file, tag, or property. Use vault-relat
 
 A citation gives you a source to inspect; it does not guarantee a correct conclusion. Verify important claims in the original. If no note is open, specify a path or use `@` instead of asking about “this note.”
 
+### Find related notes without backlinks
+
+To compare how you handled similar tasks across projects, open the status area in the Ratel sidebar and choose **Explore**, or run **Ratel: Explore my vault** from the command palette.
+
+1. Choose a folder and modification dates, then select **Start exploring**. Ratel uses the existing index locally without embedding your notes again. If the index is unavailable, choose notes manually under **Sources**.
+2. Browse **Topics** and **Connections**, or choose **Sample practices** to review up to two passages from each of up to 64 notes locally. You can also select one to three notes and choose **Compare passages**.
+3. Use **Open passage** to check who did what, under which conditions, and whether the outcome actually occurred. Similar wording may describe different people's work.
+4. For help from a model, check the selected passages, model, and destination first. **Send for analysis** sends the selected passages to the configured model service. The passages themselves may contain names, paths, or other private information. Refresh and review the sources again if notes or permissions change.
+
+Write down your conclusions and preview them with their references before creating a Markdown note. When you start from the sidebar you can also add them to a chat draft and decide when to send it.
+
+Caching across sessions is off by default. If enabled, representative vectors, headings, and paths are stored in the plugin folder and may sync with the vault. **Remember for this selection** stores your corrections separately. Clearing the analysis cache keeps the index and corrections. You can clear corrections separately.
+
 ### Write a document from several notes
 
 Specify scope, output, and whether to write:

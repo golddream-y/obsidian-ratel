@@ -2602,6 +2602,15 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			onCompact={handleCompact}
 			onFeedback={openFeedback}
 			onGoal={openGoalManage}
+			onKnowledge={() => {
+				const origin = sessionId;
+				plugin.openKnowledge((text) => {
+					// 只加入打开梳理窗口时的草稿，保留已有文字并等待手动发送。
+					if (sessionId !== origin || !textareaEl?.isConnected) throw new Error('会话已切换');
+					input = input ? input + '\n\n' + text : text;
+					void tick().then(() => textareaEl?.focus());
+				});
+			}}
 			onMemory={openMemory}
 			onMcp={openMcp}
 			onSkill={openSkill}

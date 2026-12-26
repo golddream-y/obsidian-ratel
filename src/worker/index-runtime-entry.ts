@@ -21,7 +21,7 @@ import {
 
 /** Worker 作用域的最小接口。 */
 export interface RuntimeWorkerScope {
-	postMessage(message: unknown): void;
+	postMessage(message: unknown, transfer?: Transferable[]): void;
 	onmessage: ((event: { data: unknown }) => void) | null;
 }
 
@@ -97,7 +97,7 @@ export function startIndexRuntimeWorker(options: {
 	const ready = new Promise<void>((resolve) => { resolveReady = resolve; });
 
 	const port: RuntimeServerPort = {
-		postMessage: (message) => scope.postMessage(message),
+		postMessage: (message, transfer) => scope.postMessage(message, transfer),
 		onmessage: null,
 	};
 

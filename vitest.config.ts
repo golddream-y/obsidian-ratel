@@ -15,6 +15,7 @@ export default defineConfig({
 	// 这里强制测试使用 wasm bundle 入口(与 Obsidian 渲染进程一致且 wasm 内联),确保本地 Embedding 链路可验证。
 	resolve: {
 		alias: {
+			'@ratel/knowledge-worker-code': path.resolve(__dirname, 'tests/helpers/knowledge-worker-code-stub.ts'),
 			'onnxruntime-web': path.resolve(__dirname, 'node_modules/onnxruntime-web/dist/ort.wasm.bundle.min.mjs'),
 			'@ratel/embedding-worker-code': path.resolve(
 				__dirname,

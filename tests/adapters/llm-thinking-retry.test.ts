@@ -82,6 +82,21 @@ describe('未知端点 400 回退', () => {
 		vi.restoreAllMocks();
 	});
 
+	it.each([400,0])('独立单次核验 - 接口失败 %i - 拒绝再次发送或改用 requestUrl', async (code) => {
+		const adapter = new OpenAICompatLLM({
+			apiBase: 'https://llm-gateway.example/v1', apiKey: '', model: 'custom-model', singleAttempt: true,
+		});
+		const request = vi.fn(async () => {
+			if (!code) throw new Error('断开');
+			return {stream: Readable.from([rejectBody]), statusCode: code};
+		});
+		const fallback = vi.fn();
+		Object.assign(adapter,{requestStream:request, chatViaRequestUrl:fallback});
+		await expect(collect(adapter.chat({messages:[{role:'user',content:'hi'}]}))).rejects.toThrow();
+		expect(request).toHaveBeenCalledOnce();
+		expect(fallback).not.toHaveBeenCalled();
+	});
+
 	it('400 与 thinking 相关 - 去掉字段重试一次 - 只产出一次内容', async () => {
 		const adapter = new OpenAICompatLLM({
 			apiBase: 'https://llm-gateway.example/v1',

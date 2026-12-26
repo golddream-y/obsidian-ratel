@@ -69,6 +69,7 @@ vi.mock('../src/ui/chat/ChatView', () => ({
 }));
 
 // 关键路径:MemoryModal import MemoryPanel.svelte,vitest 没配 svelte 解析器,需 stub
+vi.mock('../src/ui/knowledge/KnowledgeModal', () => ({ KnowledgeModal: class {} }));
 vi.mock('../src/ui/memory-panel/MemoryModal', () => ({
 	MemoryModal: class {},
 	shouldCreateMemoryModal: (current: unknown) => current === null,

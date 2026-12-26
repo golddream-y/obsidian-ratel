@@ -7,6 +7,10 @@ declare module '*.svelte' {
 	export default Component;
 }
 
+declare module '@ratel/knowledge-worker-code' {
+	export const KNOWLEDGE_WORKER_CODE: string;
+}
+
 declare module '@ratel/embedding-worker-code' {
 	export const EMBEDDING_WORKER_CODE: string;
 }

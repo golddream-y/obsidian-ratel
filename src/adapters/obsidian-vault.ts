@@ -21,6 +21,18 @@ import { tNow } from '../i18n';
 export class ObsidianVault implements VaultPort {
 	constructor(private app: App) {}
 
+	/** 用户显式保存梳理结果，只创建新笔记，同名冲突由宿主拒绝。 */
+	async createDiscovery(path: string, markdown: string): Promise<void> {
+		await this.app.vault.create(validateVaultPath(path), markdown);
+	}
+
+	/** 只打开已存在的文件并定位原文行，避免把文件名当作链接语法。 */
+	async revealDiscovery(path: string, line: number): Promise<void> {
+		const file = this.resolveFile(path);
+		const leaf = this.app.workspace.getLeaf('tab');
+		await leaf.openFile(file, { eState: { line } });
+	}
+
 	private resolveFile(path: string): TFile {
 		const normalized = validateVaultPath(path);
 		const file = this.app.vault.getAbstractFileByPath(normalized);

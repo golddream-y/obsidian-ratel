@@ -24,6 +24,7 @@ vi.mock('worker_threads', () => ({
 	Worker: class { on = vi.fn(); postMessage = vi.fn(); terminate = vi.fn(); }, workerData: {},
 }));
 vi.mock('../src/ui/chat/ChatView', () => ({ ChatView: class {}, VIEW_TYPE_CHAT: 'ratel-chat' }));
+vi.mock('../src/ui/knowledge/KnowledgeModal', () => ({ KnowledgeModal: class {} }));
 vi.mock('../src/ui/memory-panel/MemoryModal', () => ({
 	MemoryModal: class {}, shouldCreateMemoryModal: (current: unknown) => current === null,
 }));

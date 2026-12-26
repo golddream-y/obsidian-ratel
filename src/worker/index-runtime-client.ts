@@ -13,6 +13,7 @@
 import { EmbeddingArbiter, type EmbedWorkload } from '../core/index-embedding-arbiter';
 import { IndexRuntimeHost, type RuntimeWorkerFactory } from './index-runtime-host';
 import { createInlineRuntimeWorker } from './index-runtime-browser';
+import { ANALYSIS_METHODS, type AnalysisPage, type AnalysisSource } from './index-runtime-protocol';
 
 /** 启动参数。 */
 export interface IndexRuntimeStartOptions {
@@ -234,6 +235,32 @@ export class IndexRuntimeClient {
 		this.assertOpen();
 		const result = await this.requestWithAbort<{ records: Array<{ path: string; state: 'present' | 'deleted'; revision: number; inputHash: string | null; chunkCount: number }> }>('session.listCommitted');
 		return result.records;
+	}
+
+	/** 包括命中缓存的来源也必须扣除未决、隔离与已删除记录。 */
+	async listAnalyzable():Promise<AnalysisSource[]> {
+		this.assertOpen();
+		return this.requestWithAbort(ANALYSIS_METHODS.list);
+	}
+
+	/** 打开限定在获准来源及版本内的只读游标。 */
+	async openAnalysis(sources: readonly AnalysisSource[]): Promise<string> {
+		this.assertOpen();
+		return this.requestWithAbort(ANALYSIS_METHODS.open, { sources });
+	}
+
+	/** 只请求下一页，旧线程、旧游标或版本变更均停止本次扫描。 */
+	async pageAnalysis(cursor: string): Promise<AnalysisPage> {
+		this.assertOpen();
+		const page = await this.requestWithAbort<AnalysisPage>(ANALYSIS_METHODS.page, { cursor });
+		if (page.cursor !== cursor) throw new Error('analysis-cursor-invalid');
+		return page;
+	}
+
+	/** 幂等释放游标，关闭后的运行时不为清理而重新启动。 */
+	async closeAnalysis(cursor: string): Promise<void> {
+		if (!this.opened || !this.host.running) return;
+		await this.host.request(ANALYSIS_METHODS.close, { cursor });
 	}
 
 	/** 读会话状态。 */

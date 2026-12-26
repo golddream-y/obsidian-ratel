@@ -20,6 +20,7 @@ import { devLogger } from '../logging/dev-logger';
 // 关键路径:通过 esbuild conditions 让 'vectra' 走 browser 入口,避免引入 index.js 里 re-export 的 server/grpc 依赖。
 import {
 	LocalDocumentIndex,
+	LocalIndex,
 	type EmbeddingsModel,
 	type DocumentChunkMetadata,
 	type FileStorage,
@@ -32,6 +33,20 @@ import type { AtomicWriteOutcome, AtomicWriteRecord } from './atomic-index-stora
 import { createVectraTokenizer } from './vectra-tokenizer';
 
 // ==================== 公共契约 ====================
+
+/** 仅在索引会话内借用条目。写入前必须废弃引用，向外传递时复制单页。 */
+export interface BorrowedIndexBlock {
+	readonly id: string;
+	readonly vector: readonly number[];
+	readonly metadata: Readonly<Record<string, unknown>>;
+}
+
+// 性能:分析只打开一片，读取前给文件缓冲、UTF-16 字符串和解析后的向量预留空间。
+// 本地合成中文 512 维约 2000 块占 21 MiB，测得峰值增量约文件的三倍。
+// 24 MiB 是预检上限，不能保证任意形状的 JSON 解析占用；旧版 90 MiB 大片必须提前拒绝。
+const ANALYSIS_SHARD_BYTE_LIMIT = 24 * 1024 * 1024;
+// 限制 listItems 浅拷贝与分组临时引用，按每项 64 字节预留 8 MiB。
+const ANALYSIS_SHARD_ITEM_LIMIT = 131_072;
 
 /**
  * 一个待写入的块 — 由推理阶段准备好,持久化阶段原样替换。
@@ -822,6 +837,41 @@ export class VectraStore implements VectorStore, FileReplaceStore {
 		return items
 			.filter((item) => (item.metadata as { path?: string }).path === filePath)
 			.map((item) => this.toPreparedBlock(item));
+	}
+
+	/** 仅查看分片文件的物理属性。缺失、不可访问、超限或待恢复的分片不参与分析。 */
+	async canAnalyze(): Promise<boolean> {
+		if (this.needsReload || this.inWriteBatch) return false;
+		try {
+			const stats = await fs.promises.lstat(path.join(this.indexDir, INDEX_VECTRA_INDEX_FILENAME));
+			return stats.isFile() && stats.size > 0 && stats.size <= ANALYSIS_SHARD_BYTE_LIMIT;
+		} catch {
+			return false;
+		}
+	}
+
+	/**
+	 * 在会话读门内枚举一片，离开方法后只保留获准路径的条目。
+	 * @param paths 当前分片获准的路径
+	 * @returns 只读引用，调用方在任何可能改写本片的操作前释放
+	 */
+	async borrowAnalysisBlocks(paths: readonly string[]): Promise<ReadonlyMap<string, readonly BorrowedIndexBlock[]>> {
+		this.assertUsable('borrowAnalysisBlocks');
+		// 关键路径:LocalDocumentIndex 首次加载会补写 catalog 并长期缓存分片。
+		// 分析改用共享同一存储的临时 LocalIndex，只调用读取方法，不初始化或重写索引。
+		if (!await this.canAnalyze()) throw new Error('analysis-shard-limit');
+		const index = new LocalIndex(this.indexDir, INDEX_VECTRA_INDEX_FILENAME, this.storage);
+		if ((await index.getIndexStats()).items > ANALYSIS_SHARD_ITEM_LIMIT) throw new Error('analysis-shard-limit');
+		const groups = new Map<string, BorrowedIndexBlock[]>();
+		for (const filePath of paths) groups.set(filePath, []);
+		for (const item of await index.listItems()) {
+			const filePath = item.metadata['path'];
+			if (typeof filePath === 'string') groups.get(filePath)?.push(item);
+		}
+		for (const blocks of groups.values()) {
+			blocks.sort((a, b) => Number(a.metadata['chunkIndex']) - Number(b.metadata['chunkIndex']));
+		}
+		return groups;
 	}
 
 	/**

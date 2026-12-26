@@ -23,7 +23,8 @@ describe('运行时协议', () => {
 
 	it('版本不符/缺身份/非法 epoch/未知控制 - 一律拒绝', () => {
 		expect(parseRuntimeMessage({ ...base, protocolVersion: 99, kind: 'request', requestId: 'r1', method: 'x' })).toBeNull();
-		expect(parseRuntimeMessage({ protocolVersion: 1, kind: 'request', requestId: 'r1', method: 'x', runtimeId: '', epoch: 1 })).toBeNull();
+		expect(parseRuntimeMessage({ ...base, kind: 'request', requestId: 'r1', method: 'x', runtimeId: '' })).toBeNull();
+		expect(parseRuntimeMessage({ ...base, protocolVersion: 1, kind: 'request', requestId: 'r1', method: 'x' })).toBeNull();
 		expect(parseRuntimeMessage({ ...base, epoch: -1, kind: 'request', requestId: 'r1', method: 'x' })).toBeNull();
 		expect(parseRuntimeMessage({ ...base, kind: 'control', control: 'explode' })).toBeNull();
 		expect(parseRuntimeMessage('hello')).toBeNull();
