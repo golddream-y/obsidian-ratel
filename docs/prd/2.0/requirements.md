@@ -7,9 +7,14 @@
 | [材料接入与可用](capabilities/material-access.md) | KS、KE、WS | 内容提取、查看、变更、批量与恢复 |
 | [知识检索与来源定位](capabilities/knowledge-discovery.md) | KC、WS | 原词、语义、真实链接与出处 |
 | [知识组织](capabilities/knowledge-organization.md) | KS、KC | 局部组织、入口与引用维护 |
-| [Skill 生态与能力扩展](capabilities/skill-ecosystem.md) | GOAL-2-001、WS、共同底座 | 能力发现、安装、运行兼容及维护 |
+| [知识发现与价值挖掘](capabilities/knowledge-mining.md) | KM-04、KS、KC、KE | 主题与关键词、跨材料关系、个人实践与业务价值 |
+| [Skill 生态与能力扩展](capabilities/skill-ecosystem.md) | GOAL-2-001、WS、共同底座 | 官方场景技能、日记技能迁移、能力发现、安装、运行兼容及维护 |
 
 KS 的认识澄清与确认沉淀、KC 的效力与阶段上下文、KP 的生产接续、KE 的结论演进仍保留在总体目标中，尚未形成当前候选故事；不因分册重组新建或重编号需求。
+
+## GOAL-2-001
+
+[共享知识分析能力](README.md#从查找笔记到分析一批材料)支撑[官方场景技能](capabilities/skill-ecosystem.md#官方场景技能)。以知识挖掘和月末复盘共同验证材料分组、跨文档对照和预算控制。[总体需求草稿](https://github.com/users/golddream-y/projects/1?pane=issue&itemId=275172191)沿用原编号，尚无正式 Issue。
 
 ## REQ-2-KS-001
 
