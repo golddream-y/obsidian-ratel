@@ -41,6 +41,7 @@ export interface MiningHost {
 export interface MiningScope { persist?:boolean; folder?:string; since?:number; until?:number }
 export interface Overview extends MiningResult { limited:boolean; total:number; reused:number; skipped:number; duplicates:number }
 interface Stamp {mtime:number;size:number;hash?:string}
+const MAX_SOURCE_BYTES=8*1024*1024;
 
 function fail():never { throw new Error('分析已失效'); }
 
@@ -78,6 +79,36 @@ export class KnowledgeSession {
 		this.guard(this.signal);
 		this.check(path);
 		return this.stamps.get(path)?.hash || fail();
+	}
+
+	/** 用户打开已保留的关系后，只为没有可信索引的相关来源补算版本。 */
+	async verifySavedSources(paths:string[]):Promise<Set<string>> {
+		const signal=this.signal;
+		const verified=new Set<string>();
+		for (const path of new Set(paths)) {
+			this.guard(signal);
+			this.check(path);
+			const stamp=this.stamps.get(path)!;
+			if (stamp.size>MAX_SOURCE_BYTES) continue;
+			if (!stamp.hash) {
+				let body:string;
+				try {
+					body=await this.host.read(path);
+				} catch {
+					// 单篇暂不可读时只隐藏依赖它的判断。撤权、取消或版本变化仍须中止整次回查。
+					this.guard(signal);
+					this.check(path);
+					continue;
+				}
+				const hash=await sha256(body);
+				this.guard(signal);
+				this.check(path);
+				if (stamp.hash && stamp.hash!==hash) fail();
+				stamp.hash=hash;
+			}
+			verified.add(path);
+		}
+		return verified;
 	}
 
 	private guard(signal:AbortSignal):void {
@@ -196,7 +227,7 @@ export class KnowledgeSession {
 	}
 
 	/** 仅在点击对照或明确允许抽样时读取。读取后按完整文件摘要核对。 */
-	async excerpts(paths:string[], perSource=1, chosen?:number[]):Promise<Excerpt[]> {
+	async excerpts(paths:string[], perSource=1, chosen?:number[],savedVersions?:readonly string[]):Promise<Excerpt[]> {
 		const signal=this.signal;
 		const result: Excerpt[]=[];
 		const unique=new Set(paths);
@@ -208,15 +239,19 @@ export class KnowledgeSession {
 			this.check(path);
 			const offsets=this.files.get(path);
 			const stamp=this.stamps.get(path);
-			if (!offsets || !stamp || stamp.size>8*1024*1024) fail();
+			if (!offsets || !stamp || stamp.size>MAX_SOURCE_BYTES) fail();
 			const body=await this.host.read(path);
 			const hash=await sha256(body);
 			this.guard(signal);
 			this.check(path);
 			if (stamp.hash && stamp.hash!==hash) fail();
 			stamp.hash=hash;
-			const requested=chosen?.[paths.indexOf(path)];
-			if (chosen && (requested===undefined || !offsets.includes(requested))) fail();
+			const i=paths.indexOf(path);
+			const requested=chosen?.[i];
+			// 模型回查的旧起点可能已不在代表块中。只有已保存来源的全文摘要完全相同才能复用。
+			if (savedVersions && savedVersions[i]!==hash) fail();
+			if (chosen && (requested===undefined || !Number.isSafeInteger(requested) || requested<0 ||
+				requested>=body.length || (!savedVersions && !offsets.includes(requested)))) fail();
 			for (const start of requested===undefined ? offsets.slice(0,perSource) : [requested]) {
 				const part=excerptAt(path,body,start,limit);
 				if (part && !result.some(r=>r.path===path && r.offset===part.offset)) result.push({...part, start});

@@ -52,6 +52,7 @@ export class KnowledgeModal extends Modal {
 			host:()=>this.host(),
 			check:()=>this.check(),
 			decisions:{
+				readKnowledge:paths=>this.decisions.readKnowledge(paths).catch(()=>{this.warnDecisions();return [];}),
 				readMany:keys=>this.decisions.readMany(keys).catch(()=>{this.warnDecisions();return new Map<string,string>();}),
 				readRelations:ids=>this.decisions.readRelations(ids).catch(()=>{this.warnDecisions();return new Map<string,string|null>();}),
 				write:(key,text,paths,active,effect)=>this.decisions.write(key,text,paths,active,effect),

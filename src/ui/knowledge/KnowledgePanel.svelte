@@ -9,17 +9,22 @@
 	import type { Overview } from '../../core/knowledge-session';
 	import { MAX_CORRECTION_LENGTH } from '../../core/knowledge-review';
 	import type { MiningLink, MiningTopic } from '../../core/knowledge-mining';
-	import type { KnowledgeActions, Comparison, ReviewedFact, ReviewedRelation, FactReview } from './actions';
+	import type { KnowledgeActions, Comparison, ReviewedFact, ReviewedRelation, FactReview, Discovery, KnowledgeItem } from './actions';
 
-	interface ReviewState { review?: FactReview; draft?: string }
+	interface ReviewState { review?: FactReview; draft?: string; reverse?: boolean }
+	type Endpoint = Pick<ReviewedFact, 'source' | 'action'>;
 
 	let { actions }: { actions: KnowledgeActions } = $props();
-	const tabs = ['topics', 'connections', 'sources'] as const;
+	const tabs = ['topics', 'connections', 'model', 'sources'] as const;
+	const manualTabs = ['model', 'sources'] as const;
 	const modeLabel = {
 		记录: 'knowledge.record', 预期: 'knowledge.forecast',
 		否定: 'knowledge.denied', 未知: 'knowledge.unknown',
 	} satisfies Record<ReviewedFact['mode'], StringKey>;
-	const pageSize = 12;
+	const references = [
+		['roleIds', 'knowledge.role'], ['conditionIds', 'knowledge.condition'], ['resultIds', 'knowledge.result'],
+	] as const;
+	const groupSize = 8;
 
 	let folder = $state('');
 	let since = $state('');
@@ -36,6 +41,10 @@
 	let decision = $state('');
 	let relations = $state.raw<ReturnType<typeof relationRow>[]>([]);
 	let facts = $state.raw<ReturnType<typeof factRow>[]>();
+	let discoveries = $state.raw<ReturnType<typeof discoveryRow>[]>([]);
+	let unknowns = $state.raw<string[]>([]);
+	let knowledge = $state.raw<KnowledgeItem[]>();
+	let concept = $state('');
 	let preview = $state(false);
 	let confirmForget = $state(false);
 	let busy = $state<'scan' | 'analyze' | 'action' | null>(null);
@@ -63,7 +72,16 @@
 		}
 		return [...pairs.values()];
 	});
-	const total = $derived(tab === 'topics' ? overview?.topics.length ?? 0 : tab === 'sources' ? paths.length : links.length);
+	const highlights = $derived.by(() => {
+		// 首组中优先展示不同选材理由，避免前几项全部来自同一类近邻。
+		const batch = links.slice(0, groupSize);
+		const varied = batch.filter((row, i) => batch.findIndex(other => other.link.kind === row.link.kind) === i);
+		return [...new Set([...varied, ...batch])].slice(0, 3);
+	});
+	const neighbors = $derived(knowledge?.filter(item => !concept || item.nodes.some(node => node.action === concept)) ?? []);
+	const total = $derived(tab === 'topics' ? overview?.topics.length ?? 0 : tab === 'sources' ? paths.length :
+		tab === 'model' ? neighbors.length : links.length);
+	const pageSize = $derived(tab === 'connections' ? groupSize : 12);
 	const offset = $derived(page * pageSize);
 	const markdown = $derived.by(() => {
 		if (!comparison?.excerpts.length) return '';
@@ -81,14 +99,21 @@
 		failed = error;
 	}
 
+	function clearAnalysis(): void {
+		facts = undefined;
+		discoveries = [];
+		unknowns = [];
+	}
+
 	function leaveComparison(): void {
 		comparison = undefined;
 		relations = [];
-		facts = undefined;
+		clearAnalysis();
 		decision = '';
 		preview = false;
 		confirmForget = false;
 		notify();
+		if (tab === 'model' && !knowledge) loadKnowledge();
 	}
 
 	function switchTab(next: typeof tab, topic?: MiningTopic): void {
@@ -97,7 +122,10 @@
 		filter = '';
 		group = topic;
 		selected = [];
+		knowledge = undefined;
+		concept = '';
 		notify();
+		if (tab === 'model') loadKnowledge();
 	}
 
 	function reset(keepScope = false): void {
@@ -152,24 +180,99 @@
 			}, (done, total) => { if (version === current) progress = { done, total }; });
 		}, data => {
 			overview = data;
-			switchTab(data.topics.length ? 'topics' : data.links.length ? 'connections' : 'sources');
+			switchTab(data.limited ? 'sources' : 'topics');
 		}, 'scan');
+	}
+
+	function showComparison(data: Comparison): void {
+		if (!data.excerpts.length) { notify('knowledge.noPassages', true); return; }
+		comparison = data;
+		decision = data.decision;
+		refreshRelations();
 	}
 
 	function compare(items: string[], offsets?: number[]): void {
 		// 修复:联系可能命中非首段，路径与命中位置必须成对、按原顺序交给宿主。
-		void run(() => offsets ? actions.compare([...items], [...offsets]) : actions.compare([...items]), data => {
-			if (!data.excerpts.length) { notify('knowledge.noPassages', true); return; }
-			comparison = data;
-			decision = data.decision;
-			refreshRelations();
+		void run(() => offsets ? actions.compare([...items], [...offsets]) : actions.compare([...items]), showComparison);
+	}
+
+	function focusConcept(action: string): void {
+		page = 0;
+		concept = action;
+	}
+
+	function loadKnowledge(remove?: KnowledgeItem): void {
+		// 关键路径:手动模式可能读取原文核验版本，只有用户进入知识模型才发起。
+		void run(async () => {
+			if (remove) {
+				const request = version;
+				await actions.removeKnowledge(remove);
+				if (version !== request) return [];
+				// 删除成功后，重新读取失败也不能继续显示旧条目。
+				knowledge = undefined;
+				focusConcept('');
+			}
+			return actions.knowledge();
+		}, rows => {
+			knowledge = rows;
+			if (!neighbors.length || page * pageSize >= neighbors.length) focusConcept('');
 		});
 	}
 
 	function analyze(): void {
 		if (busy) return;
-		facts = undefined;
-		void run(() => actions.analyze(), data => { facts = data.map(factRow); }, 'analyze');
+		clearAnalysis();
+		void run(() => actions.analyze(), data => {
+			facts = data.map(factRow);
+			unknowns = actions.unknowns();
+			refreshDiscoveries();
+		}, 'analyze');
+	}
+
+	function refreshDiscoveries(): void {
+		const previous = new Map(discoveries.map(row => [row.proposal, row]));
+		discoveries = actions.discoveries().map(proposal => previous.get(proposal) ?? discoveryRow(proposal));
+	}
+
+	function reviewedEvidence(): void {
+		// 关系或依据改动后，撤下回查时的摘要，返回知识模型时重新核验。
+		knowledge = undefined;
+		if (comparison?.retained) comparison = {...comparison, retained: undefined};
+		refreshDiscoveries();
+	}
+
+	function discoveryRow(proposal: Discovery) {
+		const state = $state<ReviewState>({review: proposal.stale ? undefined : proposal.review});
+		const correction = state.review?.kind === 'corrected' ? state.review : undefined;
+		// 纠正只影响显示和复用，保存时仍须交回宿主签发的原对象。
+		const presented = correction ? {
+			...proposal, claim:correction.text, difference:'',
+			from:correction.reverse ? proposal.to : proposal.from, to:correction.reverse ? proposal.from : proposal.to,
+		} : proposal;
+		const evidence = [...proposal.support, ...proposal.against, ...(proposal.dependencies ?? [])];
+		const witnesses = evidence.map(fact => {
+			// 模型可按任意顺序给出依据，用已解析的事实对象判方向，用本次编号找角色和条件。
+			const labels: StringKey[] = [proposal.support.includes(fact) ? 'knowledge.support' :
+				proposal.against.includes(fact) ? 'knowledge.against' : 'knowledge.context'];
+			if (presented.from === fact) labels.push('knowledge.from');
+			if (presented.to === fact) labels.push('knowledge.to');
+			const id = fact.id;
+			for (const [key, label] of references) {
+				if (id && evidence.some(other => other[key]?.includes(id))) labels.push(label);
+			}
+			return {fact, labels};
+		});
+		function save(review: FactReview | null): void {
+			void run(() => actions.reviewDiscovery(proposal, review), reviewedEvidence);
+		}
+		return {proposal, presented, witnesses, state, save};
+	}
+
+	function direction(kind: Discovery['kind'], from: Endpoint, to: Endpoint, numbered = false): string {
+		const label = (point: Endpoint) => numbered ? $t('knowledge.sourceNumber', {n:point.source}) + ' · ' + point.action : point.action;
+		// 翻译表通过字符串替换插值，原文中的美元符号不参与替换。
+		const target = label(to).replaceAll('$', () => '$$');
+		return label(from) + ' ' + $t(`knowledge.${kind}`, {target});
 	}
 
 	function refreshRelations(): void {
@@ -212,6 +315,7 @@
 				state.review = review ?? remaining ?? undefined;
 				state.draft = undefined;
 				refreshRelations();
+				reviewedEvidence();
 			});
 		}
 		return { fact, state, save };
@@ -220,6 +324,15 @@
 	function appendDecision(text: string): void {
 		decision = [decision, text].filter(Boolean).join('\n\n');
 		notify('knowledge.appended');
+	}
+
+	function plainClaim(text: string): string {
+		// 关键路径:移除模型提供的链接目标和嵌入语法，其余 Markdown 标点转义为普通文字。
+		return text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').trim()
+			.replace(/!?\[\[([^|[\]]+\|)?([^|[\]]+)\]\]/g, '$2')
+			.replace(/!?\[([^[\]]*)\]\([^)]*\)/g, '$1')
+			.replace(/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/g,
+				char => char === '<' ? '&lt;' : char === '>' ? '&gt;' : '\\' + char);
 	}
 
 	function focusCorrection(field: HTMLTextAreaElement): void {
@@ -236,7 +349,9 @@
 		void run(() => actions.forget(), () => {
 			confirmForget = false;
 			relations = [];
-			facts = undefined;
+			clearAnalysis();
+			knowledge = [];
+			focusConcept('');
 			decision = '';
 			notify('knowledge.forgotten');
 		});
@@ -254,7 +369,61 @@
 	<button type="button" disabled={!items.length || !!busy} onclick={() => compare(items, offsets)}>{$t('knowledge.compare')}</button>
 {/snippet}
 
-{#snippet reviewControls(state: ReviewState, save: (review: FactReview | null) => void, summary?: string)}
+{#snippet candidate(pair: typeof links[number])}
+	{@const {link, reasons} = pair}
+	<div class="ratel-km-row ratel-km-item">
+		<div class="ratel-km-stat">
+			<span class="ratel-km-label">{Array.from(reasons, kind => $t(`knowledge.${kind}`)).join(' · ')}</span>
+			<div>{link.a} ↔ {link.b}</div>
+		</div>
+		{@render compareButton([link.a,link.b], link.offsets)}
+	</div>
+{/snippet}
+
+{#snippet assertion(item: Discovery | KnowledgeItem)}
+	{@const from = 'nodes' in item ? item.nodes.find(node => node.direction === 'from') : item.from}
+	{@const to = 'nodes' in item ? item.nodes.find(node => node.direction === 'to') : item.to}
+	<div class="ratel-km-label">
+		{#if from && to}
+			{direction(item.kind, from, to)}
+		{:else}
+			{$t(item.kind === 'contrast' ? 'knowledge.comparison' : 'knowledge.analogy')}
+		{/if}
+	</div>
+	<strong class="ratel-km-text">{item.claim}</strong>
+	{#if item.difference}<p class="ratel-km-text">{$t('knowledge.difference')} · {item.difference}</p>{/if}
+{/snippet}
+
+{#snippet savedRelation(item: KnowledgeItem, browsing: boolean)}
+	<div class="ratel-km-fact ratel-km-item">
+		<div>{$t(item.corrected ? 'knowledge.corrected' : 'knowledge.confirmed')}</div>
+		{@render assertion(item)}
+		{#each item.nodes as node}
+			<div class="ratel-km-row">
+				{#if browsing}
+					<button type="button" disabled={!!busy} aria-pressed={concept === node.action}
+						onclick={() => focusConcept(concept === node.action ? '' : node.action)}>{node.action}</button>
+				{:else}
+					<strong>{node.action}</strong>
+				{/if}
+				<span>
+					{$t(`knowledge.${node.side}`)} · {#if node.direction}{$t(`knowledge.${node.direction}`)} · {/if}
+					{$t('knowledge.sourceNumber', {n:node.source})} · {item.paths[node.source-1]}
+				</span>
+			</div>
+		{/each}
+		<div class="ratel-km-row">
+			{#if browsing}
+				<button type="button" disabled={!!busy} onclick={() => run(() => actions.inspect(item), showComparison)}>{$t('knowledge.inspect')}</button>
+				<button type="button" disabled={!!busy} onclick={() => loadKnowledge(item)}>{$t('knowledge.remove')}</button>
+			{:else}
+				<button type="button" disabled={!!busy} onclick={() => appendDecision(plainClaim(item.claim))}>{$t('knowledge.appendCorrection')}</button>
+			{/if}
+		</div>
+	</div>
+{/snippet}
+
+{#snippet reviewControls(state: ReviewState, save: (review: FactReview | null) => void, summary?: string, proposal?: Discovery)}
 	{@const review = state.review}
 	{#if state.draft !== undefined}
 		{@const text = state.draft.trim()}
@@ -266,8 +435,17 @@
 			</span>
 			<textarea rows="2" use:focusCorrection bind:value={state.draft} aria-invalid={tooLong} disabled={!!busy}></textarea>
 		</label>
+		{#if proposal?.from && proposal.to}
+			<label class="ratel-km-source">
+				<input type="checkbox" disabled={!!busy} bind:checked={state.reverse} />
+				<span>{$t('knowledge.reverse')} · {state.reverse
+					? direction(proposal.kind, proposal.to, proposal.from, true)
+					: direction(proposal.kind, proposal.from, proposal.to, true)}</span>
+			</label>
+		{/if}
 		<div class="ratel-km-row">
-			<button type="button" disabled={!!busy || !text || tooLong} onclick={() => save({kind:'corrected',text})}>
+			<button type="button" disabled={!!busy || !text || tooLong}
+				onclick={() => save({kind:'corrected',text,...(state.reverse ? {reverse:true} : {})})}>
 				{$t('knowledge.saveCorrection')}
 			</button>
 			<button type="button" disabled={!!busy} onclick={() => {state.draft=undefined; notify();}}>{$t('common.cancel')}</button>
@@ -277,13 +455,13 @@
 		<div class="ratel-km-row">
 			<div class="ratel-km-stat" role="status">
 				<strong>{$t(`knowledge.${review.kind}`)}</strong>
-				{#if text}<div class="ratel-km-text">{text}</div>{/if}
+				{#if text && !proposal}<div class="ratel-km-text">{text}</div>{/if}
 			</div>
 			{#if text}
-				<button type="button" disabled={!!busy} onclick={() => appendDecision(text)}>{$t('knowledge.appendCorrection')}</button>
+				<button type="button" disabled={!!busy} onclick={() => appendDecision(proposal ? plainClaim(text) : text)}>{$t('knowledge.appendCorrection')}</button>
 			{/if}
 			{#if review.kind === 'corrected'}
-				<button type="button" disabled={!!busy} onclick={() => {state.draft=review.text;}}>{$t('knowledge.editCorrection')}</button>
+				<button type="button" disabled={!!busy} onclick={() => {state.draft=review.text; state.reverse=!!review.reverse;}}>{$t('knowledge.editCorrection')}</button>
 			{/if}
 			<button type="button" disabled={!!busy} onclick={() => save(null)}>{$t('knowledge.undoReview')}</button>
 		</div>
@@ -291,7 +469,7 @@
 		<div class="ratel-km-row">
 			<button type="button" disabled={!!busy} onclick={() => save({kind:'confirmed'})}>{$t('knowledge.confirmFact')}</button>
 			<button type="button" disabled={!!busy} onclick={() => save({kind:'rejected'})}>{$t('knowledge.rejectFact')}</button>
-			<button type="button" disabled={!!busy} onclick={() => {state.draft='';}}>{$t('knowledge.correctFact')}</button>
+			<button type="button" disabled={!!busy} onclick={() => {state.draft=''; state.reverse=false;}}>{$t('knowledge.correctFact')}</button>
 		</div>
 	{/if}
 {/snippet}
@@ -338,14 +516,18 @@
 			<button type="button" disabled={!!busy} onclick={scan}>{$t('knowledge.again')}</button>
 		</div>
 		{#if all.length}
-			{#if !overview.limited}
-				<nav>
-					{#each tabs as name}
-						<button type="button" aria-pressed={tab === name} disabled={!!busy} onclick={() => switchTab(name)}>{$t(`knowledge.${name}`)}</button>
-					{/each}
-				</nav>
-			{/if}
+			{#if overview.limited}<p>{$t('knowledge.modelAccess')}</p>{/if}
+			<nav>
+				{#each overview.limited ? manualTabs : tabs as name}
+					<button type="button" aria-pressed={tab === name} disabled={!!busy} onclick={() => switchTab(name)}>{$t(`knowledge.${name}`)}</button>
+				{/each}
+			</nav>
 			{#if tab === 'topics'}
+				{#if !page && highlights.length}
+					<strong>{$t('knowledge.highlights')}</strong>
+					{#each highlights as pair}{@render candidate(pair)}{/each}
+				{/if}
+				<strong>{$t('knowledge.topicList')}</strong>
 				{#each overview.topics.slice(offset,offset+pageSize) as topic}
 					<div class="ratel-km-row ratel-km-item">
 						<div class="ratel-km-stat">
@@ -372,17 +554,32 @@
 					</div>
 					<button type="button" disabled={!!busy} onclick={() => run(() => actions.sample(), data => {sample = data; page = 0;})}>{$t('knowledge.sample')}</button>
 				</div>
-				{#each links.slice(offset,offset+pageSize) as {link, reasons}}
-					<div class="ratel-km-row ratel-km-item">
-						<div class="ratel-km-stat">
-							<span class="ratel-km-label">{Array.from(reasons, kind => $t(`knowledge.${kind}`)).join(' · ')}</span>
-							<div>{link.a} ↔ {link.b}</div>
-						</div>
-						{@render compareButton([link.a,link.b], link.offsets)}
-					</div>
+				{#each links.slice(offset,offset+pageSize) as pair}
+					{@render candidate(pair)}
 				{:else}
 					<p>{$t('knowledge.noLinks')}</p>
 				{/each}
+			{:else if tab === 'model'}
+				{#if knowledge?.length}
+					<p>{$t('knowledge.modelHint')}</p>
+					{#if concept}
+						<div class="ratel-km-row">
+							<strong>{concept}</strong>
+							<button type="button" disabled={!!busy} onclick={() => focusConcept('')}>{$t('knowledge.allInTopic')}</button>
+						</div>
+					{/if}
+					{#each neighbors.slice(offset,offset+pageSize) as item (item)}
+						{@render savedRelation(item, true)}
+					{/each}
+				{:else if knowledge}
+					<p>{$t('knowledge.modelEmpty')}</p>
+					<div class="ratel-km-row">
+						{#if !overview.limited}
+							<button type="button" disabled={!!busy} onclick={() => switchTab('connections')}>{$t('knowledge.chooseDiscovery')}</button>
+						{/if}
+						<button type="button" disabled={!!busy} onclick={() => switchTab('sources')}>{$t('knowledge.chooseSource')}</button>
+					</div>
+				{/if}
 			{:else}
 				{#if group}
 					<div class="ratel-km-row">
@@ -408,7 +605,9 @@
 				<div class="ratel-km-row ratel-km-pages">
 					<button type="button" disabled={page === 0 || !!busy} onclick={() => page--}>{$t('knowledge.previous')}</button>
 					{page+1} / {Math.ceil(total/pageSize)}
-					<button type="button" disabled={offset+pageSize >= total || !!busy} onclick={() => page++}>{$t('knowledge.next')}</button>
+					<button type="button" disabled={offset+pageSize >= total || !!busy} onclick={() => page++}>
+						{$t(tab === 'connections' ? 'knowledge.nextGroup' : 'knowledge.next')}
+					</button>
 				</div>
 			{/if}
 		{:else}
@@ -429,6 +628,7 @@
 				<button type="button" class="ratel-km-primary" disabled={!!busy} onclick={() => run(() => actions.save(markdown), () => notify('knowledge.saved'))}>{$t('knowledge.save')}</button>
 			</div>
 		{:else}
+			{#if comparison.retained}{@render savedRelation(comparison.retained, false)}{/if}
 			<div class="ratel-km-excerpts">
 				{#each comparison.excerpts as part, i}
 					<article>
@@ -478,6 +678,43 @@
 				{/if}
 			</div>
 			{#if facts}
+				{#if discoveries.length}
+					<p>{$t('knowledge.discoveryHint')}</p>
+				{:else}
+					<p>{$t('knowledge.noDiscovery')}</p>
+				{/if}
+				{#each discoveries as {proposal, presented, witnesses, state, save}, i (proposal)}
+					{@const label = $t(state.review?.kind === 'corrected' ? 'knowledge.correctedDiscovery' : 'knowledge.discovery', {n:i+1})}
+					<div class="ratel-km-fact ratel-km-callout" role="group" aria-label={label}>
+						<div class:ratel-km-rejected={state.review?.kind === 'rejected'}>
+							{label}{#if !state.review} · {$t('knowledge.pending')}{/if}
+						</div>
+						{@render assertion(presented)}
+						<div class="ratel-km-excerpts">
+							{#each witnesses as {fact, labels}}
+								{@const part = comparison.excerpts[fact.source-1]}
+								<div>
+									<strong>{$t('knowledge.sourceNumber', {n:fact.source})} · {part?.path}</strong>
+									<div class="ratel-km-label">{labels.map(key => $t(key)).join(' · ')} · {$t(modeLabel[fact.mode])} · {fact.action}</div>
+									<p class="ratel-km-quote">{fact.quote}</p>
+									{#if part}
+										<button type="button" disabled={!!busy} onclick={() => run(() => actions.open(part), () => notify())}>
+											{$t('knowledge.open')} · {fact.source}
+										</button>
+									{/if}
+								</div>
+							{/each}
+						</div>
+						{#if proposal.stale}<p role="status">{$t('knowledge.staleRelation')}</p>{/if}
+						{@render reviewControls(state, save, proposal.claim, proposal)}
+					</div>
+				{/each}
+				{#if unknowns.length}
+					<div>
+						<strong>{$t('knowledge.unknowns')}</strong>
+						{#each unknowns as question}<p>{question}</p>{/each}
+					</div>
+				{/if}
 				<p>{facts.length ? $t('knowledge.review') : $t('knowledge.none')}</p>
 				{#each facts as {fact, state, save}, i (fact)}
 					{@const source = comparison.excerpts[fact.source-1]}
@@ -568,7 +805,7 @@
 	.ratel-km-quote { padding-inline-start:8px; border-inline-start:2px solid var(--background-modifier-border); white-space:pre-wrap; }
 	.ratel-km-rejected { color:var(--text-muted); text-decoration:line-through; }
 	.ratel-km nav { padding-block:4px; border-bottom:1px solid var(--background-modifier-border); }
-	.ratel-km nav button[aria-pressed="true"] { color: var(--text-accent); background: var(--background-secondary); font-weight:var(--font-semibold); }
+	.ratel-km button[aria-pressed="true"] { color: var(--text-accent); background: var(--background-secondary); font-weight:var(--font-semibold); }
 	.ratel-km-label { font-size:var(--font-ui-smaller); color:var(--text-accent); }
 	.ratel-km-source { cursor:pointer; flex-wrap:nowrap; }
 	.ratel-km-source input { flex-shrink:0; }

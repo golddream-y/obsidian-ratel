@@ -23,7 +23,8 @@ describe('本地知识梳理', () => {
 		expect(result.files[0]!.offsets.length).toBeLessThanOrEqual(3);
 		expect(result.topics.map(t => t.words[0]).sort()).toEqual(['部署','阅读'].sort());
 		for (const topic of result.topics) expect(new Set(topic.paths).size).toBe(topic.paths.length);
-		expect(result.links.some(l => l.a === l.b || l.a.slice(0,2) !== l.b.slice(0,2))).toBe(false);
+		expect(result.links.some(l => l.a === l.b || (l.kind==='semantic' && l.a.slice(0,2) !== l.b.slice(0,2)))).toBe(false);
+		expect(result.links.some(l => l.kind==='explore' && l.a.slice(0,2)!==l.b.slice(0,2))).toBe(true);
 		expect(engine.prepare('v', scope, 2)).toEqual([]);
 		expect(engine.prepare('v', [source(paths[1]!, 'change')], 2)).toHaveLength(1);
 	});
@@ -53,6 +54,51 @@ describe('本地知识梳理', () => {
 		expect(links.some(l=>l.a===l.b || l.a==='d' || l.b==='d')).toBe(false);
 		expect(links.find(l=>l.a==='a'&&l.b==='b')?.offsets).toEqual([0,235]);
 	});
+});
+it('候选分配 - 同主题近邻足够 - 首篇仍有两个跨主题和两个不依赖词表的探索名额',async()=>{
+	const paths=Array.from({length:48},(_,i)=>String.fromCharCode(65+Math.floor(i/8))+i+'.md');
+	const engine=new KnowledgeEngine();
+	engine.prepare('v',paths.map(p=>source(p)),7);
+	engine.add(paths.map((p,i)=>({...row(p,[0.15,...Array.from({length:6},(_,j)=>+(j===Math.floor(i/8)))]),startOffset:i})));
+	const {links}=await engine.discover();
+	const first=links.filter(l=>l.a===links[0]!.a);
+	expect(first.filter(l=>l.kind==='semantic')).toHaveLength(4);
+	expect(first.filter(l=>l.kind==='crossTopic')).toHaveLength(2);
+	expect(first.filter(l=>l.kind==='explore')).toHaveLength(2);
+	expect(links.every(l=>l.a!==l.b && l.offsets?.[0]===paths.indexOf(l.a) && l.offsets?.[1]===paths.indexOf(l.b))).toBe(true);
+	expect(new Set(links.map(l=>JSON.stringify([l.a,l.b].sort()))).size).toBe(links.length);
+	for (const path of paths) expect(links.filter(l=>l.a===path).length).toBeLessThanOrEqual(8);
+});
+it('没有相近的向量 - 不同主题的小库 - 仍可手动对照但不声称语义接近',async()=>{
+	const engine=new KnowledgeEngine();
+	engine.prepare('v',[source('甲'),source('乙')],2);
+	engine.add([row('甲',[1,0]),row('乙',[0,1])]);
+	const {links}=await engine.discover();
+	expect(links).toHaveLength(1);
+	expect(links[0]).toMatchObject({offsets:[0,0],kind:'explore'});
+	expect(new Set([links[0]!.a,links[0]!.b])).toEqual(new Set(['甲','乙']));
+});
+it('候选补位 - 多份相近材料已先展示 - 不把排名靠后的条目说成语义近邻',async()=>{
+	const engine=new KnowledgeEngine();
+	const paths=Array.from({length:11},(_,i)=>String.fromCharCode(65+i));
+	engine.prepare('v',paths.map(p=>source(p)),2);
+	engine.add(paths.map((path,i)=>row(path,[Math.cos(i/10),Math.sin(i/10)])));
+	const {links}=await engine.discover();
+	for (const {a,b,kind} of links) {
+		if (kind!=='semantic') continue;
+		const distance=Math.abs(paths.indexOf(a)-paths.indexOf(b));
+		const nearer=paths.filter(p=>p!==a && Math.abs(paths.indexOf(p)-paths.indexOf(a))<distance);
+		expect(nearer.length).toBeLessThan(5);
+	}
+});
+it('候选补位 - 同一主题的九份来源 - 其余名额作为探索提供',async()=>{
+	const paths=Array.from('abcdefghi');
+	const engine=new KnowledgeEngine();
+	engine.prepare('v',paths.map(p=>source(p)),2);
+	engine.add(paths.map(p=>row(p,[1,0])));
+	const {links}=await engine.discover();
+	expect(links.filter(l=>l.a===links[0]?.a)).toHaveLength(8);
+	expect(links.slice(0,8).filter(l=>l.kind==='explore').length).toBeGreaterThanOrEqual(3);
 });
 it('小集合 - 仅共同词来源成组 - 无关笔记不跟随首个标签',async()=>{
 	const paths=['部署1','部署2','阅读3','阅读4','甲','乙','丙'];

@@ -7,7 +7,7 @@ export interface MiningSource { path: string; inputHash: string; revision: numbe
 export interface MiningRow {
 	path: string; vector: Float32Array; headingPath: string[]; startOffset: number; chunkIndex: number;
 }
-export interface MiningLink { offsets?:number[]; a: string; b: string; kind: 'semantic' | 'practice' | 'contrast' }
+export interface MiningLink { offsets?:number[]; a: string; b: string; kind: 'semantic' | 'crossTopic' | 'explore' | 'practice' | 'contrast' }
 export interface MiningTopic { words: string[]; paths: string[] }
 export interface MiningResult {
 	files: { path: string; offsets: number[] }[];
@@ -249,31 +249,73 @@ export class KnowledgeEngine {
 			} else if (words.length && paths.length>=2) topics.push({words,paths});
 			await checkpoint();
 		}
-		const pairs=new Set<string>();
-		// 各主题轮流获得展示名额，不能按文件名顺序耗尽整个预算。
-		const ordered:MiningRow[]=[];
-		for (let i=0; ordered.length<rows.length;i++) {
-			for (const bucket of buckets) if (bucket[i]) ordered.push(bucket[i]!);
-		}
-		const pending:MiningLink[][]=[];
-		for (const row of ordered) {
-			const neighbors=bestCenters(row.vector,centers).flatMap(i=>pools[i]!)
-				.filter(r=>r.path!==row.path).map(r=>({b:r.path,start:r.startOffset,score:dot(row.vector,r.vector)}))
-				.filter(v=>v.score>0).sort((a,b)=>b.score-a.score);
-			const choices:MiningLink[]=[];
-			for (const {b,start:match} of neighbors.slice(0,5)) {
-				const id=[row.path,b].sort().join('\0');
-				if (pairs.has(id)) continue;
-				pairs.add(id);
-				choices.push({a:row.path,b,offsets:[row.startOffset,match],kind:'semantic'});
+		// 每篇只作为一次起点，各主题轮换。限制起点数，避免为不会展示的候选做全量相似度计算。
+		const anchors=new Map<string,MiningRow>();
+		const bySize=buckets.filter(b=>b.length).sort((a,b)=>a.length-b.length);
+		for (let i=0; i<(bySize[bySize.length-1]?.length??0); i++) {
+			for (const bucket of bySize) {
+				const row=bucket[i];
+				if (row && !anchors.has(row.path)) anchors.set(row.path,row);
 			}
-			pending.push(choices);
-			await checkpoint();
 		}
-		for (let j=0; j<5 && links.length<512; j++) {
-			const layer=pending.flatMap(group=>group[j]?[group[j]!]:[]);
-			const n=Math.min(layer.length,512-links.length);
-			for(let i=0;i<n;i++) links.push(layer[Math.floor(i*layer.length/n)]!);
+		const ordered=Array.from(anchors.values());
+		const classified=new Set(topics.flatMap(topic=>topic.paths));
+		const explore=ordered.filter(r=>!classified.has(r.path)).concat(ordered.filter(r=>classified.has(r.path)));
+		const pairs=new Set<string>();
+		const count=Math.min(64,ordered.length);
+		const first=Math.min(bySize.length,count);
+		for (let i=0;i<count;i++) {
+			const index=i<first ? i : first+Math.floor((i-first)*(ordered.length-first)/(count-first));
+			const row=ordered[index]!;
+			const near=bestCenters(row.vector,centers);
+			const rank=(pool:MiningRow[],limit:number)=>{
+				const seen=new Set<string>();
+				const ranked=pool.filter(r=>r.path!==row.path)
+					.map(r=>({r,score:dot(row.vector,r.vector)})).filter(v=>v.score>0)
+					.sort((a,b)=>b.score-a.score);
+				// 先按来源保留排名最高的片段，再剔除已展示的对照。不能用低排名条目补成近邻。
+				const best:MiningRow[]=[];
+				for (const {r} of ranked) {
+					if (seen.has(r.path)) continue;
+					seen.add(r.path);
+					best.push(r);
+					if (best.length===limit) break;
+				}
+				return best;
+			};
+			const neighbors=rank(near.flatMap(index=>pools[index]!),5);
+			// 其他主题各取一个轮换代表。只用有正相似度的材料说明“相近”。
+			const other:MiningRow[]=[];
+			for (let j=0;j<pools.length && other.length<PAGE_WINDOW;j++) {
+				const index=(i+j)%pools.length;
+				const pool=pools[index]!;
+				if (!near.includes(index) && pool.length) other.push(pool[i%pool.length]!);
+			}
+			const cross=rank(other,3);
+			const rotate:MiningRow[]=[];
+			for (let j=0;j<Math.min(PAGE_WINDOW,explore.length);j++) {
+				rotate.push(explore[(i*7+j)%explore.length]!);
+			}
+			const start=links.length;
+			function take(rows:MiningRow[],kind:MiningLink['kind'],max:number):void {
+				for (const candidate of rows) {
+					if (links.length-start>=8 || max<=0) break;
+					if (candidate.path===row.path) continue;
+					const key=[row.path,candidate.path].sort().join('\0');
+					if (pairs.has(key)) continue;
+					pairs.add(key);
+					links.push({a:row.path,b:candidate.path,offsets:[row.startOffset,candidate.startOffset],kind});
+					max--;
+				}
+			}
+			take(neighbors,'semantic',4);
+			take(cross,'crossTopic',2);
+			take(rotate,'explore',2);
+			take(neighbors,'semantic',8);
+			take(cross,'crossTopic',8);
+			// 补位仍须明确标成抽样，不能把低排名来源宣传为语义近邻。
+			take(rotate,'explore',8);
+			await checkpoint();
 		}
 		return {files,topics,links};
 	}

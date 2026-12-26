@@ -8,7 +8,7 @@ import { runInContext, type Context } from 'node:vm';
 import { build } from 'esbuild';
 import esbuildSvelte from 'esbuild-svelte';
 import { beforeAll, expect, it, vi } from 'vitest';
-import type { KnowledgeActions, ReviewedFact, ReviewedRelation } from '../../src/ui/knowledge/actions';
+import type { Discovery, KnowledgeActions, KnowledgeItem, ReviewedFact, ReviewedRelation } from '../../src/ui/knowledge/actions';
 import type { Overview } from '../../src/core/knowledge-session';
 
 // 测试使用项目现有 jsdom，不依赖全局窗口或外部插件。
@@ -21,7 +21,7 @@ beforeAll(async () => {
 	const result = await build({
 		stdin: {
 			resolveDir:process.cwd(),
-			contents:"import Panel from './src/ui/knowledge/KnowledgePanel.svelte'; import { mount, tick } from 'svelte'; export { Panel, mount, tick };",
+			contents:"import Panel from './src/ui/knowledge/KnowledgePanel.svelte'; import { mount, tick } from 'svelte'; import { setLang } from './src/i18n'; export { Panel, mount, tick, setLang };",
 		},
 		plugins:[esbuildSvelte({compilerOptions:{css:'injected'}})],
 		conditions:['browser','default'],write:false,bundle:true,format:'iife',globalName:'panelTest',
@@ -46,6 +46,8 @@ function fixture(overrides:Partial<KnowledgeActions>={}) {
 			excerpts:files.map(path=>({path,text:'核验原文',offset:0,line:2})),
 		})),
 		relations:()=>[],reviewRelation:vi.fn(),
+		discoveries:()=>[],unknowns:()=>[],reviewDiscovery:vi.fn(),
+		knowledge:vi.fn(async()=>[]),inspect:vi.fn(),removeKnowledge:vi.fn(),
 		open:vi.fn(), analyze:vi.fn(async ()=>[]), reviewFact:vi.fn(), save:vi.fn(), insert:vi.fn(), forget:vi.fn(),remember:vi.fn(),
 		...overrides,
 	};
@@ -55,6 +57,7 @@ function fixture(overrides:Partial<KnowledgeActions>={}) {
 	const ui=runInContext(bundle+'\npanelTest',dom.getInternalVMContext()) as {
 		mount:(component:unknown,options:{target:HTMLElement;props:{actions:KnowledgeActions}})=>void;
 		Panel:unknown;tick:()=>Promise<void>;
+		setLang:(lang:'zh'|'en')=>void;
 	};
 	ui.mount(ui.Panel,{target:document.body,props:{actions}});
 	const settle=async()=>{await ui.tick();await ui.tick();};
@@ -72,7 +75,7 @@ function fixture(overrides:Partial<KnowledgeActions>={}) {
 		field.dispatchEvent(new document.defaultView!.Event('input',{bubbles:true}));
 		await settle();
 	};
-	return {actions, document, click, button, input, settle, invalidate:()=>invalidate()};
+	return {actions, document, click, button, input, settle, setLang:ui.setLang, invalidate:()=>invalidate()};
 }
 
 it('旧版整组判断 - 没有来源版本 - 仅供主动展开核对，不填入草稿和预览',async()=>{
@@ -495,7 +498,7 @@ it('查找做法 - 第二段命中 - 按候选顺序预览每份材料的匹配�
 		})),
 	});
 	await click('开始梳理');
-	await click('联系');
+	await click('发现');
 	await click('抽样查找做法');
 	expect(document.querySelectorAll('.ratel-km-item')).toHaveLength(1);
 	expect(document.querySelector('.ratel-km-item')?.textContent).toContain('语义相近');
@@ -514,8 +517,8 @@ it('梳理范围 - 缓存默认关闭 - 披露字段与同步边界，区分去�
 	await click('开始梳理');
 	expect(actions.scan).not.toHaveBeenCalledWith(expect.objectContaining({persist:true}),expect.any(Function));
 	expect(document.body.textContent).toContain('去重后 2 篇');
-	await click('联系');
-	expect(document.body.textContent).toContain('最多 512 条语义线索');
+	await click('发现');
+	expect(document.body.textContent).toContain('最多 512 条对照线索');
 });
 
 it('本地分析缓存 - 手动启用再清除 - 不连带清除用户判断',async()=>{
@@ -531,4 +534,259 @@ it('本地分析缓存 - 手动启用再清除 - 不连带清除用户判断',as
 	expect(clearCache).toHaveBeenCalledOnce();
 	expect(actions.forget).not.toHaveBeenCalled();
 	expect(document.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
+});
+
+it('知识全景 - 同组含跨主题和探索线索 - 保留主题入口，换组不读原文且对照时传入命中位置',async()=>{
+	const paths=Array.from({length:10},(_,i)=>'笔记'+i+'.md');
+	const {click,button,actions,document}=fixture({
+		scan:async()=>({...overview,total:paths.length,files:paths.map(path=>({path,offsets:[0]})),
+			topics:[{words:['手动核验'],paths:paths.slice(0,2)}],
+			links:paths.slice(1).map((b,i)=>({a:paths[0]!,b,offsets:[0,i+1],
+				kind:i===4?'crossTopic':i===6?'explore':'semantic'})),
+		}),
+	});
+	await click('开始梳理');
+	expect(Array.from(document.querySelectorAll('nav button'),b=>b.textContent.trim())).toEqual(['知识全景','发现','知识模型','来源']);
+	expect(button('知识全景').getAttribute('aria-pressed')).toBe('true');
+	expect(document.body.textContent).toContain('跨主题抽样，关系待核对');
+	expect(document.body.textContent).toContain('主题不同');
+	expect(document.body.textContent.indexOf('跨主题抽样')).toBeLessThan(document.body.textContent.indexOf('手动核验'));
+	await click('2 篇');
+	expect(document.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);
+	await click('发现');
+	expect(document.querySelectorAll('.ratel-km-item')).toHaveLength(8);
+	await click('换一组');
+	expect(document.querySelectorAll('.ratel-km-item')).toHaveLength(1);
+	expect(actions.sample).not.toHaveBeenCalled();
+	expect(actions.knowledge).not.toHaveBeenCalled();
+	expect(actions.compare).not.toHaveBeenCalled();
+	await click('对照原文');
+	expect(actions.compare).toHaveBeenCalledWith([paths[0],paths[9]],[0,9]);
+	expect(actions.analyze).not.toHaveBeenCalled();
+});
+
+const contrary:ReviewedFact={source:2,mode:'否定',action:'讨论',quote:'团队还没有讨论。'};
+const proposal:Discovery={
+	kind:'depends_on',from:tested,to:proposed,support:[proposed,tested],against:[contrary],
+	claim:'试行有赖于提案。',difference:'试行还在计划中。',
+};
+const saved:KnowledgeItem={
+	kind:proposal.kind,claim:proposal.claim,difference:proposal.difference,corrected:false,paths:files,offsets:[0,0],
+	nodes:[{source:1,action:'提出',side:'support',direction:'to'},{source:2,action:'试行',side:'support',direction:'from'},
+		{source:2,action:'讨论',side:'against'}],
+};
+const inspected={
+	model:'',estimated:0,decision:'原有草稿',retained:saved,
+	excerpts:files.map((path,i)=>({path,text:i?tested.quote+contrary.quote:proposed.quote,offset:0,line:2})),
+};
+
+async function discovered(first:Discovery=proposal) {
+	let rows=[first];
+	return analyzed({
+		compare:async()=>({...inspected,retained:undefined,model:'试验模型'}),
+		analyze:vi.fn(async()=>[proposed,tested,contrary]),
+		discoveries:()=>rows,unknowns:()=>['什么时候开始试行？'],
+		reviewDiscovery:vi.fn<KnowledgeActions['reviewDiscovery']>(async(row,review)=>{
+			rows=rows.map(item=>item===row ? {...item,stale:false,review:review??undefined} : item);
+		}),
+		reviewFact:async()=>{rows=[];},
+	});
+}
+
+it('模型推断 - 方向与来源顺序相反且有反例 - 先显示推断、逐句依据和待核对问题，再列摘录',async()=>{
+	const {row,actions,document,click}=await discovered();
+	const card=row(0);
+	expect(card.textContent).toContain('模型推断');
+	expect(card.textContent).toContain('待核对');
+	expect(card.textContent).toContain(proposal.claim);
+	expect(card.textContent).toContain(proposal.difference);
+	expect(card.textContent).toContain('试行 依赖 提出');
+	expect(card.textContent).toMatch(/来源 1[^。]*提出[^。]*我提出提前检查。/);
+	expect(card.textContent).toMatch(/来源 2[^。]*试行[^。]*计划下周试行。/);
+	expect(card.textContent).toMatch(/反对[^。]*团队还没有讨论。/);
+	expect(card.textContent).not.toContain('追加到整组判断');
+	expect(document.body.textContent).toContain('待核对的问题');
+	expect(document.body.textContent).toContain('什么时候开始试行？');
+	expect(document.body.textContent).toContain('关系、差异、动作词或概念和出处定位');
+	expect(document.body.textContent).toContain('可能随库同步');
+	expect(row(1).textContent).toContain('模型摘录 1');
+	expect(actions.reviewDiscovery).not.toHaveBeenCalled();
+	await click('确认',card);
+	expect(vi.mocked(actions.reviewDiscovery).mock.calls[0]![0]).toBe(proposal);
+	expect(row(0).textContent).toContain('我已确认');
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿');
+	await click('追加到整组判断',row(0));
+	const value=document.querySelector('textarea')!.value;
+	expect(value).toContain(proposal.claim);
+	expect(value).not.toContain(contrary.quote);
+	expect(value).not.toContain('什么时候开始试行');
+	expect(actions.remember).not.toHaveBeenCalled();
+	expect(actions.insert).not.toHaveBeenCalled();
+	expect(actions.save).not.toHaveBeenCalled();
+	expect(actions.analyze).toHaveBeenCalledOnce();
+});
+
+it('模型推断 - 支持依据关联角色、条件和结果 - 标出原句性质并在切换语言时更新关系和提示',async()=>{
+	const role={...proposed,id:'actor'}, condition={...contrary,id:'condition'}, result={...tested,id:'result'};
+	const main={...tested,id:'main',roleIds:['actor'],conditionIds:['condition'],resultIds:['result']};
+	const {row,setLang,settle,document}=await discovered({
+		...proposal,from:main,to:role,support:[role,main],against:[condition],dependencies:[result],
+	});
+	expect(row(0).textContent).toContain('角色 · 记录');
+	expect(row(0).textContent).toContain('条件 · 否定');
+	expect(row(0).textContent).toContain('结果 · 预期');
+	setLang('en');
+	await settle();
+	expect(row(0).textContent).toContain('试行 depends on 提出');
+	expect(row(0).textContent).toContain('Conflicting evidence · Condition · Negated');
+	expect(document.body.textContent).toContain('may sync with your vault');
+	expect(document.body.textContent).not.toContain('knowledge.');
+});
+
+it('模型推断 - 旧判断失效后纠正、撤销、拒绝和更改依据 - 保留冲突提示并撤下依赖的推断',async()=>{
+	const {row,actions,document,click,input}=await discovered({...proposal,stale:true,review:{kind:'confirmed'}});
+	expect(row(0).textContent).toContain('原判断已失效');
+	expect(row(0).textContent).not.toContain('我已确认');
+	await click('纠正',row(0));
+	await input(row(0).querySelector('textarea')!,'只是计划。');
+	await click('保存纠正',row(0));
+	expect(row(0).textContent).toContain('只是计划。');
+	expect(row(0).textContent).toContain(contrary.quote);
+	await click('撤销判断',row(0));
+	expect(actions.reviewDiscovery).toHaveBeenLastCalledWith(expect.objectContaining({claim:proposal.claim}),null);
+	await click('拒绝',row(0));
+	expect(row(0).textContent).toContain('我已拒绝');
+	expect(row(0).textContent).not.toContain('追加到整组判断');
+	await click('拒绝',row(1));
+	expect(document.body.textContent).not.toContain(proposal.claim);
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿');
+	expect(actions.analyze).toHaveBeenCalledOnce();
+});
+
+it('模型推断 - 主张中含链接、嵌入和原始标签 - 展示原文，主动追加后预览只保留纯文本和已选来源引用',async()=>{
+	const unsafe='观察记录 ![[额外笔记]] [详情](https://example.org) <img src="x">\n# 标题';
+	const {row,click,document}=await discovered({...proposal,claim:unsafe});
+	expect(row(0).textContent).toContain('![[额外笔记]]');
+	expect(document.querySelector('img')).toBeNull();
+	await click('确认',row(0));
+	await click('追加到整组判断',row(0));
+	await click('预览复用内容');
+	const preview=document.querySelector('pre')!.textContent;
+	expect(preview).toContain('观察记录');
+	expect(preview).not.toMatch(/!\[\[|https:|<img|\n# 标题/);
+	expect(preview.match(/\[\[/g)).toHaveLength(2);
+});
+
+it('知识模型 - 手动模式打开并按动作查看一层关系 - 沿原对象回查、追加和撤回，无需模型',async()=>{
+	const another:KnowledgeItem={...saved,kind:'analogy',claim:'其他做法',nodes:[
+		{source:1,action:'讨论',side:'support'},{source:2,action:'复盘',side:'support'},
+	]};
+	let items=[saved,another];
+	const {actions,document,click,button}=fixture({
+		scan:async()=>({...overview,limited:true,links:[],topics:[]}),
+		knowledge:vi.fn(async()=>items),
+		inspect:vi.fn(async()=>inspected),
+		removeKnowledge:vi.fn<KnowledgeActions['removeKnowledge']>(async item=>{items=items.filter(other=>other!==item);}),
+	});
+	await click('开始梳理');
+	expect(button('来源').getAttribute('aria-pressed')).toBe('true');
+	expect(document.body.textContent).toContain('在本地读取相关笔记');
+	expect(actions.knowledge).not.toHaveBeenCalled();
+	await click('知识模型');
+	expect(document.body.textContent).toContain('试行 依赖 提出');
+	expect(document.body.textContent).toContain(another.claim);
+	await click('提出');
+	expect(document.body.textContent).toContain(saved.claim);
+	expect(document.body.textContent).not.toContain(another.claim);
+	await click('回查原文');
+	expect(vi.mocked(actions.inspect).mock.calls[0]![0]).toBe(saved);
+	expect(document.body.textContent).toContain(saved.claim);
+	expect(document.body.textContent).toContain(contrary.quote);
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿');
+	await click('追加到整组判断');
+	expect(document.querySelector('textarea')?.value).toContain(saved.claim);
+	await click('← 返回梳理结果');
+	await click('移除关系');
+	expect(vi.mocked(actions.removeKnowledge).mock.calls[0]![0]).toBe(saved);
+	expect(document.body.textContent).not.toContain(saved.claim);
+	expect(document.body.textContent).toContain(another.claim);
+	await click('清除所有判断');
+	await click('确认清除全部本地判断');
+	expect(document.body.textContent).not.toContain(another.claim);
+	expect(actions.analyze).not.toHaveBeenCalled();
+	expect(actions.save).not.toHaveBeenCalled();
+	expect(actions.insert).not.toHaveBeenCalled();
+});
+
+it('知识模型 - 未保留关系或回查时权限失效 - 提供发现入口且不显示迟到内容',async()=>{
+	let finish!:(rows:KnowledgeItem[])=>void;
+	const knowledge=vi.fn<KnowledgeActions['knowledge']>().mockResolvedValueOnce([])
+		.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+	const {document,click,invalidate,settle}=fixture({knowledge});
+	await click('开始梳理');
+	await click('知识模型');
+	await click('从发现中选择');
+	await click('知识模型');
+	invalidate();
+	await settle();
+	finish([saved]);
+	await settle();
+	expect(document.body.textContent).not.toContain(saved.claim);
+	expect(document.body.textContent).toContain('来源或权限发生变化');
+});
+
+it('知识模型 - 回查时更改依据 - 立即隐藏旧摘要，返回时重新核对列表',async()=>{
+	const knowledge=vi.fn<KnowledgeActions['knowledge']>().mockResolvedValueOnce([saved]).mockResolvedValueOnce([]);
+	const {click,document}=fixture({
+		knowledge,inspect:async()=>({...inspected,model:'试验模型'}),
+		analyze:async()=>[tested],
+	});
+	await click('开始梳理');
+	await click('知识模型');
+	await click('回查原文');
+	await click('发送并分析');
+	await click('拒绝');
+	expect(document.body.textContent).not.toContain(saved.claim);
+	await click('← 返回梳理结果');
+	expect(knowledge).toHaveBeenCalledTimes(2);
+	expect(document.body.textContent).not.toContain(saved.claim);
+});
+
+it('纠正有向推断 - 反转原方向后保存和重新编辑 - 前后端与各自原句对应，保留复选状态',async()=>{
+	const {row,click,input,actions,settle,document}=await discovered();
+	await click('纠正',row(0));
+	const field=row(0).querySelector('textarea')!;
+	await input(field,'提案须以试行结果为依据。');
+	const reverse=row(0).querySelector<HTMLInputElement>('input[type="checkbox"]');
+	expect(reverse?.checked).toBe(false);
+	expect(row(0).textContent).toContain('反转关系方向');
+	expect(row(0).textContent).toContain('来源 2 · 试行 依赖 来源 1 · 提出');
+	reverse!.click();
+	await settle();
+	expect(row(0).textContent).toContain('来源 1 · 提出 依赖 来源 2 · 试行');
+	await click('保存纠正',row(0));
+	expect(actions.reviewDiscovery).toHaveBeenCalledWith(proposal,{kind:'corrected',text:'提案须以试行结果为依据。',reverse:true});
+	expect(vi.mocked(actions.reviewDiscovery).mock.calls[0]![0]).toBe(proposal);
+	expect(row(0).textContent).toContain('提案须以试行结果为依据。');
+	expect(row(0).textContent).not.toContain(proposal.claim);
+	expect(row(0).textContent).not.toContain(proposal.difference);
+	expect(row(0).textContent).not.toContain('试行 依赖 提出');
+	expect(row(0).textContent).toContain('提出 依赖 试行');
+	expect(row(0).textContent).toMatch(/来源 1[^。]*起点[^。]*我提出提前检查。/);
+	expect(row(0).textContent).toMatch(/来源 2[^。]*终点[^。]*计划下周试行。/);
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿');
+	await click('编辑纠正',row(0));
+	const edit=row(0).querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+	expect(edit.checked).toBe(true);
+	edit.click();
+	await settle();
+	await click('保存纠正',row(0));
+	expect(actions.reviewDiscovery).toHaveBeenLastCalledWith(expect.anything(),{kind:'corrected',text:'提案须以试行结果为依据。'});
+	expect(row(0).textContent).toContain('试行 依赖 提出');
+});
+
+it('纠正类比 - 没有方向 - 不提供反转选项',async()=>{
+	const {row,click}=await discovered({...proposal,kind:'analogy',from:undefined,to:undefined});
+	await click('纠正',row(0));
+	expect(row(0).querySelector('input[type="checkbox"]')).toBeNull();
 });

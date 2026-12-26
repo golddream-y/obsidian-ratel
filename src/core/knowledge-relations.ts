@@ -6,13 +6,16 @@
 import { sha256 } from '../utils/hash';
 import type { Excerpt, Fact } from './knowledge-evidence';
 import type { PracticePair } from './knowledge-practice';
+import type { StoredDiscovery } from './knowledge-discoveries';
 import { decodeReview, type FactReview } from './knowledge-review';
 
-export interface EvidenceSpan { source:string; start:number; end:number }
-export interface RelationId { key:string; lineage:string }
+export interface EvidenceSpan { source:string; start:number; end:number; fact?:string }
+export interface RelationId { key:string; lineage:string; assertion?:string }
 export interface RelationIndex {
 	lineage:string;
 	spans:EvidenceSpan[];
+	assertion?:string;
+	discovery?:StoredDiscovery;
 	rejected?:boolean;
 	stale?:boolean;
 }
@@ -20,10 +23,10 @@ export type DecisionEffect = { relation:RelationIndex } | { changed:EvidenceSpan
 export interface ReviewedRelation extends PracticePair { review?:FactReview; stale?:boolean }
 export type ReadRelations = (requests:RelationId[])=>Promise<Map<string,string|null>>;
 
-/** 同一笔记的同一版本下，引用范围有交集才撤回。用户明确拒绝的关系不会因此重新出现。 */
+/** 结构化发现按具体动作匹配，本地顺序只有原句范围，沿用区间判断。 */
 export function affected(relation:RelationIndex, change:EvidenceSpan):boolean {
 	return !relation.rejected && relation.spans.some(span=>span.source===change.source &&
-		span.start<change.end && change.start<span.end);
+		(!span.fact || span.fact===change.fact) && span.start<change.end && change.start<span.end);
 }
 
 async function range(path:string,version:string,start:number,quote:string):Promise<EvidenceSpan> {
@@ -32,10 +35,11 @@ async function range(path:string,version:string,start:number,quote:string):Promi
 }
 
 /** 模型引文和本地原句都使用文件内的绝对字符范围，句子标点略有差异仍能失效。 */
-export function factRange(fact:Fact,part:Excerpt,version:string):Promise<EvidenceSpan> {
+export async function factRange(fact:Fact,part:Excerpt,version:string):Promise<EvidenceSpan> {
 	const at=part.text.indexOf(fact.quote);
 	if (at<0 || at!==part.text.lastIndexOf(fact.quote)) throw new Error('无法定位复核范围');
-	return range(part.path,version,part.offset+at,fact.quote);
+	const span=await range(part.path,version,part.offset+at,fact.quote);
+	return {...span,fact:await sha256(JSON.stringify([fact.action,fact.mode,!!fact.concept]))};
 }
 
 interface Binding extends RelationId { pair:PracticePair; spans:EvidenceSpan[] }

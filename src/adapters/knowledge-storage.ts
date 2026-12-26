@@ -8,6 +8,9 @@ import { join } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import ignore from 'ignore';
 import { affected, type DecisionEffect, type RelationId, type RelationIndex } from '../core/knowledge-relations';
+import type { LocatedDiscovery, StoredDiscovery } from '../core/knowledge-discoveries';
+import { PROPOSAL_KINDS } from '../core/knowledge-proposals';
+import { decodeReview } from '../core/knowledge-review';
 
 async function optional(path:string):Promise<string> {
 	try {return await readFile(path,'utf8');}
@@ -52,15 +55,31 @@ interface Entry { key:string; sources:string[]; text:string; relation?:RelationI
 const digest=(p:string)=>createHash('sha256').update(p).digest('hex');
 const isDigest=(value:unknown):value is string=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
 
-function validRelation(index:RelationIndex):boolean {
-	return isDigest(index?.lineage) && Array.isArray(index.spans) && index.spans.length===2 &&
+function validDiscovery(summary:StoredDiscovery,count:number):boolean {
+	return isDigest(summary?.scope) && PROPOSAL_KINDS.includes(summary.kind) &&
+		typeof summary.claim==='string' && !!summary.claim.trim() && summary.claim.length<=12000 &&
+		typeof summary.difference==='string' && summary.difference.length<=12000 && typeof summary.corrected==='boolean' &&
+		count>=2 && count<=3 && Array.isArray(summary.versions) && summary.versions.length===count &&
+		summary.versions.every(isDigest) && Array.isArray(summary.offsets) && summary.offsets.length===count &&
+		summary.offsets.every(n=>Number.isSafeInteger(n) && n>=0) &&
+		Array.isArray(summary.nodes) && summary.nodes.length>=2 && summary.nodes.length<=8 &&
+		summary.nodes.every(n=>Number.isInteger(n?.source) && n.source>=1 && n.source<=count &&
+			typeof n.action==='string' && !!n.action.trim() && n.action.length<=600 &&
+			['support','against','context'].includes(n.side) && (!n.direction || ['from','to'].includes(n.direction)));
+}
+
+function validRelation(index:RelationIndex,count:number):boolean {
+	return isDigest(index?.lineage) && Array.isArray(index.spans) &&
+		(index.assertion===undefined ? index.spans.length===2 && index.discovery===undefined :
+			isDigest(index.assertion) && index.spans.length>=2 && index.spans.length<=8 &&
+				(index.discovery===undefined || (!index.rejected && validDiscovery(index.discovery,count)))) &&
 		index.spans.every(span=>isDigest(span?.source) && Number.isSafeInteger(span.start) && span.start>=0 &&
-			Number.isSafeInteger(span.end) && span.end>span.start) &&
+			Number.isSafeInteger(span.end) && span.end>span.start && (span.fact===undefined || isDigest(span.fact))) &&
 		(index.rejected===undefined || typeof index.rejected==='boolean') &&
 		(index.stale===undefined || typeof index.stale==='boolean');
 }
 
-/** 只保存用户主动确认的文字和单向摘要，不落原始引文与外部模型输入。 */
+/** 只保存用户主动选择的判断、关系摘要和定位信息，不自动复制原始引文。 */
 export class KnowledgeDecisions {
 	// 快速重开会更换面板和存储实例。旧面板仍可能在清理撤权记录，必须按文件排队。
 	private static readonly queues=new Map<string,Promise<void>>();
@@ -87,7 +106,7 @@ export class KnowledgeDecisions {
 		const rows:unknown=JSON.parse(text);
 		if (!Array.isArray(rows) || !rows.every((x:Entry)=>typeof x?.text==='string' &&
 			Array.isArray(x.sources) && x.sources.length>0 && x.sources.every(isDigest) && isDigest(x.key) &&
-			(x.relation===undefined || validRelation(x.relation)))) throw new Error('无效的纠正记录');
+			(x.relation===undefined || validRelation(x.relation,x.sources.length)))) throw new Error('无效的纠正记录');
 		return rows as Entry[];
 	}
 	private update(fn:(rows:Entry[])=>Entry[],active?:()=>boolean):Promise<void> {
@@ -125,17 +144,35 @@ export class KnowledgeDecisions {
 		const lineages=new Set(rows.map(x=>x.relation!.lineage));
 		const records=new Map(rows.map(x=>[x.key,x]));
 		const result=new Map<string,string|null>();
-		for (const {key,lineage} of requests) {
+		for (const {key,lineage,assertion} of requests) {
 			const current=records.get(key);
-			if (current?.relation?.lineage===lineage && !current.relation.stale) result.set(key,current.text);
+			if (current?.relation?.lineage===lineage && !current.relation.stale &&
+				(current.relation.rejected || current.relation.assertion===assertion)) result.set(key,current.text);
 			else if (lineages.has(lineage)) result.set(key,null);
+		}
+		return result;
+	}
+	/** 仅解析本次允许范围内的路径，外层再次核对全部文件版本后才交给界面。 */
+	async readKnowledge(paths:string[]):Promise<LocatedDiscovery[]> {
+		await this.queue;
+		const rows=(await this.entries()).filter(row=>row.relation?.discovery && !row.relation.stale && !row.relation.rejected);
+		if (!rows.length) return [];
+		const allowed=new Map(paths.map(path=>[digest(path),path]));
+		const result:LocatedDiscovery[]=[];
+		for (const row of rows) {
+			const summary=row.relation!.discovery!;
+			if (!row.sources.every(k=>allowed.has(k))) continue;
+			const review=decodeReview(row.text,summary.scope);
+			if (!review || review.kind==='rejected' || (review.kind==='corrected')!==summary.corrected ||
+				(review.kind==='corrected' && review.text!==summary.claim)) continue;
+			result.push({...summary,key:row.key,paths:row.sources.map(k=>allowed.get(k)!)});
 		}
 		return result;
 	}
 	/** 保存或删除单条纠正。 */
 	async write(key:string,text:string,paths:string[],active:()=>boolean=()=>true,effect?:DecisionEffect):Promise<void> {
 		const relation=effect && 'relation' in effect ? effect.relation : undefined;
-		if (!isDigest(key) || !paths.length || text.length>4000 || (relation && !validRelation(relation))) throw new Error('无效的判断');
+		if (!isDigest(key) || !paths.length || text.length>4000 || (relation && !validRelation(relation,paths.length))) throw new Error('无效的判断');
 		await this.update(rows=>{
 			const next=rows.filter(v=>v.key!==key);
 			// 事实改变与依赖它的关系失效必须同时落盘，防止中途重启后旧判断重新生效。

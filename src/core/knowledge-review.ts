@@ -6,7 +6,7 @@
 import { sha256 } from '../utils/hash';
 import type { Excerpt, Fact } from './knowledge-evidence';
 
-export type FactReview = {kind:'confirmed'} | {kind:'rejected'} | {kind:'corrected';text:string};
+export type FactReview = {kind:'confirmed'} | {kind:'rejected'} | {kind:'corrected';text:string;reverse?:boolean};
 export interface ReviewedFact extends Fact { readonly review?: FactReview }
 export interface ReviewKeys {
 	fact:string;
@@ -24,6 +24,7 @@ export async function reviewKeys(fact:Fact, part:Excerpt, version:string, scope:
 	if (at<0 || !version || at!==part.text.lastIndexOf(fact.quote)) throw new Error('无法唯一定位原句');
 	const key=await sha256(JSON.stringify([
 		'knowledge-fact',REVIEW_VERSION,part.path,version,part.offset+at,fact.quote,fact.action,fact.mode,
+		...(fact.concept?['concept']:[]),
 	]));
 	// 同一动作在不同对照组中的纠正可以并存，不能用较新的组覆盖原有文字。
 	return {fact:key,correction:await sha256(JSON.stringify(['knowledge-correction',key,scope]))};
@@ -35,7 +36,10 @@ function normalize(value:unknown):FactReview | undefined {
 	if (kind==='confirmed' || kind==='rejected') return {kind};
 	if (kind==='corrected' && 'text' in value && typeof value.text==='string') {
 		const text=value.text.trim();
-		if (text && text.length<=MAX_CORRECTION_LENGTH) return {kind,text};
+		if ('reverse' in value && typeof value.reverse!=='boolean') return;
+		if (text && text.length<=MAX_CORRECTION_LENGTH) {
+			return 'reverse' in value && value.reverse ? {kind,text,reverse:true} : {kind,text};
+		}
 	}
 	return undefined;
 }

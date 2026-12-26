@@ -29,6 +29,7 @@ function fixture() {
 		model:()=>({label:'Test',context:8000,client:{chat}}),
 		open:async()=>{},save:async()=>{},insert,
 		decisions:{
+			readKnowledge:async()=>[],
 			readMany:async keys=>new Map([...saved].filter(([k])=>keys.includes(k))),
 			readRelations:async()=>new Map(),
 			write:async (key,text,paths,active)=>{
