@@ -51,7 +51,7 @@ export function encodeReview(review:FactReview | null,scope:string):string {
 }
 
 /** 兼容旧版整组决定，未知版本或损坏内容不能视作用户确认。 */
-function decodeReview(raw:string | undefined,scope:string):FactReview | undefined {
+export function decodeReview(raw:string | undefined,scope:string):FactReview | undefined {
 	if (!raw) return;
 	try {
 		const row:unknown=JSON.parse(raw);

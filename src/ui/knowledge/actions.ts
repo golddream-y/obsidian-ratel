@@ -5,7 +5,9 @@
  */
 import type { Excerpt } from '../../core/knowledge-evidence';
 import type { FactReview, ReviewedFact } from '../../core/knowledge-review';
+import type { ReviewedRelation } from '../../core/knowledge-relations';
 export type { FactReview, ReviewedFact } from '../../core/knowledge-review';
+export type { ReviewedRelation } from '../../core/knowledge-relations';
 import type { MiningScope, Overview } from '../../core/knowledge-session';
 import type { MiningLink } from '../../core/knowledge-mining';
 
@@ -14,6 +16,8 @@ export interface Comparison {
 	model: string;
 	estimated: number;
 	decision: string;
+	/** 旧版整组判断没有全文版本，只供用户单独核对。 */
+	legacyDecision?: string;
 }
 export interface KnowledgeActions {
 	scan(scope: MiningScope, progress:(done:number,total:number)=>void):Promise<Overview>;
@@ -22,6 +26,8 @@ export interface KnowledgeActions {
 	onInvalidated(fn:()=>void):()=>void;
 	sample():Promise<{links:MiningLink[]; count:number}>;
 	compare(paths:string[],offsets?:number[]):Promise<Comparison>;
+	relations():ReviewedRelation[];
+	reviewRelation(relation:ReviewedRelation,review:FactReview | null):Promise<void>;
 	analyze():Promise<ReviewedFact[]>;
 	/** 撤销本组纠正后，返回仍适用于当前动作的单项判断。 */
 	reviewFact(fact:ReviewedFact,review:FactReview | null):Promise<void | FactReview>;

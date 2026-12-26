@@ -8,7 +8,7 @@ import { runInContext, type Context } from 'node:vm';
 import { build } from 'esbuild';
 import esbuildSvelte from 'esbuild-svelte';
 import { beforeAll, expect, it, vi } from 'vitest';
-import type { KnowledgeActions, ReviewedFact } from '../../src/ui/knowledge/actions';
+import type { KnowledgeActions, ReviewedFact, ReviewedRelation } from '../../src/ui/knowledge/actions';
 import type { Overview } from '../../src/core/knowledge-session';
 
 // 测试使用项目现有 jsdom，不依赖全局窗口或外部插件。
@@ -45,6 +45,7 @@ function fixture(overrides:Partial<KnowledgeActions>={}) {
 			model:'试验模型', estimated:900, decision:'只负责试行',
 			excerpts:files.map(path=>({path,text:'核验原文',offset:0,line:2})),
 		})),
+		relations:()=>[],reviewRelation:vi.fn(),
 		open:vi.fn(), analyze:vi.fn(async ()=>[]), reviewFact:vi.fn(), save:vi.fn(), insert:vi.fn(), forget:vi.fn(),remember:vi.fn(),
 		...overrides,
 	};
@@ -74,8 +75,181 @@ function fixture(overrides:Partial<KnowledgeActions>={}) {
 	return {actions, document, click, button, input, settle, invalidate:()=>invalidate()};
 }
 
+it('旧版整组判断 - 没有来源版本 - 仅供主动展开核对，不填入草稿和预览',async()=>{
+	const {click,document}=fixture({
+		compare:async()=>({model:'',estimated:100,decision:'新结论',legacyDecision:'旧做法',
+			excerpts:files.map(path=>({path,text:'核验原文',offset:0,line:2}))}),
+	});
+	await click('开始梳理');
+	await click('对照原文');
+	const old=document.querySelector('details');
+	expect(old?.open).toBe(false);
+	expect(old?.textContent).toContain('旧做法');
+	expect(document.querySelector('textarea')?.value).toBe('新结论');
+	await click('预览复用内容');
+	expect(document.querySelector('pre')!.textContent).not.toContain('旧做法');
+});
+
 const proposed:ReviewedFact={source:1,mode:'记录',quote:'我提出提前检查。',action:'提出'};
 const tested:ReviewedFact={source:2,mode:'预期',quote:'计划下周试行。',action:'试行'};
+
+// 关系两端按路径排序，特意与原文展示顺序相反。
+const same:ReviewedRelation={
+	kind:'practice',
+	left:{path:files[1]!,quote:'先备份配置再升级。',offset:0,family:'backup',milestone:'upgrade',order:'before'},
+	right:{path:files[0]!,quote:'升级前备份数据。',offset:0,family:'backup',milestone:'upgrade',order:'before'},
+};
+const opposite:ReviewedRelation={
+	kind:'contrast',
+	left:{path:files[1]!,quote:'先核验证照再定日期。',offset:same.left.quote.length+1,family:'verify',milestone:'schedule',order:'before'},
+	right:{path:files[0]!,quote:'先排期再检查预案。',offset:same.right.quote.length+1,family:'verify',milestone:'schedule',order:'after'},
+};
+
+async function compared(overrides:Partial<KnowledgeActions>={},model='') {
+	let rows=[same,opposite];
+	const ui=fixture({
+		compare:async()=>({model,estimated:900,decision:'原有草稿',
+			excerpts:[same.right,same.left].map((point,i)=>({
+				path:point.path,text:point.quote+'\n'+(i ? opposite.left : opposite.right).quote,offset:0,line:0,
+			})),
+		}),
+		relations:vi.fn(()=>rows),
+		reviewRelation:vi.fn<KnowledgeActions['reviewRelation']>(async(row,review)=>{
+			rows=rows.map(item=>item===row ? {...item,review:review??undefined} : item);
+		}),
+		forget:async()=>{rows=[same,opposite];},
+		...overrides,
+	});
+	await ui.click('开始梳理');
+	await ui.click('对照原文');
+	const row=(n:number)=>{
+		const group=ui.document.querySelector<HTMLElement>(`[aria-label="做法对照 ${n}"]`);
+		expect(group,`做法对照 ${n}`).not.toBeNull();
+		return group!;
+	};
+	return {...ui,row};
+}
+
+it('本地做法对照 - 未配置模型且关系两端倒序 - 原文编号、动作顺序和引文逐一对应',async()=>{
+	const {row,document,actions}=await compared();
+	const text=document.body.textContent;
+	expect(text).toContain('可能随库同步');
+	expect(text).not.toContain('发送并分析');
+	expect(text.indexOf('做法对照')).toBeLessThan(text.indexOf('模型分析'));
+	expect(row(1).textContent).toContain('做法可能相近');
+	expect(row(1).textContent).toContain('备份 → 升级');
+	expect(row(2).textContent).toContain('先后顺序可能不同');
+	expect(row(2).textContent).toMatch(/来源 1 · 定日期 → 核验\s*先排期再检查预案。/);
+	expect(row(2).textContent).toMatch(/来源 2 · 核验 → 定日期\s*先核验证照再定日期。/);
+	expect(actions.analyze).not.toHaveBeenCalled();
+	expect(actions.reviewRelation).not.toHaveBeenCalled();
+});
+
+it('关系判断 - 独立确认、拒绝和重新对照 - 仅主动追加时复用中性顺序说明',async()=>{
+	const {actions,row,click,document}=await compared();
+	await click('确认',row(1));
+	expect(vi.mocked(actions.reviewRelation).mock.calls[0]![0]).toBe(same);
+	expect(actions.reviewRelation).toHaveBeenCalledWith(same,{kind:'confirmed'});
+	await click('拒绝',row(2));
+	expect(row(2).textContent).toContain('我已拒绝');
+	expect(row(2).textContent).not.toContain('追加到整组判断');
+	await click('← 返回梳理结果');
+	await click('对照原文');
+	expect(row(1).textContent).toContain('我已确认');
+	expect(row(2).textContent).toContain('我已拒绝');
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿');
+	await click('追加到整组判断',row(1));
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿\n\n两处原文的顺序相同（备份 → 升级）。');
+	await click('撤销判断',row(2));
+	expect(actions.reviewRelation).toHaveBeenLastCalledWith(expect.objectContaining({kind:'contrast'}),null);
+	expect(row(2).textContent).not.toContain('我已拒绝');
+	expect(row(1).textContent).toContain('我已确认');
+	await click('预览复用内容');
+	const preview=document.querySelector('pre')!.textContent;
+	expect(preview).toContain('备份 → 升级');
+	expect(preview).not.toContain(same.left.quote);
+	expect(preview).not.toContain(opposite.right.quote);
+	expect(actions.reviewFact).not.toHaveBeenCalled();
+	expect(actions.remember).not.toHaveBeenCalled();
+	expect(actions.analyze).not.toHaveBeenCalled();
+});
+
+it('关系复用 - 确认顺序不同 - 说明与显示的来源顺序一致且不带入私有引文',async()=>{
+	const {row,document,click}=await compared();
+	await click('确认',row(2));
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿');
+	await click('追加到整组判断',row(2));
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿\n\n两处原文的顺序不同（定日期 → 核验 与 核验 → 定日期）。');
+});
+
+it('关系纠正 - 另一条判断更新后继续编辑 - 保留草稿并仅在追加时写入整组判断',async()=>{
+	const {actions,row,click,input,button,document}=await compared();
+	await click('纠正',row(2));
+	const field=row(2).querySelector('textarea')!;
+	await input(field,'字'.repeat(1001));
+	expect(button('保存纠正').disabled).toBe(true);
+	await input(field,'  先后顺序取决于证照是否齐全。  ');
+	await click('确认',row(1));
+	await click('保存纠正',row(2));
+	expect(actions.reviewRelation).toHaveBeenLastCalledWith(opposite,{kind:'corrected',text:'先后顺序取决于证照是否齐全。'});
+	await click('编辑纠正',row(2));
+	await input(row(2).querySelector('textarea')!,'取决于证照。');
+	await click('保存纠正',row(2));
+	expect(row(2).textContent).toContain(opposite.left.quote);
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿');
+	await click('追加到整组判断',row(2));
+	expect(document.querySelector('textarea')?.value).toBe('原有草稿\n\n取决于证照。');
+	await click('编辑纠正',row(2));
+	await input(row(2).querySelector('textarea')!,'未保存的纠正');
+	await click('← 返回梳理结果');
+	await click('清除所有判断');
+	await click('确认清除全部本地判断');
+	await click('对照原文');
+	expect(row(2).textContent).not.toContain('取决于证照');
+	expect(row(2).querySelector('textarea')).toBeNull();
+	expect(row(1).textContent).not.toContain('我已确认');
+});
+
+it.each(['拒绝','撤销判断'])('关系复核 - 对相关摘录执行%s - 立即撤回旧判断并提示重核',async label=>{
+	const fact:ReviewedFact={source:1,quote:same.right.quote,mode:'记录',action:'备份',
+		review:label==='撤销判断'?{kind:'confirmed'}:undefined};
+	let current:ReviewedRelation={...same,review:{kind:'corrected',text:'旧纠正'}};
+	const {click,row,document,actions}=await compared({
+		relations:()=>[current],analyze:vi.fn(async()=>[fact]),
+		reviewFact:async()=>{current={...same,stale:true};},
+	},'试验模型');
+	expect(row(1).textContent).toContain('旧纠正');
+	await click('发送并分析');
+	await click(label,document.querySelector('[aria-label="模型摘录 1"]')!);
+	expect(row(1).textContent).toContain('原判断已失效');
+	expect(row(1).textContent).not.toContain('旧纠正');
+	expect(row(1).textContent).not.toContain('追加到整组判断');
+	expect(row(1).textContent).toContain(same.left.quote);
+	expect(actions.analyze).toHaveBeenCalledOnce();
+});
+
+it('关系复核 - 保存失败再重试时撤权 - 不显示成功且迟到结果不恢复原文',async()=>{
+	let finish!:()=>void;
+	const reviewRelation=vi.fn<KnowledgeActions['reviewRelation']>()
+		.mockRejectedValueOnce(new Error('内部错误'))
+		.mockImplementationOnce(()=>new Promise<void>(resolve=>{finish=resolve;}));
+	const {click,button,input,row,document,invalidate,settle,actions}=await compared({reviewRelation});
+	await click('纠正',row(2));
+	await input(row(2).querySelector('textarea')!,'重试草稿');
+	await click('保存纠正',row(2));
+	expect(document.body.textContent).toContain('本次操作未完成');
+	expect(row(2).querySelector('textarea')?.value).toBe('重试草稿');
+	await click('保存纠正',row(2));
+	expect(button('保存纠正',row(2)).disabled).toBe(true);
+	invalidate();
+	await settle();
+	finish();
+	await settle();
+	expect(document.body.textContent).toContain('来源或权限发生变化');
+	expect(document.body.textContent).not.toContain(opposite.left.quote);
+	expect(document.querySelector('textarea')).toBeNull();
+	expect(actions.relations).toHaveBeenCalledOnce();
+});
 
 async function analyzed(overrides:Partial<KnowledgeActions>={}) {
 	const ui=fixture({
@@ -323,6 +497,9 @@ it('查找做法 - 第二段命中 - 按候选顺序预览每份材料的匹配�
 	await click('开始梳理');
 	await click('联系');
 	await click('抽样查找做法');
+	expect(document.querySelectorAll('.ratel-km-item')).toHaveLength(1);
+	expect(document.querySelector('.ratel-km-item')?.textContent).toContain('语义相近');
+	expect(document.querySelector('.ratel-km-item')?.textContent).toContain('做法可能相近');
 	await click('对照原文');
 	expect(actions.compare).toHaveBeenCalledWith([a,b],[76,0]);
 	expect(document.body.textContent).toContain('第二段实际做法');

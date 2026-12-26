@@ -4,10 +4,82 @@
  * @module tests/core/knowledge-storage
  */
 import { it,expect } from 'vitest';
-import { mkdtemp,readdir,rm,writeFile } from 'node:fs/promises';
+import { mkdir,mkdtemp,readdir,rm,writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { KnowledgeDecisions, KnowledgePolicy } from '../../src/adapters/knowledge-storage';
+it('快速重开 - 上次撤权清理还在排队 - 新面板等清理完成再读写，不恢复旧数据',async()=>{
+	const root=await mkdtemp(join(tmpdir(),'ratel-reopen-'));
+	try {
+		const old=new KnowledgeDecisions(root);
+		const removed='a'.repeat(64), kept='b'.repeat(64);
+		await old.write(removed,'待撤回',['a.md']);
+		const prune=old.prune(['b.md']);
+		const next=new KnowledgeDecisions(root);
+		const [record]=await Promise.all([next.read(removed),next.write(kept,'新判断',['b.md']),prune]);
+		expect(record).toBe('');
+		expect(await next.readMany([removed,kept])).toEqual(new Map([[kept,'新判断']]));
+	} finally {await rm(root,{recursive:true,force:true});}
+});
+
+it('快速重开 - 旧面板正在替换撤权记录时清空 - 旧清理不能恢复已删除的决定',async()=>{
+	const root=await mkdtemp(join(tmpdir(),'ratel-reopen-clear-'));
+	try {
+		const next=new KnowledgeDecisions(root);
+		let cleared:Promise<void> | undefined;
+		class Reopening extends KnowledgePolicy {
+			override async unchanged():Promise<boolean> {
+				if ((await readdir(root)).some(name=>name.endsWith('.tmp'))) cleared=next.clear();
+				return super.unchanged();
+			}
+		}
+		const policy=new Reopening(root);
+		await policy.refresh();
+		await next.write('a'.repeat(64),'待清空',['a.md']);
+		await next.write('b'.repeat(64),'待撤权',['b.md']);
+		await new KnowledgeDecisions(root,policy).prune(['a.md']);
+		expect(cleared).toBeDefined();
+		await cleared;
+		expect(await readdir(root)).toEqual([]);
+	} finally {await rm(root,{recursive:true,force:true});}
+});
+
+it('规则暂时无法读取 - 立即隐藏来源但不把读取失败当成撤权删除判断',async()=>{
+	const root=await mkdtemp(join(tmpdir(),'ratel-rule-read-'));
+	try {
+		const policy=new KnowledgePolicy(root);
+		await policy.refresh();
+		const store=new KnowledgeDecisions(root,policy);
+		const key='a'.repeat(64);
+		await store.write(key,'只负责复核',['a.md']);
+		await mkdir(join(root,'.ratelignore'));
+		expect(await policy.refresh()).toBe(false);
+		expect(policy.allows('a.md')).toBe(false);
+		await store.prune([]);
+		expect(await new KnowledgeDecisions(root).read(key)).toBe('只负责复核');
+	} finally {await rm(root,{recursive:true,force:true});}
+});
+it('关系版本 - 同次保存事实纠正并撤回重叠依据 - 隔离不重叠的段落和旧版本',async()=>{
+	const root=await mkdtemp(join(tmpdir(),'ratel-relation-store-'));
+	try {
+		const store=new KnowledgeDecisions(root);
+		const key='a'.repeat(64),lineage='b'.repeat(64);
+		const quote={source:'c'.repeat(64),start:2,end:14};
+		const second={source:'d'.repeat(64),start:0,end:25};
+		const request={key,lineage};
+		await store.write(key,'已核对',['a.md','b.md'],()=>true,{relation:{lineage,spans:[quote,second]}});
+		const changed={key:'e'.repeat(64),lineage};
+		expect((await store.readRelations([changed])).get(changed.key)).toBeNull();
+		const revise=(start:number)=>store.write('f'.repeat(64),'我的更正',['a.md'],()=>true,
+			{changed:{...quote,start,end:start+5}});
+		await revise(14);
+		expect((await store.readRelations([request])).get(key)).toBe('已核对');
+		await revise(13);
+		expect((await new KnowledgeDecisions(root).readRelations([request])).get(key)).toBeNull();
+		await store.prune(['a.md']);
+		expect((await store.readRelations([request])).has(key)).toBe(false);
+	} finally {await rm(root,{recursive:true,force:true});}
+});
 it('决定写盘 - 临时文件完成后才撤权 - 不替换正式文件并清掉临时文字',async()=>{
 	const root=await mkdtemp(join(tmpdir(),'ratel-review-rename-'));
 	try {

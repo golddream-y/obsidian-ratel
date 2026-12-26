@@ -6,7 +6,9 @@
 import { KnowledgeSession, type MiningHost, type MiningScope, type Overview } from '../../core/knowledge-session';
 import { practiceLinks, type MiningLink } from '../../core/knowledge-mining';
 import { analyzeEvidence, requestSize, type Excerpt } from '../../core/knowledge-evidence';
-import { encodeReview, restoreReview, reviewKeys, type FactReview, type ReviewedFact, type ReviewKeys } from '../../core/knowledge-review';
+import { decodeReview, encodeReview, restoreReview, reviewKeys, type FactReview, type ReviewedFact, type ReviewKeys } from '../../core/knowledge-review';
+import { practicePairs } from '../../core/knowledge-practice';
+import { factRange, RelationBook, type DecisionEffect, type ReadRelations, type ReviewedRelation } from '../../core/knowledge-relations';
 import type { LLMClient } from '../../ports/llm';
 import { sha256 } from '../../utils/hash';
 import type { Comparison, KnowledgeActions } from './actions';
@@ -21,9 +23,9 @@ interface Services {
 	save(markdown:string):Promise<void>;
 	insert?:(markdown:string)=>void;
 	decisions:{
-		read(key:string):Promise<string>;
 		readMany(keys:string[]):Promise<Map<string,string>>;
-		write(key:string,value:string,paths:string[],active:()=>boolean):Promise<void>;
+		readRelations:ReadRelations;
+		write(key:string,value:string,paths:string[],active:()=>boolean,effect?:DecisionEffect):Promise<void>;
 		clear():Promise<void>;
 	};
 }
@@ -35,8 +37,9 @@ export class KnowledgeController implements KnowledgeActions {
 	private session?:KnowledgeSession;
 	private overview?:Overview;
 	private selection?: {
-		parts:Excerpt[]; key:string; scope:string; model:string; route?:string; offsets?:number[];
+		parts:Excerpt[]; scope:string; model:string; route?:string; offsets?:number[];
 		factKeys?:Map<ReviewedFact,ReviewKeys>;
+		book:RelationBook;
 	};
 	private seq=0;
 	private changed?:()=>void;
@@ -120,13 +123,42 @@ export class KnowledgeController implements KnowledgeActions {
 		const key=await sha256(JSON.stringify(parts.map(p=>[p.path,p.offset,p.text]).sort()));
 		const versions=parts.map(p=>[p.path,session.sourceVersion(p.path)]).sort();
 		const scope=await sha256(JSON.stringify([key,versions]));
-		const decision=await this.services.decisions.read(key);
+		// 片段外的正文变化也可能推翻整组判断。旧格式没有全文版本，不能自动回填。
+		const stored=await this.services.decisions.readMany([scope,key]);
+		const book=await RelationBook.load(practicePairs(parts),parts,scope,path=>session.sourceVersion(path),
+			requests=>this.services.decisions.readRelations(requests));
 		await session.verify();
 		await this.checked(seq);
 		const target=this.services.model();
 		const model=target?.label??'';
-		this.selection={parts,key,scope,model,route:target?.route,offsets};
-		return {excerpts:parts,decision,model,estimated:requestSize(parts)};
+		this.selection={parts,scope,model,route:target?.route,offsets,book};
+		return {excerpts:parts,decision:stored.get(scope)??'',legacyDecision:stored.get(key),model,estimated:requestSize(parts)};
+	}
+
+	/** 只取当前已核验的两处原句，未选中材料或已关闭时不保留旧结果。 */
+	relations():ReviewedRelation[] {
+		const {selection,session}=this;
+		if (!selection || !session) return [];
+		try {
+			for (const part of selection.parts) session.sourceVersion(part.path);
+			return selection.book.list();
+		} catch {return [];}
+	}
+
+	/** 用户对关系的判断独立于单项事实，不触发模型调用、原文写入或整组草稿变更。 */
+	async reviewRelation(row:ReviewedRelation,review:FactReview | null):Promise<void> {
+		const {session,current}=await this.revalidate();
+		const {book,scope,parts}=current;
+		const binding=book.get(row)??expired();
+		const value=encodeReview(review,scope);
+		const active=()=>this.selection===current && book.get(row)===binding &&
+			parts.every(part=>!!session.sourceVersion(part.path));
+		if (!active()) expired();
+		await this.services.decisions.write(binding.key,value,parts.map(p=>p.path),active,{
+			relation:{lineage:binding.lineage,spans:binding.spans,rejected:review?.kind==='rejected'},
+		});
+		if (!active()) expired();
+		book.replace(row,decodeReview(value,scope));
 	}
 
 	private async revalidate() {
@@ -187,14 +219,17 @@ export class KnowledgeController implements KnowledgeActions {
 		const {session,current}=await this.revalidate();
 		const keys=current.factKeys?.get(fact)??expired();
 		const value=encodeReview(review,current.scope);
+		const part=current.parts[fact.source-1]!;
+		const changed=review?.kind==='confirmed' ? undefined : await factRange(fact,part,session.sourceVersion(part.path));
 		const key=review===null ? keys.selected??expired() : review.kind==='corrected' ? keys.correction : keys.fact;
 		const dependencies=key===keys.correction ? current.parts : [current.parts[fact.source-1]!];
 		// 写入可能因其他操作排队。不能仅依赖宿主异步派发的撤权通知。
 		const active=()=>!this.analyzing && this.selection===current && current.factKeys?.get(fact)===keys
 			&& current.parts.every(part=>!!session.sourceVersion(part.path));
 		if (!active()) expired();
-		await this.services.decisions.write(key,value,dependencies.map(part=>part.path),active);
+		await this.services.decisions.write(key,value,dependencies.map(part=>part.path),active,changed ? {changed} : undefined);
 		if (!active()) expired();
+		if (changed) current.book.invalidate(changed);
 		if (!review && key===keys.correction && keys.underlying) {
 			const remaining=keys.underlying;
 			keys.selected=keys.fact;
@@ -216,7 +251,7 @@ export class KnowledgeController implements KnowledgeActions {
 	async remember(decision:string):Promise<void> {
 		const {session,current}=await this.revalidate();
 		const active=()=>this.selection===current && current.parts.every(part=>!!session.sourceVersion(part.path));
-		await this.services.decisions.write(current.key,decision.trim(),current.parts.map(p=>p.path),active);
+		await this.services.decisions.write(current.scope,decision.trim(),current.parts.map(p=>p.path),active);
 		if (!active()) expired();
 	}
 	/** 取消当前任务后删除可重建的本地代表。 */
@@ -225,7 +260,13 @@ export class KnowledgeController implements KnowledgeActions {
 		await this.services.clearCache?.();
 	}
 	/** 即使证据已撤权，也能清理本地决定。 */
-	async forget():Promise<void> {await this.services.decisions.clear();}
+	async forget():Promise<void> {
+		await this.services.decisions.clear();
+		if (this.selection) {
+			this.selection.factKeys=undefined;
+			this.selection.book.reset();
+		}
+	}
 	/** 保存前再验版本，宿主只能创建新笔记。 */
 	async save(markdown:string):Promise<void> {
 		await this.revalidate();

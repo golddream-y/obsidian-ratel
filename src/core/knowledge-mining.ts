@@ -279,33 +279,4 @@ export class KnowledgeEngine {
 	}
 }
 
-const patterns = [
-	/检查|核验|校验|审核|验证|评审|核对|verify|review|check/i,
-	/备份|快照|backup|snapshot/i,
-	/试点|试行|灰度|小范围|pilot|canary/i,
-];
-
-/** 按动作和时间顺序生成跨领域候选。是否真的一致须回到原文核对。 */
-export function practiceLinks(snippets: {path:string;text:string;start?:number;offset?:number}[]): MiningLink[] {
-	const matches: MiningLink[]=[];
-	const seen=new Set<string>();
-	const buckets=patterns.map(()=>new Map<string,{before:boolean;offset:number}>());
-	for (const {path,text,start,offset} of snippets) {
-		for (const sentence of text.split(/[。！？\n]/)) {
-			const before=/排期前|之前|提前|先.{1,50}再|before|prior to/i.test(sentence);
-			const after=/排期后|之后|事后|after/i.test(sentence);
-			if (before===after) continue;
-			const group=buckets[patterns.findIndex(re=>re.test(sentence))];
-			if (!group) continue;
-			for (const [a,order] of group) {
-				const id=[a,path].sort().join('\0');
-				if (a===path || seen.has(id)) continue;
-				matches.push({a,b:path,offsets:[order.offset,start??offset??0],kind:order.before===before?'practice':'contrast'});
-				seen.add(id);
-				if (matches.length>=192) return matches;
-			}
-			if (group.size<PAGE_WINDOW) group.set(path,{before,offset:start??offset??0});
-		}
-	}
-	return matches;
-}
+export { practiceLinks } from './knowledge-practice';

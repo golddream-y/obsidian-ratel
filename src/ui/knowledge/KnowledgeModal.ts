@@ -52,9 +52,9 @@ export class KnowledgeModal extends Modal {
 			host:()=>this.host(),
 			check:()=>this.check(),
 			decisions:{
-				read:key=>this.decisions.read(key).catch(()=>{this.warnDecisions();return '';}),
 				readMany:keys=>this.decisions.readMany(keys).catch(()=>{this.warnDecisions();return new Map<string,string>();}),
-				write:(key,text,paths,active)=>this.decisions.write(key,text,paths,active),
+				readRelations:ids=>this.decisions.readRelations(ids).catch(()=>{this.warnDecisions();return new Map<string,string|null>();}),
+				write:(key,text,paths,active,effect)=>this.decisions.write(key,text,paths,active,effect),
 				clear:()=>this.decisions.clear(),
 			},
 			clearCache:()=>{this.worker.dispose();return this.cache.clear();},

@@ -200,7 +200,9 @@ export class KnowledgeSession {
 		const signal=this.signal;
 		const result: Excerpt[]=[];
 		const unique=new Set(paths);
-		const limit=perSource===1 ? Math.min(600, Math.floor(960/unique.size)) : 600;
+		// 抽样命中后按两篇对照打开，避免推荐落在可见原文以外的句子。
+		const compared=perSource===1 ? unique.size : 2;
+		const limit=Math.min(600,Math.floor(960/compared));
 		for (const path of unique) {
 			this.guard(signal);
 			this.check(path);
