@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "ratel-vault",
+  "pluginVersion": "1.7.0",
+  "sourceCommit": "7674dfa6227af12523151b77c2004659aa05e649",
+  "skill": "decision-check",
+  "notes": {
+    "项目/周报.md": "周三，备用链路检查未通过，团队把上线时间改到周五。",
+    "项目/评审纪要.md": "周四，同意周五上线。排期调整原因待核实。"
+  },
+  "steps": [
+    {
+      "name": "search_vault",
+      "arguments": {
+        "query": "为什么延后上线",
+        "topK": 5
+      },
+      "matches": [
+        {
+          "index": 1,
+          "path": "项目/周报.md"
+        },
+        {
+          "index": 2,
+          "path": "项目/评审纪要.md"
+        }
+      ]
+    },
+    {
+      "name": "read_note",
+      "arguments": {
+        "path": "项目/周报.md"
+      }
+    },
+    {
+      "name": "read_note",
+      "arguments": {
+        "path": "项目/评审纪要.md"
+      }
+    }
+  ],
+  "expectedAnswer": "两份记录都指向周五上线[1][2]。周报将延期归因于备用链路检查未通过[1]。次日评审纪要仍将原因列为待核实[2]，正式原因尚不能确定。",
+  "variants": [
+    {
+      "when": "empty",
+      "expect": "仅说明此次没有命中。"
+    },
+    {
+      "when": "INDEX_NOT_READY",
+      "expect": "说明索引尚未就绪。"
+    },
+    {
+      "when": "INDEX_UNVERIFIED",
+      "expect": "说明无法确认索引状态。"
+    },
+    {
+      "when": "denied",
+      "expect": "停止读取，说明未核实的范围。"
+    }
+  ]
+}

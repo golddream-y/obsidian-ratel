@@ -1,0 +1,63 @@
+name: Ratel website
+
+on:
+  pull_request:
+    paths:
+      - 'site/**'
+      - 'docs/skill-index.json'
+      - '.github/workflows/site.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'site/**'
+      - 'docs/skill-index.json'
+      - '.github/workflows/site.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: npm ci --prefix site --ignore-scripts --no-fund --no-audit
+      - run: npm --prefix site run check
+      - name: Test the project subpath
+        run: |
+          node site/preview.mjs &
+          preview=$!
+          trap 'kill "$preview"' EXIT
+          curl --fail --retry 5 --retry-connrefused --silent http://127.0.0.1:4173/obsidian-ratel/ -o /dev/null
+          node site/smoke.mjs
+      - uses: actions/upload-pages-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          path: site/dist
+          retention-days: 7
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.RATEL_PAGES_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: ratel-pages
+      cancel-in-progress: false
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - id: publish
+        uses: actions/deploy-pages@v4

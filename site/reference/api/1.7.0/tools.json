@@ -1,0 +1,122 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "ratel-vault",
+  "pluginVersion": "1.7.0",
+  "sourceCommit": "7674dfa6227af12523151b77c2004659aa05e649",
+  "scope": "查证项目决定所需的只读工具。未收录的工具尚未提供开发参考。",
+  "tools": [
+    {
+      "schemaVersion": 1,
+      "pluginId": "ratel-vault",
+      "pluginVersion": "1.7.0",
+      "sourceCommit": "7674dfa6227af12523151b77c2004659aa05e649",
+      "name": "search_vault",
+      "description": "在知识库中搜索与查询相关的笔记。使用多查询语义检索与可选重排,返回带 index 编号的结果;精确字面或正则用 grep;用 read_note 读取全文。回答时用返回的 index 写成 [n] 引用。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "description": "检索语句,例如「项目技术栈」"
+          },
+          "topK": {
+            "type": "number",
+            "default": 5,
+            "description": "返回条数上限,默认 5"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "readOnly": true,
+      "preconditions": [
+        "当前会话提供 search_vault，用户允许搜索笔记库。",
+        "索引已就绪，检索结果通过可见性检查。"
+      ],
+      "sideEffects": "不修改笔记。查询改写、嵌入和重排可能使用已配置的远端服务。",
+      "result": {
+        "type": "array",
+        "fields": {
+          "index": "从 1 开始的引用编号，只能引用最后一次搜索的编号。",
+          "metadata.path": "可能缺失。确认范围后用作 read_note 的 path。",
+          "metadata.tags": "原笔记标签列表，可能为空。",
+          "metadata.backlinkCount": "反向链接数量。"
+        },
+        "empty": "本次搜索没有命中可见结果。"
+      },
+      "failures": [
+        {
+          "code": "INDEX_NOT_READY",
+          "meaning": "索引尚未就绪。"
+        },
+        {
+          "code": "INDEX_UNVERIFIED",
+          "meaning": "无法确认索引记录是否可信。"
+        },
+        {
+          "code": null,
+          "meaning": "缺少 query、query 为空字符串或类型不正确时抛出参数错误。"
+        }
+      ],
+      "example": {
+        "query": "为什么延后上线",
+        "topK": 5
+      },
+      "source": "src/tools/search-vault.ts",
+      "verification": "https://golddream-y.github.io/obsidian-ratel/api/1.7.0/verification.json"
+    },
+    {
+      "schemaVersion": 1,
+      "pluginId": "ratel-vault",
+      "pluginVersion": "1.7.0",
+      "sourceCommit": "7674dfa6227af12523151b77c2004659aa05e649",
+      "name": "read_note",
+      "description": "读取 vault 内指定笔记的全文、元数据与反向链接。",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "笔记路径,例如 notes/LangChain.md"
+          }
+        },
+        "required": [
+          "path"
+        ]
+      },
+      "readOnly": true,
+      "preconditions": [
+        "当前会话提供 read_note，目标笔记在用户许可以及本次任务范围内。",
+        "使用实际的库内路径，包含 .md 扩展名。"
+      ],
+      "sideEffects": "不修改笔记。使用远端对话模型时，发送给模型的上下文可能包含笔记正文。",
+      "result": {
+        "type": "object",
+        "fields": {
+          "path": "读取的笔记路径。",
+          "content": "笔记正文。在模型上下文中可能因长度受限而截断。"
+        },
+        "optionalFields": {
+          "metadata": "笔记元数据，取决于缓存。",
+          "backlinks": "存在反向链接时返回来源路径列表。"
+        }
+      },
+      "failures": [
+        {
+          "code": null,
+          "meaning": "path 缺失、类型错误或为空字符串时抛出参数错误。"
+        },
+        {
+          "code": null,
+          "meaning": "读取失败时传递底层错误。授权被拒或笔记不可用时停止读取，不推测原文。"
+        }
+      ],
+      "example": {
+        "path": "项目/周报.md"
+      },
+      "source": "src/tools/read-note.ts",
+      "verification": "https://golddream-y.github.io/obsidian-ratel/api/1.7.0/verification.json"
+    }
+  ]
+}

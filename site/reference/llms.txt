@@ -1,0 +1,18 @@
+# Ratel for Obsidian
+
+> 为 Obsidian 桌面插件 Ratel 编写 Skill。选择与目标插件一致的版本，直接阅读对应的 Markdown 指南。本站提供静态开发资料，无法访问或操作用户的笔记。
+
+## 开发指南
+
+- [版本目录](https://golddream-y.github.io/obsidian-ratel/api/manifest.json)
+- [Ratel 1.7.0 技能开发指南](https://golddream-y.github.io/obsidian-ratel/api/1.7.0/authoring.md)
+- [1.7.0 版本清单](https://golddream-y.github.io/obsidian-ratel/api/1.7.0/manifest.json)
+- [1.7.0 只读工具参考](https://golddream-y.github.io/obsidian-ratel/api/1.7.0/tools.json)
+- [1.7.0 查证项目决定](https://golddream-y.github.io/obsidian-ratel/api/1.7.0/examples/search-and-read.json)
+- [1.7.0 验证范围](https://golddream-y.github.io/obsidian-ratel/api/1.7.0/verification.json)
+
+## 用户资料
+
+- [使用指南](https://golddream-y.github.io/obsidian-ratel/user-guide.html)
+- [User guide](https://golddream-y.github.io/obsidian-ratel/user-guide.en.html)
+- [技能商店清单](https://golddream-y.github.io/obsidian-ratel/skill-index.json)

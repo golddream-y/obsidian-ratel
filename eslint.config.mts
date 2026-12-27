@@ -1,7 +1,7 @@
 import js from '@eslint/js';
 import tseslint from 'typescript-eslint';
 import obsidianmd from 'eslint-plugin-obsidianmd';
-import { node } from 'globals';
+import { browser, node } from 'globals';
 import svelteParser from 'svelte-eslint-parser';
 import sveltePlugin from 'eslint-plugin-svelte';
 
@@ -14,6 +14,7 @@ export default tseslint.config(
 		// eslint.config.mts / vitest*.config.ts 不在 tsconfig include 内,跳过。
 		ignores: [
 			'dist/**',
+			'site/dist/**',
 			// 关键路径:vendor 是逐行移植的第三方产物(仅两处 Node 判定补丁),
 			// 不为它改写风格,避免与上游对照失效。
 			'src/vendor/**',
@@ -33,7 +34,15 @@ export default tseslint.config(
 	// 这样迁移过程本地 npm run lint 就能复现 checker 错误,无需上传 GitHub release 验证。
 	// 注意:obsidianmd.configs.recommended 内部已对 .ts 启用 tseslint recommendedTypeChecked,
 	// 要求 parserOptions.project,tsconfig.json 已 include src + tests,可满足 typed linting。
-	...obsidianmd.configs.recommended,
+	// 官网是浏览器与 Node 工程，保留通用 JS 规则，插件规则只用于插件。
+	...obsidianmd.configs.recommended.map(config => ({
+		...config,
+		ignores: [...(config.ignores ?? []), 'site/**'],
+	})),
+	{
+		files: ['site/**/*.js'],
+		languageOptions: { globals: browser },
+	},
 	{
 		rules: {
 			// 关键路径:关闭 eslint 核心 no-unused-vars,改由 @typescript-eslint 管 —
