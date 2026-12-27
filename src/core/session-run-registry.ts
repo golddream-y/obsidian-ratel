@@ -4,6 +4,9 @@
  * @module core/session-run-registry
  */
 
+import type { KnowledgeCitation } from './knowledge-launch';
+import type { SessionIndexEntry } from '../ports/persistence';
+
 /** 会话 run 状态；idle = 该会话尚无 run。status 只描述存活 run 的推进位，done/failed/stopped 为终态。 */
 export type SessionRunStatus = 'idle' | 'running' | 'waiting' | 'done' | 'failed' | 'stopped';
 
@@ -11,6 +14,8 @@ export interface QueuedMessage {
 	id: string;
 	text: string;
 	enqueuedAt: number;
+	citations?: KnowledgeCitation[];
+	needsReview?: boolean;
 	attachments?: { fileName: string; mimeType: string; base64: string }[];
 }
 
@@ -59,6 +64,26 @@ export class SessionRunRegistry {
 	/** 内部非创建查找：只读探测路径用，不 auto-create。 */
 	private find(sessionId: string): SessionRunState | undefined {
 		return this.runs.get(sessionId);
+	}
+
+	/** 首条消息还在排队、待核对或刚晋升时，提供不含草稿和附件的临时索引项。 */
+	pendingSession(id: string): SessionIndexEntry | undefined {
+		const state = this.find(id);
+		if (!state || (!state.queue.length && state.status !== 'running')) return;
+		const { updatedAt } = state;
+		return { id, title: '', createdAt: state.queue[0]?.enqueuedAt ?? updatedAt, updatedAt };
+	}
+
+	/** 菜单和调度共用同一份会话范围。已落盘的标题和排序优先，不修改存储返回值。 */
+	withPendingSessions(saved: readonly SessionIndexEntry[]): SessionIndexEntry[] {
+		const entries = [...saved];
+		const known = new Set(saved.map(entry => entry.id));
+		for (const id of this.runs.keys()) {
+			if (known.has(id)) continue;
+			const pending = this.pendingSession(id);
+			if (pending) entries.push(pending);
+		}
+		return entries;
 	}
 
 	/** 取会话状态，不存在则创建 idle 占位；返回内部可变引用，后续 Task 的排空复位会直接写它，UI 层只读消费不得直接 push queue。 */
@@ -154,13 +179,35 @@ export class SessionRunRegistry {
 	}
 
 	/** 排队一条消息。 */
-	enqueue(sessionId: string, text: string, attachments?: QueuedMessage['attachments']): QueuedMessage {
+	enqueue(sessionId: string, text: string, attachments?: QueuedMessage['attachments'], citations?: KnowledgeCitation[]): QueuedMessage {
 		const s = this.get(sessionId);
 		this.queueSeq += 1;
-		const item: QueuedMessage = { id: `q${this.queueSeq}`, text, enqueuedAt: Date.now(), attachments };
+		const item: QueuedMessage = { id: `q${this.queueSeq}`, text, enqueuedAt: Date.now(), attachments, ...(citations?.length ? {citations} : {}) };
 		s.queue.push(item);
 		s.updatedAt = Date.now();
 		return item;
+	}
+
+	/** 不把部分撤权后的残稿自动发送。失效票据不能修改后续队首。 */
+	holdForReview(sessionId: string, id: string, retained: KnowledgeCitation[]): boolean {
+		const item=this.peekQueue(sessionId);
+		if (!item || item.id!==id || item.needsReview) return false;
+		item.citations=retained.length ? retained : undefined;
+		item.needsReview=true;
+		if (this.get(sessionId).status==='waiting') this.finishRun(sessionId,'failed');
+		return true;
+	}
+
+	/** 首次请求前才发现授权失效。原条已被认领，退到队首待核对，不占用新的输入框。 */
+	restoreForReview(
+		sessionId: string, text: string, attachments: QueuedMessage['attachments'], retained: KnowledgeCitation[],
+	): void {
+		const state = this.get(sessionId);
+		state.updatedAt = Date.now();
+		state.queue.unshift({
+			id: `q${++this.queueSeq}`, text, attachments, enqueuedAt: state.updatedAt, needsReview: true,
+			...(retained.length ? { citations: retained } : {}),
+		});
 	}
 
 	/** 取出队首消息（FIFO），空则返回 undefined。 */

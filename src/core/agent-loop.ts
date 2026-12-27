@@ -46,6 +46,44 @@ const DEFAULT_MAX_STEPS = 50;
  */
 const TRUNCATION_NOTICE = '\n\n---\n⚠️ **回复因长度限制被截断。** 可以发送「继续」让模型接着输出。';
 
+/** 仅由主会话宿主登记。回调每次复查来源和启停，只返回可写入聊天记录的本地状态。 */
+export interface LocalSkillHandoff {
+	skillName: string;
+	matches?(): Promise<boolean>;
+	onHandoff(sessionId: string, signal?: AbortSignal): Promise<string>;
+	skipped: string;
+	failed: string;
+}
+
+/** 保留激活权限与前置钩子，但不加载技能正文，也不把模型参数交给本地入口。 */
+async function requestLocalHandoff(
+	handoff: LocalSkillHandoff,
+	call: ToolCall,
+	sessionId: string,
+	hooks: HookRegistry,
+	check?: (call: ToolCall) => Promise<void>,
+	signal?: AbortSignal,
+): Promise<string> {
+	try {
+		await check?.(call);
+		if (!signal?.aborted && !(await hooks.run('pre-tool-use', call)).allowed) {
+			return `Error: ${tNow('notice.toolRejected')}`;
+		}
+	} catch {
+		return `Error: ${tNow('notice.toolRejected')}`;
+	}
+	if (signal?.aborted) return `Error: ${handoff.skipped}`;
+	try {
+		const status = await withToolDeadline(
+			handoff.onHandoff(sessionId, signal), TOOL_DEADLINE_MS, signal, handoff.failed,
+		);
+		if (typeof status === 'string' && status.trim()) return status;
+	} catch {
+		// 关键路径:安装目录或文件校验错误可能含私有路径，不能进入下一次请求的历史。
+	}
+	return `Error: ${handoff.failed}`;
+}
+
 /**
  * 出站副本里把最后一条 user 换成引导文 — transcript 仍是用户原文。
  *
@@ -96,6 +134,7 @@ export function overlayLastUserContent(
  * @param skillActivator - 可选的 Skill 激活器,用于 activate_skill / deactivate_skill 执行后重组 system prompt 的 skills 段
  * @param skipAddUserMessage - 为 true 时不追加 user 消息(压缩重试时 transcript 已含该句)
  * @param attachmentStore - 可选附件存储(S-VISION v1.3),出站前把消息里的附件引用解析回 base64;未注入时原样直通
+ * @param handoff - 可选的主会话本地技能交接，命中后整批停止派发
  * @returns AgentEvent 异步可迭代流
  * @throws 不会向上抛错 — 内部错误一律转 `error` 事件
  * @example
@@ -120,6 +159,7 @@ export async function* agentLoop(
 	attachmentStore?: {
 		load(sessionId: string, id: string): Promise<{ mimeType: string; base64: string } | null>;
 	},
+	handoff?: LocalSkillHandoff,
 ): AsyncIterable<AgentEvent> {
 	// 关键路径:maxSteps 可配置(见 ADR-004),未传时降级默认值 50。
 	const effectiveMaxSteps = maxSteps ?? DEFAULT_MAX_STEPS;
@@ -129,6 +169,7 @@ export async function* agentLoop(
 	let stepPromptTokensSum: number | undefined;
 	let stepCompletionTokensSum: number | undefined;
 	let completed = false;
+	let localHandoff = false;
 	// 加载或初始化 session,然后把用户消息压入上下文。
 	await ctx.load(req.sessionId);
 	// 关键路径(S-CHAT-TIME):load 后、addUser 前刷新 env — 间隔行基于上一轮 user,不含本轮
@@ -138,7 +179,12 @@ export async function* agentLoop(
 		// 关键路径(S-SR-LAYERING):传当前提问做相关性排序,与 main.ask() 注入路径行为一致。
 		ctx.setSkillsContext(skillActivator.composeDiscovery(ctx.getOverrides(), req.message), '');
 	}
-	if (!skipAddUserMessage) {
+	// 校验需要等待附件加载。首次派发前只构造临时消息，避免下一轮从历史读出被拦下的正文和附件。
+	let pendingUser: ChatMessage | undefined = req.resolveReferences && !skipAddUserMessage
+		? { role: 'user', content: req.message, attachments: req.attachments }
+		: undefined;
+	let pendingSave: Promise<void> | undefined;
+	if (!skipAddUserMessage && !pendingUser) {
 		ctx.addUserMessage(req.message, req.attachments);
 		// 关键路径:渲染进程可能在本轮工具执行中被杀掉。用户句先落盘,新会话才不会整场消失。
 		await ctx.save();
@@ -149,7 +195,7 @@ export async function* agentLoop(
 	// 不向上抛错以遵守 agentLoop 的 @throws 契约(message.end 与 save 仍由 finally 保证)。
 	// 关键路径:已 abort 时跳过分类器 — 分类本身会打 LLM,点停止后不应再发请求。
 	let intent: Intent = 'direct';
-	if (intentClassifier && !signal?.aborted) {
+	if (intentClassifier && !signal?.aborted && !req.resolveReferences) {
 		try {
 			intent = await intentClassifier(req.message);
 		} catch {
@@ -202,7 +248,7 @@ export async function* agentLoop(
 				onBreadcrumb?.('llm.request', step);
 				let sawFirstDelta = false;
 				let chatMessages = overlayLastUserContent(
-					await ctx.toMessagesResolved(attachmentStore, intent),
+					await ctx.toMessagesResolved(attachmentStore, intent, pendingUser),
 					req.modelMessage,
 				);
 				if (appendCarrySystemOnNextChat) {
@@ -220,6 +266,23 @@ export async function* agentLoop(
 				// 意图分类那次小 LLM 调用不发此事件 — 它语义上属于「本地准备」。
 				yield { type: 'message.request', payload: { step } };
 				lastUsage = undefined;
+				// 引用不能跟随记忆、意图分类或附件保存提前外发。多步调用逐次复查。
+				if (req.resolveReferences) {
+					const references = await req.resolveReferences().catch(() => undefined);
+					if (!references || signal?.aborted) {
+						localHandoff = true;
+						yield { type: 'error', payload: { code: signal?.aborted ? 'CANCELLED' : 'LLM_ERROR', message: tNow('knowledge.expired') } };
+						loopExitedViaBreak = true;
+						break;
+					}
+					chatMessages = overlayLastUserContent(chatMessages, req.message + '\n\n' + references);
+					if (pendingUser) {
+						ctx.addUserMessage(req.message, req.attachments);
+						pendingUser = undefined;
+						// 不在校验与请求之间等待磁盘。与最终保存串行，早期写入失败仍由 finally 再保存。
+						pendingSave = ctx.save().catch(() => devLogger.warn('agent', '引用消息首次保存失败，将在本轮结束时重试'));
+					}
+				}
 				const stream = llm.chat({
 					messages: chatMessages,
 					tools: tools.definitions(),
@@ -228,6 +291,10 @@ export async function* agentLoop(
 				});
 
 				for await (const delta of stream) {
+					if (pendingSave) {
+						await pendingSave;
+						pendingSave = undefined;
+					}
 					// 关键路径:流式输出期间也检查取消信号,及时停止。
 					if (signal?.aborted) {
 						streamAborted = true;
@@ -376,6 +443,35 @@ export async function* agentLoop(
 			// DeepSeek thinking 模式要求含 tool_calls 的 assistant 都带回 reasoning_content。
 			const turnReasoning = accumulatedReasoning || undefined;
 			sawTool = true;
+
+			// 关键路径:完整收齐工具后再判断，防止最先出现的读写已生效。仅承认解析成功的结构化激活。
+			const target = handoff ? toolCalls.findIndex(tc =>
+				tc.name === 'activate_skill' && tc.args.name === handoff.skillName &&
+				!getToolArgsIssue(tc.args, tc.argsIssue),
+			) : -1;
+			if (handoff && target >= 0 && (!handoff.matches || await handoff.matches())) {
+				localHandoff = true;
+				const status = await requestLocalHandoff(
+					handoff, toolCalls[target]!, req.sessionId, hooks, toolPermissionCheck, signal,
+				);
+				// 每批只交接一次。先配齐所有记录，避免消费者中途停止时留下没有结果的调用。
+				const records = toolCalls.map((tc, index) => {
+					const argsIssue = getToolArgsIssue(tc.args, tc.argsIssue);
+					const result = index === target && !signal?.aborted ? status : `Error: ${handoff.skipped}`;
+					ctx.addAssistantToolCall({ ...tc, argsIssue }, index === 0 ? accumulatedText : '', turnReasoning);
+					ctx.addToolResult(tc.id, result);
+					return { name: tc.name, args: tc.args, argsIssue, result };
+				});
+				for (const { name, args, argsIssue, result } of records) {
+					yield { type: 'tool.call', payload: { name, args, argsIssue } };
+					yield { type: 'tool.result', payload: { name, result, argsIssue } };
+				}
+				if (signal?.aborted) {
+					yield { type: 'error', payload: { code: 'CANCELLED', message: tNow('chat.error.stopped') } };
+				}
+				loopExitedViaBreak = true;
+				break;
+			}
 
 			// 关键路径:一轮内逐个执行工具调用(对 UI 展示为逐条 tool.call/tool.result),
 			// 每个工具独立过权限门控与钩子,单个失败不阻断其他工具。
@@ -553,12 +649,14 @@ export async function* agentLoop(
 		}
 	} finally {
 		// 关键路径:先落盘再 message.end,避免 UI 在 end 上立刻 get/upsert 标题时读到未保存快照并覆盖正文。
-		await ctx.save();
+		if (pendingSave) await pendingSave;
+		if (!pendingUser) await ctx.save();
 		yield {
 			type: 'message.end',
 			payload: {
 				tokens: ctx.tokenCount(),
 				completed,
+				...(localHandoff || pendingUser ? { localHandoff: true } : {}),
 				promptTokens: lastUsage?.promptTokens,
 				completionTokens: lastUsage?.completionTokens,
 				stepPromptTokens: stepPromptTokensSum,

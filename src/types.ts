@@ -42,6 +42,8 @@ export type AgentEvent =
 				tokens: number;
 				/** 末步正常给出回答，可继续执行轮后操作。 */
 				completed?: boolean;
+				/** 此轮已转交本地入口，跳过自动标题等后续模型请求。 */
+				localHandoff?: true;
 				promptTokens?: number;
 				completionTokens?: number;
 				/** F1:跨步累计 prompt tokens(向后兼容,优先于 promptTokens) */
@@ -227,6 +229,8 @@ export interface UserChatRequest {
 	 * 不入库;缺省时模型看到的就是 `message`。
 	 */
 	modelMessage?: string;
+	/** 每次实际派发前才读取允许出站的引用，不进入历史、意图分类或记忆检索。 */
+	resolveReferences?: () => Promise<string | undefined>;
 	/** 图片附件(S-VISION)— ChatView 从 pendingAttachments$ 取,随消息进 agent-loop */
 	attachments?: AttachmentRef[];
 	/**

@@ -587,7 +587,7 @@ export class ContextManager {
 	 * @param intent - 意图分类结果,默认 'direct'(向后兼容)
 	 * @returns 消息数组,首条为 system 角色
 	 */
-	toMessages(intent: Intent = 'direct'): ChatMessage[] {
+	toMessages(intent: Intent = 'direct', pendingUser?: ChatMessage): ChatMessage[] {
 		const overrides = this.deps.getOverrides();
 		const tools = this.deps.getTools();
 		const systemPrompt = composeAgentSystem(
@@ -595,7 +595,7 @@ export class ContextManager {
 			{ intent, tools, hostAccessEnabled: this.deps.isHostAccessEnabled?.() },
 			overrides,
 		);
-		const historyView = this.buildHistoryView();
+		const historyView = this.buildHistoryView(pendingUser);
 		const { head, tail } = this.splitHistoryView(historyView);
 
 		// 关键路径:记忆注入位置在 system prompt 之后、检索结果之前,
@@ -617,11 +617,12 @@ export class ContextManager {
 	/**
 	 * 投影 / 移出 / 裁剪后的历史视图（仍带 noteAgents 字段）。
 	 */
-	private buildHistoryView(): ChatMessage[] {
+	private buildHistoryView(pendingUser?: ChatMessage): ChatMessage[] {
 		const history = this.session?.messages ?? [];
 		const markers = this.session?.compactMarkers;
 		const { head, tail } = projectView(history, markers);
-		const prunedTail = this.pruneToolContents(tail);
+		// 引用草稿尚未通过最后一次授权校验，只参与本轮出站副本的裁剪。
+		const prunedTail = this.pruneToolContents(pendingUser ? [...tail, pendingUser] : tail);
 		const trimmedTail = this.trimHistory(prunedTail);
 		return [...head, ...trimmedTail];
 	}
@@ -660,8 +661,9 @@ export class ContextManager {
 	async toMessagesResolved(
 		store: { load(sessionId: string, id: string): Promise<StoredAttachment | null> } | undefined,
 		intent: Intent = 'direct',
+		pendingUser?: ChatMessage,
 	): Promise<ChatMessage[]> {
-		const msgs = this.toMessages(intent);
+		const msgs = this.toMessages(intent, pendingUser);
 		if (!store) return msgs;
 		return Promise.all(
 			msgs.map(async (m) => {

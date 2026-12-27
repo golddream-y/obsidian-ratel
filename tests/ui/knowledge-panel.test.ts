@@ -506,7 +506,7 @@ it('查找做法 - 第二段命中 - 按候选顺序预览每份材料的匹配�
 	await click('对照原文');
 	expect(actions.compare).toHaveBeenCalledWith([a,b],[76,0]);
 	expect(document.body.textContent).toContain('第二段实际做法');
-	expect(document.body.textContent).toContain('仅发送上方选中的 2 段原文');
+	expect(document.body.textContent).toContain('将以上 2 段原文、对照问题和分析指令');
 	expect(actions.analyze).not.toHaveBeenCalled();
 });
 
@@ -789,4 +789,57 @@ it('纠正类比 - 没有方向 - 不提供反转选项',async()=>{
 	const {row,click}=await discovered({...proposal,kind:'analogy',from:undefined,to:undefined});
 	await click('纠正',row(0));
 	expect(row(0).querySelector('input[type="checkbox"]')).toBeNull();
+});
+
+it('授权前可看技能的对照问题，提问超过剩余上下文不发送',async()=>{
+	const {click,document,actions}=fixture({
+		compare:async()=>({model:'测试',estimated:1800,decision:'',questions:'是否只是计划？',outputLimit:0,
+			excerpts:files.map(path=>({path,text:'一段原文',offset:0,line:2}))}),
+	});
+	await click('开始梳理');
+	await click('对照原文');
+	expect(document.body.textContent).toContain('是否只是计划？');
+	expect(document.body.textContent).not.toContain('发送并分析');
+	expect(actions.analyze).not.toHaveBeenCalled();
+});
+
+it('面板改动金额上限会重新报价，超额时禁止发送',async()=>{
+	const {click,document,button,settle}=fixture({
+		previewBudget:limits=>({allowed:!limits.cap,requests:0,input:0,output:0,unknown:0}),
+	});
+	await click('开始梳理');
+	await click('对照原文');
+	expect(button('发送并分析')?.disabled).toBe(false);
+	const cap=document.querySelectorAll<HTMLInputElement>('.ratel-km-budget input')[2]!;
+	cap.value='0.1';
+	cap.dispatchEvent(new document.defaultView!.Event('input',{bubbles:true}));
+	await settle();
+	expect(button('发送并分析')?.disabled).toBe(true);
+});
+
+it('新建笔记前预览目标文件名，保存沿用预览目标',async()=>{
+	const {click,document,actions}=fixture({previewSave:()=> '测试发现-123.md'});
+	await click('开始梳理');
+	await click('对照原文');
+	await click('预览复用内容');
+	expect(document.body.textContent).toContain('测试发现-123.md');
+	await click('新建 Markdown 笔记');
+	expect(actions.save).toHaveBeenCalledWith(expect.any(String),'测试发现-123.md');
+});
+
+it('从一篇出发也看到反向发现的记录，保留真实片段位置，不自动请求模型',async()=>{
+	const links:Overview['links']=Array.from({length:9},(_,i)=>({a:files[0]!,b:'同类'+i+'.md',kind:'semantic'}));
+	links.push({a:files[1]!,b:files[0]!,kind:'semantic',offsets:[10,30]});
+	const {click,document,actions,settle}=fixture({scan:async()=>({...overview,links})});
+	await click('开始梳理');
+	await click('来源');
+	(document.querySelector('.ratel-km-source input') as HTMLInputElement).click();
+	await settle();
+	await click('找这篇的联系');
+	expect(document.body.textContent).toContain(files[1]);
+	expect(actions.analyze).not.toHaveBeenCalled();
+	const pair=Array.from(document.querySelectorAll('.ratel-km-item')).find(row=>row.textContent.includes(files[1]!));
+	(pair!.querySelector('button') as HTMLButtonElement).click();
+	await settle();
+	expect(actions.compare).toHaveBeenCalledWith([files[1],files[0]],[10,30]);
 });

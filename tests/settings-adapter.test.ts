@@ -10,6 +10,8 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
+import { Readable } from 'node:stream';
+
 // 关键路径:src/main.ts 顶部 import obsidian,需要 stub 才能加载
 vi.mock('obsidian', () => ({
 	App: class {},
@@ -51,6 +53,7 @@ vi.mock('../src/ui/memory-panel/MemoryModal', () => ({
 }));
 
 import RatelVaultPlugin from '../src/main';
+import { OpenAICompatLLM } from '../src/adapters/llm-openai-compat';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { EmbeddingLocal } from '../src/adapters/embedding-local';
 import { EmbeddingApi } from '../src/adapters/embedding-api';
@@ -115,5 +118,24 @@ describe('RatelVaultPlugin.rebuildEmbeddingAdapter', () => {
 
 		expect(plugin.embedding).toBeInstanceOf(EmbeddingApi);
 		expect((plugin.embedding as EmbeddingApi).dimensions).toBe(1536);
+	});
+});
+
+describe('RatelVaultPlugin.createChatLlm', () => {
+	it('携带可撤回引用的聊天遇到限流只发一次，不回退到其它通道', async () => {
+		const plugin = Object.create(RatelVaultPlugin.prototype) as RatelVaultPlugin;
+		plugin.settings = { ...DEFAULT_SETTINGS, chatApiBase: 'https://llm.example/v1' };
+		Object.assign(plugin, { app: { secretStorage: { getSecret: () => null } } });
+		const client = plugin['createChatLlm'](true);
+		expect(client).toBeInstanceOf(OpenAICompatLLM);
+		const request = vi.fn(async () => ({ stream: Readable.from(['busy']), statusCode: 429 }));
+		const fallback = vi.fn();
+		Object.assign(client, { requestStream: request, chatViaRequestUrl: fallback });
+		const consume = async () => {
+			for await (const _ of client.chat({ messages: [{ role: 'user', content: '引用' }] })) { /* 等待错误 */ }
+		};
+		await expect(consume()).rejects.toThrow();
+		expect(request).toHaveBeenCalledOnce();
+		expect(fallback).not.toHaveBeenCalled();
 	});
 });

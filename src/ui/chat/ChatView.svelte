@@ -85,6 +85,8 @@
 	import { routeSend, decidePlacement, MAX_CONCURRENT_DEFAULT, MAX_CONCURRENT_MAX, MAX_CONCURRENT_MIN } from '../../core/session-run-registry';
 	import type { QueuedMessage, SessionRunStatus } from '../../core/session-run-registry';
 	import type { AgentEvent } from '../../types';
+	import { SvelteMap } from 'svelte/reactivity';
+	import { knowledgeCommand, type KnowledgeCitation } from '../../core/knowledge-launch';
 	import { FeedbackModal } from './feedback-modal';
 	import { openSponsorPage } from './sponsor-links';
 	import { openChatNote } from './open-chat-note';
@@ -145,6 +147,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	 * 所有 queue/run 变更处显式调用本函数（直接赋值刷新），不用 derived。
 	 */
 	function refreshQueueUi(): void {
+		// 修复:首条消息尚未派发时没有磁盘记录，切走后仍需保留排队与待核对入口。
+		sessionEntries = registry.withPendingSessions(savedSessionEntries);
 		if (sessionId) {
 			const st = registry.get(sessionId);
 			currentQueue = [...st.queue];
@@ -171,6 +175,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		const item = registry.removeQueuedMessage(sessionId, id);
 		refreshQueueUi();
 		if (!item) return;
+		if (item.needsReview) resumeQueue(sessionId);
+		if (item.citations?.length) citationDrafts.set(sessionId,[...activeCitations,...item.citations]);
 		input = input ? `${input}\n${item.text}` : item.text;
 		// 关键路径:排队附件快照一并恢复为待发送附件 — 只回正文会静默丢图。
 		for (const draft of await toPendingAttachments(item.attachments, decodeQueuedImageDimensions)) {
@@ -194,7 +200,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	/** 队列区：删除指定排队消息。 */
 	function dropQueueItem(id: string): void {
 		if (!sessionId) return;
-		registry.removeQueuedMessage(sessionId, id);
+		const item=registry.removeQueuedMessage(sessionId,id);
+		if (item?.needsReview) resumeQueue(sessionId);
 		refreshQueueUi();
 	}
 
@@ -309,6 +316,57 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	/** 压缩失败后自动移除占位提示的延时 — 随视图卸载清理。 */
 	let compactFailTimer: number | null = null;
 	let sessionId = $state('');
+	const citationDrafts = new SvelteMap<string, KnowledgeCitation[]>();
+	const knowledgeInvites = new SvelteMap<string, string>();
+	const activeCitations = $derived(citationDrafts.get(sessionId) ?? []);
+	let knowledgeChoice = $state<{id:string; text:string}>();
+
+	/** 带回的证据保持独立，直到原会话派发前最后一次校验通过。 */
+	async function openLocalReview(identity?:string, command?:string):Promise<void> {
+		const origin=sessionId;
+		const opened=await plugin.openKnowledge(block=>{
+			if (!origin || sessionId!==origin || !textareaEl?.isConnected) throw new Error('会话已切换');
+			citationDrafts.set(origin,[...(citationDrafts.get(origin)??[]),{sessionId:origin,...block}]);
+			void tick().then(()=>textareaEl?.focus());
+		},identity);
+		if (opened && origin===sessionId) {
+			knowledgeInvites.delete(origin);
+			knowledgeChoice=undefined;
+			if (command && input.trim()===command) input='';
+		}
+	}
+
+	async function remainingReferences(id: string, refs: KnowledgeCitation[]): Promise<KnowledgeCitation[]> {
+		const retained: KnowledgeCitation[] = [];
+		for (const ref of refs) {
+			if (await plugin.knowledgeLaunch.validDraft(id, [ref]).catch(() => false)) retained.push(ref);
+		}
+		return retained;
+	}
+
+	/** 从排队消息撤销引用时暂停该条，避免稍后自动把用户残稿发出。 */
+	async function withdrawReferences(id:string, refs:KnowledgeCitation[], queuedId?:string):Promise<void> {
+		const retained = await remainingReferences(id, refs);
+		if (queuedId) {
+			if (!registry.holdForReview(id,queuedId,retained)) return;
+			syncCurrentRunUi();
+			pumpWaitingRuns();
+		} else if (citationDrafts.get(id)===refs) {
+			if (retained.length) citationDrafts.set(id,retained);
+			else citationDrafts.delete(id);
+		}
+		new Notice(tNow('knowledge.expired'));
+	}
+
+	/** 用户处理挂起的草稿后，剩余消息重新竞争空闲名额。 */
+	function resumeQueue(id:string):void {
+		const head=registry.peekQueue(id);
+		if (!head || head.needsReview || registry.hasActiveRun(id)) return;
+		registry.startRun(id,'waiting',null);
+		pumpWaitingRuns();
+		syncCurrentRunUi();
+	}
+
 	let sessionShortTitle = $state('');
 	let sessionFullTitle = $state('');
 	/** 队列区：当前会话排队消息快照（registry 非响应式，变更处显式赋值刷新）。 */
@@ -321,7 +379,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	let titleMotionToken = $state(0);
 	/** 发完第一句：顶栏 Logo Echo 入场 */
 	let echoEnterToken = $state(0);
-	let sessionEntries = $state<SessionIndexEntry[]>([]);
+	let savedSessionEntries: SessionIndexEntry[] = [];
+	let sessionEntries = $state.raw<SessionIndexEntry[]>([]);
 	let sessionMenuOpen = $state(false);
 	let sessionMenuFloatEl = $state<HTMLDivElement | null>(null);
 	let historyBtnEl = $state<HTMLButtonElement | null>(null);
@@ -561,7 +620,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		if (!registry.hasActiveRun(id)) {
 			// 已终局：落盘即完整，直接丢弃防重放；后台终局的 message.end 未走应用路径，
 			// 标题可能仍是 fallback，补一次（内部 early-return 兜底：无内容/已有真标题时无动作）。
-			void maybeGenerateTitle(id);
+			if (!(buffered as AgentEvent[]).some(ev=>ev.type==='message.end' && ev.payload.localHandoff)) {
+				void maybeGenerateTitle(id);
+			}
 			return;
 		}
 		const live = runCtxBySession.get(id);
@@ -634,7 +695,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	}
 
 	async function refreshSessionIndex(): Promise<void> {
-		sessionEntries = await plugin.persistence.listSessionIndex();
+		savedSessionEntries = await plugin.persistence.listSessionIndex();
 		refreshQueueUi();
 	}
 
@@ -698,8 +759,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	}
 
 	/** 新开空白场:只占本地 sessionId,正文不落盘直到首条消息(ContextManager.load 同语义)。 */
-	async function startBlankSession(): Promise<void> {
-		const id = `session-${Date.now()}`;
+	async function startBlankSession(id = `session-${Date.now()}`): Promise<void> {
 		sessionId = id;
 		syncCurrentRunUi();
 		syncChipTitles(null);
@@ -771,8 +831,10 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			// 关键路径:切换窗口结束，重泵挂起的派发（dispatchNextInQueue 幂等，无头/有 run 时无动作）。
 			for (const sid of [...pendingPump]) {
 				pendingPump.delete(sid);
-				dispatchNextInQueue(sid);
+				if (registry.get(sid).status !== 'waiting') dispatchNextInQueue(sid);
 			}
+			// 切换期间释放的并发名额也要交给等待中的临时会话。
+			pumpWaitingRuns();
 			await refreshSessionIndex();
 		}
 	}
@@ -820,6 +882,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				clearToolSessionGrants();
 				resetComposerForNewSession();
 				const s = await plugin.persistence.sessions.get(id);
+				if (!s && registry.pendingSession(id)) {
+					await startBlankSession(id);
+					restoreSessionDraft(id);
+					return;
+				}
 				if (!s) {
 					new Notice(tNow('chat.session.loadFailed'), 4000);
 					return;
@@ -1556,6 +1623,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		bypassSlashGoal?: boolean;
 		/** 队列派发时透传的附件（队首条目自带）；缺省时回退读当前待发送附件（前景发送原逻辑）。 */
 		queuedAttachments?: QueuedMessage['attachments'];
+		queuedCitations?: KnowledgeCitation[];
+		asChat?: boolean;
 		/** pump/队首派发时指定目标会话；前景发送不传（默认走当前 sessionId，行为不变）。 */
 		targetSessionId?: string;
 		/** 派发认领票据（队首条目 id）；守卫通过后凭此移除队首，期间被停止/清空则无声结束。 */
@@ -1683,7 +1752,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					source: apiUsed == null ? 'estimate' : 'api',
 				});
 				sessionDirty = true;
-				void maybeGenerateTitle();
+				if (!event.payload.localHandoff) void maybeGenerateTitle();
 				void refreshSessionIndex();
 				break;
 			}
@@ -1706,13 +1775,13 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	function dispatchNextInQueue(sid: string): void {
 		if (runCtxBySession.has(sid)) return;
 		const head = registry.peekQueue(sid);
-		if (!head) return;
+		if (!head || head.needsReview) return;
 		if (switching || registry.hasCompacting(sid)) {
 			pendingPump.add(sid);
 			return;
 		}
 		// 晋升发送：名额由 pump 的 claimed 或终局自留空位保证；极窄竞态下瞬时超 cap 可接受、无丢失（认领序列化）。
-		void sendMessage({ text: head.text, queuedAttachments: head.attachments, targetSessionId: sid, queuedId: head.id, promoted: true });
+		void sendMessage({ text: head.text, queuedAttachments: head.attachments, queuedCitations: head.citations, targetSessionId: sid, queuedId: head.id, promoted: true });
 	}
 
 	/**
@@ -1723,7 +1792,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		if (switching) return;
 		const max = maxConcurrentSessions(plugin.settings);
 		let claimed = 0;
-		const ids = new Set<string>([...sessionEntries.map((e) => e.id), ...(sessionId ? [sessionId] : [])]);
+		const ids = new Set(registry.withPendingSessions(savedSessionEntries).map(entry => entry.id));
+		if (sessionId) ids.add(sessionId);
 		for (const id of ids) {
 			const st = registry.get(id);
 			if (st.status !== 'waiting') continue;
@@ -1788,8 +1858,25 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 关键路径:pump/队首派发带显式 target（dispatched），跳过“目标必须等于当前视图”类守卫；
 		// 前景发送不传 target，行为与原来完全一致。
 		const dispatched = opts?.targetSessionId !== undefined;
-		const isBackgroundSend = dispatched && targetSessionId !== sessionId;
-		const text = (opts?.text ?? input).trim();
+		const citations=dispatched ? opts?.queuedCitations : opts?.text ? undefined : citationDrafts.get(targetSessionId);
+		const draft=(opts?.text ?? input).trim();
+		// 明确的本地命令不经过聊天门控、入队、会话压缩或模型调用。
+		const command=knowledgeCommand(draft,!!get(attachmentStore).length || !!citations?.length);
+		const localCommand=command && !opts?.asChat && !dispatched;
+		const useLocal=localCommand && await plugin.knowledgeLaunch.matches();
+		if (localCommand && (sessionId!==targetSessionId || input.trim()!==draft)) return;
+		if (useLocal) {
+			if (command==='open') await openLocalReview(undefined,draft);
+			else knowledgeChoice={id:targetSessionId,text:input};
+			return;
+		}
+		const userText=opts?.asChat ? draft.replace(/^\S+\s*/,'') : draft;
+		const text=userText || (citations?.length || opts?.asChat ? tNow('knowledge.refOnly') : '');
+		if (citations?.length) {
+			const valid=await plugin.knowledgeLaunch.validDraft(targetSessionId,citations);
+			if (!dispatched && (targetSessionId!==sessionId || input.trim()!==draft || citations!==citationDrafts.get(targetSessionId))) return;
+			if (!valid) {await withdrawReferences(targetSessionId,citations,opts?.queuedId);return;}
+		}
 		// 关键路径:压缩门控按目标会话判定(前景发送目标即当前视图);派发沿用挂起重泵语义。
 		if (!text || switching || !sessionId || registry.hasCompacting(targetSessionId)) {
 			// 关键路径:派发在提交前被目标会话压缩拦下 — 留队并挂起，compact 收尾时重泵（不丢）。前景发送保持原行为。
@@ -1797,7 +1884,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			return;
 		}
 
-		if (!opts?.bypassSlashGoal) {
+		if (!opts?.bypassSlashGoal && !citations?.length && !opts?.asChat) {
 			const slashGoal = parseSlashGoalInput(text);
 			if (slashGoal) {
 				// 关键路径:带参数的 /goal 已脱离菜单,必须在发模型前拦下;先对话确认再落盘
@@ -1874,7 +1961,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 关键路径:按目标会话判定入队（派发必须查 target，不能查当前视图）。
 		// 晋升发送跳过本分支（名额已预留，直接开跑）。
 		if (!opts?.promoted && routeSend(registry.hasActiveRun(targetSessionId)) === 'enqueue') {
-			registry.enqueue(targetSessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined);
+			registry.enqueue(targetSessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined, citations);
+			if (citations?.length) citationDrafts.delete(targetSessionId);
 			if (!opts?.text) {
 				input = '';
 				mentionPaths = [];
@@ -1890,7 +1978,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// R1 park:无活跃 run 但并发已满 → 入队挂起，不起 loop、不落气泡、不调 ask。
 		// 晋升发送跳过本判定（名额已由 pump/终局预留）。
 		if (!opts?.promoted && decidePlacement(registry.runningCount(), maxConcurrentSessions(plugin.settings)) === 'waiting') {
-			registry.enqueue(targetSessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined);
+			registry.enqueue(targetSessionId, text, currentAttachments.length > 0 ? currentAttachments : undefined, citations);
+			if (citations?.length) citationDrafts.delete(targetSessionId);
 			if (!registry.hasActiveRun(targetSessionId)) {
 				registry.startRun(targetSessionId, 'waiting', null);
 				// 一次性超限提示：仅新进入 waiting 时弹；已在 waiting 的后续发送走上面的进队分支，不重复。
@@ -1924,7 +2013,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		}
 		if (!dispatched && (targetSessionId !== sessionId || isRunning)) return;
 		plugin.breadcrumbs?.mark('send.precheck', targetSessionId, preCtx.getTranscript().length);
-		const preSendTokens = preCtx.tokenCount() + attachmentTokens + estimateTokens(opts?.llmText ?? text);
+		const withReferences=[text,...(citations??[]).map(c=>c.markdown)].join('\n\n');
+		const preSendTokens = preCtx.tokenCount() + attachmentTokens + estimateTokens(opts?.llmText ?? withReferences);
 		const preSendPercentage = maxTokens > 0 ? Math.round((preSendTokens / maxTokens) * 100) : 0;
 		const willPreSendCompact = decidePreSendCompact({
 			enabled: plugin.settings.autoCompactEnabled !== false,
@@ -1962,7 +2052,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		}
 		if (!dispatched && (targetSessionId !== sessionId || isRunning)) return;
 
-		const leadingSkill = matchLeadingSkill(text, slashSkills.map((skill) => skill.name));
+		const leadingSkill = opts?.asChat || citations?.length ? null : matchLeadingSkill(text, slashSkills.map((skill) => skill.name));
 		let modelMessage = opts?.llmText;
 		if (leadingSkill) {
 			const skill = plugin.skillRegistry.get(leadingSkill.name);
@@ -1974,6 +2064,13 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					modelMessage = skillInvokeTexts(leadingSkill.name).llmText;
 				}
 			}
+		}
+
+		// 预压缩和加载会话都可能等待。复查完成后才认领队列和写入对话。
+		if (citations?.length) {
+			const valid=await plugin.knowledgeLaunch.validDraft(targetSessionId,citations);
+			if (!dispatched && (input.trim()!==draft || citations!==citationDrafts.get(targetSessionId))) return;
+			if (!valid) {await withdrawReferences(targetSessionId,citations,opts?.queuedId);return;}
 		}
 
 		// 关键路径:派发发送在认领时已判定过切换/压缩，只拦切换与压缩；
@@ -1988,19 +2085,23 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 关键路径:派发认领提交点 — 全部守卫通过后才移除队首；
 		// 期间被停止/清空则无声结束，不开跑（消息已不在队里，不重泵）。
 		if (opts?.queuedId) {
+			if (registry.peekQueue(targetSessionId)?.needsReview) return;
 			const claimed = registry.removeQueuedMessage(targetSessionId, opts.queuedId);
-			if (!claimed) return;
+			if (!claimed || claimed.needsReview) return;
 			// 关键路径:队首认领移除队列 — 刷新队列区/行徽（后续 startRun 会再刷一次，幂等）。
 			refreshQueueUi();
 		}
 
+		if (!dispatched && citations?.length) citationDrafts.delete(targetSessionId);
 		// 关键路径:用 push + 从数组中取出 Proxy 引用,触发细粒度 DOM 更新
 		// 关键路径:后台派发不碰当前视图的气泡 — 用游离 assistant 占位承接事件对象；
 		// 切回时重放会把 live.am 重定向到新 tail，而非此占位。
+		const isBackgroundSend = dispatched && targetSessionId !== sessionId;
 		const wasEmpty = !isBackgroundSend && messages.length === 0;
+		const userBubbleId = newMessageId();
 		if (!isBackgroundSend) {
 			messages.push({
-				id: newMessageId(),
+				id: userBubbleId,
 				role: 'user' as const,
 				segments: [{ type: 'text', text }],
 				attachments: currentAttachments.length > 0 ? currentAttachments : undefined,
@@ -2054,7 +2155,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 与 MessageList 打字指示双重叠;model 状态只由 FeedbackController 维护。
 
 		// 按压缩后的投影，加上即将发送的正文与附件。
-		const baselineUsed = preCtx.tokenCount() + estimateTokens(modelMessage ?? text) + attachmentTokens;
+		const baselineUsed = preCtx.tokenCount() + estimateTokens(modelMessage ?? withReferences) + attachmentTokens;
 		// 关键路径:用量条只反映当前视图 — 后台发送不 patch 全局用量。
 		if (!isBackgroundSend) {
 			plugin.userStatus.patchContextUsage({
@@ -2085,6 +2186,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 关键路径:用户发新消息,强制滚到底(忽略之前的手动上滑) — 后台发送不拽动当前视图。
 		if (!isBackgroundSend) forceScrollToBottom();
 
+		let referencesDispatched = false;
 		try {
 			// 关键路径(S-VISION v1.3):发送前 write-once 落盘,ask 只传 KB 级引用;
 			// base64 来自入队前拷贝的 currentAttachments,不读 pending 队列(队列已清空)
@@ -2101,6 +2203,17 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					...(opts?.goalRound ? { goalRound: true } : {}),
 					...(modelMessage && modelMessage !== text ? { modelMessage } : {}),
 					preloadedContext: preCtx,
+					resolveReferences: citations?.length ? async()=>{
+						if (!await plugin.knowledgeLaunch.validDraft(targetSessionId,citations)) return;
+						if (ac.signal.aborted || !registry.isRunTokenCurrent(targetSessionId,runId)) return;
+						referencesDispatched = true;
+						return citations.map(c=>c.markdown).join('\n\n');
+					} : undefined,
+					onKnowledgeReady: (id,identity)=>{
+						if (id===targetSessionId && registry.isRunTokenCurrent(id,runId) && !ac.signal.aborted) {
+							knowledgeInvites.set(id,identity);
+						}
+					},
 					onRetryWait: (state) => {
 						if (targetSessionId === sessionId && abortController === ac) handleRetryWait(state);
 					},
@@ -2127,6 +2240,16 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				}
 			}
 		} finally {
+			// 调用前失败时恢复原稿，已发出的轮次不回退。保留后续队列，也不改写用户新输入的内容。
+			if (citations?.length && !referencesDispatched && !ac.signal.aborted &&
+				registry.isRunTokenCurrent(targetSessionId, runId)) {
+				const retained = await remainingReferences(targetSessionId, citations);
+				if (!ac.signal.aborted && registry.isRunTokenCurrent(targetSessionId, runId)) {
+					registry.restoreForReview(targetSessionId, text, currentAttachments, retained);
+					if (targetSessionId === sessionId) messages = messages.filter(m => m.id !== userBubbleId);
+					ctx.turnFailed = true;
+				}
+			}
 			// 关键路径:stale 终局直接跳过（譬如 stop 后重发覆盖了 runId），不碰新 run 的上下文与队列。
 			if (registry.isRunTokenCurrent(targetSessionId, runId)) {
 				runCtxBySession.delete(targetSessionId);
@@ -2602,21 +2725,31 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			onCompact={handleCompact}
 			onFeedback={openFeedback}
 			onGoal={openGoalManage}
-			onKnowledge={() => {
-				const origin = sessionId;
-				plugin.openKnowledge((text) => {
-					// 只加入打开梳理窗口时的草稿，保留已有文字并等待手动发送。
-					if (sessionId !== origin || !textareaEl?.isConnected) throw new Error('会话已切换');
-					input = input ? input + '\n\n' + text : text;
-					void tick().then(() => textareaEl?.focus());
-				});
-			}}
+			onKnowledge={() => void openLocalReview()}
 			onMemory={openMemory}
 			onMcp={openMcp}
 			onSkill={openSkill}
 			onSponsor={openSponsor}
 		/>
 		<div class="ratel-input">
+			{#if knowledgeChoice?.id===sessionId && knowledgeChoice.text===input}
+				<div class="ratel-knowledge-handoff">
+					<span>{$t('knowledge.choose')}</span>
+					<button type="button" onclick={()=>void openLocalReview()}>{$t('knowledge.openLocal')}</button>
+					<button type="button" onclick={()=>{knowledgeChoice=undefined;void sendMessage({asChat:true});}}>{$t('knowledge.asChat')}</button>
+				</div>
+			{:else if knowledgeInvites.has(sessionId)}
+				<div class="ratel-knowledge-handoff">
+					<button type="button" onclick={()=>void openLocalReview(knowledgeInvites.get(sessionId))}>{$t('knowledge.openLocal')}</button>
+					<button type="button" onclick={()=>knowledgeInvites.delete(sessionId)}>{$t('common.cancel')}</button>
+				</div>
+			{/if}
+			{#if activeCitations.length}
+				<div class="ratel-knowledge-handoff">
+					<span>{$t('knowledge.attached')} · {activeCitations.length}</span>
+					<button type="button" onclick={()=>citationDrafts.delete(sessionId)}>{$t('knowledge.removeRef')}</button>
+				</div>
+			{/if}
 			<!-- 附件预览条 -->
 			<AttachmentStrip
 				pendingAttachments$={attachmentStore}
@@ -2763,7 +2896,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 											class="ratel-send"
 											type="button"
 											onclick={() => sendMessage()}
-											disabled={!input.trim() || !gate.canSend}
+											disabled={(!input.trim() && !activeCitations.length) || !gate.canSend}
 											title={$t('chat.composer.send')}
 											aria-label={$t('chat.composer.send')}
 										>↑</button>
@@ -2798,6 +2931,15 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 </div>
 
 <style>
+	.ratel-knowledge-handoff {
+		display:flex;
+		gap:var(--size-4-2);
+		align-items:center;
+		flex-wrap:wrap;
+		font-size:var(--font-ui-small);
+		color:var(--text-muted);
+	}
+
 	/*
 	 * Header / session 对齐 docs/prototype/chat-ui-mockup.html(方案 A)。
 	 * 不拉外网字体(隐私约束);栈首留 Instrument Sans 供本机已装时命中。

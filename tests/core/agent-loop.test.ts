@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { agentLoop } from '../../src/core/agent-loop';
+import { agentLoop, type LocalSkillHandoff } from '../../src/core/agent-loop';
 import { ContextManager } from '../../src/core/context-manager';
 import { ToolRegistry, type Tool } from '../../src/core/tool-registry';
 import { HookRegistry } from '../../src/core/hooks';
@@ -45,6 +45,153 @@ function createMockLLM(responses: ChatDelta[][]): LLMClient {
 		countTokens: () => 10,
 	};
 }
+
+describe('agentLoop 本地技能交接', () => {
+	const skillName = 'knowledge-mining';
+	const activate: ToolCall = { id: 'activate', name: 'activate_skill', args: { name: skillName } };
+	const read: ToolCall = { id: 'read', name: 'read_note', args: { path: 'Work/a.md' } };
+
+	function setup() {
+		const sessions = new Map<string, Session>();
+		const ctx = new ContextManager(createMockPersistence(sessions), undefined, 8000);
+		const reader = vi.fn(async () => '目录规则');
+		ctx.setNoteAgentsReader(reader);
+		const tools = new ToolRegistry();
+		const execute = vi.fn(async () => '原文内容');
+		for (const name of ['activate_skill', 'read_note', 'write_note']) {
+			tools.register({ definition: { name, description: '', parameters: {} }, execute });
+		}
+		const hooks = new HookRegistry();
+		const permission = vi.fn(async (_call: ToolCall) => {});
+		const onHandoff = vi.fn<LocalSkillHandoff['onHandoff']>(async () => '请在本地打开');
+		const handoff = { skillName, onHandoff, skipped: '未执行', failed: '交接失败' };
+		const controller = new AbortController();
+		async function run(calls: ToolCall[], local = true, accept = true) {
+			const llm = createMockLLM([[
+				{ text: '', reasoning: '思考' },
+				{ text: 'activate_skill(name=knowledge-mining)' },
+				...calls.map(toolCall => ({ text: '', toolCall })),
+				{ text: '', finishReason: 'tool_calls', usage: { promptTokens: 14, completionTokens: 8 } },
+			// 对照组给足正常收笔的字数，避免触发短回复自动续写。
+			], [{ text: '继续聊天'.repeat(60) }]]);
+			const chat = vi.spyOn(llm, 'chat');
+			const events: AgentEvent[] = [];
+			for await (const event of agentLoop(
+				{ sessionId: 'local', message: '梳理经验' }, ctx, llm, tools, hooks,
+				controller.signal, undefined, permission, undefined, undefined, undefined, undefined,
+				local ? {...handoff, matches:async()=>accept} : undefined,
+			)) events.push(event);
+			return {
+				events, chat,
+				results: events.filter(e => e.type === 'tool.result').map(e => e.payload.result),
+				saved: sessions.get('local')!.messages,
+			};
+		}
+		return { ctx, reader, execute, hooks, permission, onHandoff, controller, run };
+	}
+
+	it('同名普通技能仍按原有工具执行',async()=>{
+		const {run,execute,onHandoff}=setup();
+		await run([activate],true,false);
+		expect(execute).toHaveBeenCalledOnce();
+		expect(onHandoff).not.toHaveBeenCalled();
+	});
+
+	it('本地交接 - 读写夹带重复激活 - 只交接一次，所有调用配对收尾且不续发', async () => {
+		const { reader, execute, hooks, permission, onHandoff, controller, run } = setup();
+		const pre = vi.fn(async (_call: ToolCall) => {});
+		hooks.register('pre-tool-use', pre);
+		const calls = [
+			read, activate, { ...activate, id: 'again' },
+			{ ...read, id: 'after' }, { ...read, id: 'write', name: 'write_note' },
+		];
+		const { events, chat, results, saved } = await run(calls);
+		expect(chat).toHaveBeenCalledOnce();
+		expect(onHandoff).toHaveBeenCalledExactlyOnceWith('local', controller.signal);
+		expect(permission).toHaveBeenCalledExactlyOnceWith(activate);
+		expect(pre).toHaveBeenCalledExactlyOnceWith(activate);
+		expect(execute).not.toHaveBeenCalled();
+		expect(reader).not.toHaveBeenCalled();
+		expect(results).toEqual(['Error: 未执行', '请在本地打开', 'Error: 未执行', 'Error: 未执行', 'Error: 未执行']);
+		expect(events.filter(e => e.type.startsWith('tool.')).map(e => e.type))
+			.toEqual(calls.flatMap(() => ['tool.call', 'tool.result']));
+		expect(saved.slice(1).map(m => [m.role, m.toolCallId]))
+			.toEqual(calls.flatMap(c => [['assistant', c.id], ['tool', c.id]]));
+		expect(saved.filter(m => m.role === 'assistant').map(m => m.content))
+			.toEqual(['activate_skill(name=knowledge-mining)', '', '', '', '']);
+		expect(saved.filter(m => m.role === 'assistant').every(m => m.reasoning === '思考')).toBe(true);
+		expect(JSON.stringify(saved)).not.toContain('原文内容');
+		expect(events.at(-1)).toMatchObject({
+			type: 'message.end', payload: { localHandoff: true, completed: false, stepPromptTokens: 14, stepCompletionTokens: 8 },
+		});
+	});
+
+	it('本地交接 - 会话已有技能正文且下次已停用 - 每次都重查并停止原批次', async () => {
+		const { ctx, onHandoff, execute, run } = setup();
+		await ctx.load('local');
+		ctx.appendSkillInstructions(skillName, '历史记录');
+		await run([activate, read]);
+		onHandoff.mockResolvedValueOnce('Error: 技能停用');
+		const { chat, results } = await run([read, activate]);
+		expect(onHandoff).toHaveBeenCalledTimes(2);
+		expect(chat).toHaveBeenCalledOnce();
+		expect(results).toEqual(['Error: 未执行', 'Error: 技能停用']);
+		expect(execute).not.toHaveBeenCalled();
+	});
+
+	it('本地交接 - 宿主抛错 - 不外泄异常正文、不回退到工具执行或模型重试', async () => {
+		const { onHandoff, execute, run } = setup();
+		onHandoff.mockRejectedValueOnce(new Error('私有路径和原文'));
+		const { events, chat, results, saved } = await run([activate, read]);
+		expect(results).toEqual(['Error: 交接失败', 'Error: 未执行']);
+		expect(JSON.stringify({ events, saved })).not.toContain('私有路径和原文');
+		expect(chat).toHaveBeenCalledOnce();
+		expect(execute).not.toHaveBeenCalled();
+	});
+
+	it.each(['权限', '钩子'])('本地交接 - %s 拒绝激活 - 同批工具均有结束记录且不再请求', async source => {
+		const { onHandoff, hooks, permission, execute, run } = setup();
+		if (source === '权限') permission.mockRejectedValueOnce(new Error('拒绝'));
+		else hooks.register('pre-tool-use', async () => ({ allow: false }));
+		const { chat, results } = await run([read, activate]);
+		expect(onHandoff).not.toHaveBeenCalled();
+		expect(execute).not.toHaveBeenCalled();
+		expect(chat).toHaveBeenCalledOnce();
+		expect(results).toEqual(['Error: 未执行', expect.stringMatching(/^Error:/)]);
+	});
+
+	it('本地交接 - 等待授权时取消 - 不展示交接，整批都标记为未执行', async () => {
+		const { controller, permission, onHandoff, execute, run } = setup();
+		permission.mockImplementationOnce(async () => controller.abort());
+		const { events, results } = await run([activate, read]);
+		expect(onHandoff).not.toHaveBeenCalled();
+		expect(execute).not.toHaveBeenCalled();
+		expect(results).toEqual(['Error: 未执行', 'Error: 未执行']);
+		expect(events).toContainEqual(expect.objectContaining({
+			type: 'error', payload: expect.objectContaining({ code: 'CANCELLED' }),
+		}));
+	});
+
+	it('本地交接 - 激活参数解析失败或仅文字声称激活 - 不触发交接', async () => {
+		const { onHandoff, execute, run } = setup();
+		const { events, chat } = await run([
+			{ ...activate, argsIssue: { kind: 'invalid-json', raw: 'knowledge-mining' } },
+			{ ...activate, id: 'ordinary', args: { name: 'other', localHandoff: true } },
+		]);
+		expect(onHandoff).not.toHaveBeenCalled();
+		expect(execute).toHaveBeenCalledOnce();
+		expect(chat).toHaveBeenCalledTimes(2);
+		expect(events.at(-1)?.payload).not.toHaveProperty('localHandoff');
+	});
+
+	it('本地交接 - 未注入宿主能力 - 目标技能仍按普通工具执行', async () => {
+		const { execute, run } = setup();
+		const { chat, results } = await run([activate, read], false);
+		expect(execute).toHaveBeenCalledTimes(2);
+		expect(results).toEqual(['原文内容', '原文内容']);
+		expect(chat).toHaveBeenCalledTimes(2);
+	});
+});
 
 describe('agentLoop', () => {
 	it('yields message events for a simple response', async () => {
@@ -1754,4 +1901,71 @@ it.each(['invalid-json','invalid-shape','output-limit','legacy-unparsed'] as con
 	const saved=ctx.getTranscript().find(m => m.toolCallId==='bad'&&m.role==='assistant');
 	expect(saved).toMatchObject({ content: '正文',reasoning: '思考',toolArgsIssue: { kind } });
 	expect(ctx.getTranscript().find(m => m.toolCallId==='good'&&m.role==='assistant')?.toolArgsIssue).toBeNull();
+});
+
+describe('带入梳理草稿',()=>{
+	it('第一步撤权时正文和图片都不会随下一条消息发出', async () => {
+		const sessions = new Map<string, Session>();
+		const persistence = createMockPersistence(sessions);
+		const llm = createMockLLM([[{ text: '正常答复'.repeat(50), finishReason: 'stop' }]]);
+		const chat = vi.spyOn(llm, 'chat');
+		const sessionId = 'blocked';
+		for await (const _ of agentLoop({
+			sessionId, message: '尚未获准发送的文字', attachments: [{id:'private-image',mimeType:'image/png'}],
+			resolveReferences: async () => undefined,
+		}, new ContextManager(persistence, undefined, 8000), llm, new ToolRegistry(), new HookRegistry())) { /* 等待保存 */ }
+		for await (const _ of agentLoop({
+			sessionId, message: '下一轮',
+		}, new ContextManager(persistence, undefined, 8000), llm, new ToolRegistry(), new HookRegistry())) { /* 重新加载历史 */ }
+		expect(chat).toHaveBeenCalledOnce();
+		const sent = JSON.stringify(chat.mock.calls[0]![0].messages);
+		expect(sent).toContain('下一轮');
+		expect(sent).not.toMatch(/尚未获准发送的文字|private-image/);
+		expect(JSON.stringify(sessions.get(sessionId))).not.toMatch(/尚未获准发送的文字|private-image/);
+	});
+	it('工具完成后撤权停止下一次请求，已派发的用户原文只保留一次', async () => {
+		const sessions = new Map<string, Session>();
+		const ctx = new ContextManager(createMockPersistence(sessions), undefined, 8000);
+		const llm = createMockLLM([[
+			{ text: '', toolCall: { name: 'count', id: 'one', args: {} }, finishReason: 'tool_calls' },
+		]]);
+		const chat = vi.spyOn(llm, 'chat');
+		const tools = new ToolRegistry();
+		tools.register({ definition: { name: 'count', description: '', parameters: {} }, execute: async () => '1' });
+		const resolveReferences = vi.fn<() => Promise<string | undefined>>()
+			.mockResolvedValueOnce('只给第一步').mockResolvedValue(undefined);
+		for await (const _ of agentLoop({
+			sessionId: 'two', message: '请统计', resolveReferences,
+		}, ctx, llm, tools, new HookRegistry())) { /* 等待下一步复查 */ }
+		expect(resolveReferences).toHaveBeenCalledTimes(2);
+		expect(chat).toHaveBeenCalledOnce();
+		expect(chat.mock.calls[0]![0].messages.at(-1)?.content).toBe('请统计\n\n只给第一步');
+		const history = sessions.get('two')!.messages;
+		expect(history.filter(m => m.role === 'user').map(m => m.content)).toEqual(['请统计']);
+		expect(JSON.stringify(history)).not.toContain('只给第一步');
+	});
+	it.each([true,false])('只在聊天请求出站前复查有效性（允许发送 %s），不落入会话或分类器',async allowed=>{
+		const sessions=new Map<string,Session>();
+		const ctx=new ContextManager(createMockPersistence(sessions),undefined,8000);
+		const llm=createMockLLM([[{text:'正常答复'.repeat(50),finishReason:'stop'}]]);
+		const chat=vi.spyOn(llm,'chat');
+		const classify=vi.fn(async()=>'direct' as const);
+		let atRequest=false;
+		const resolveReferences=vi.fn(async()=>allowed && atRequest ? '本轮限定证据' : undefined);
+		for await (const event of agentLoop({
+			sessionId:'review',message:'只保留用户原稿',resolveReferences,
+		},ctx,llm,new ToolRegistry(),new HookRegistry(),undefined,classify)) {
+			if (event.type==='message.request') atRequest=true;
+		}
+		expect(resolveReferences).toHaveBeenCalledTimes(1);
+		expect(classify).not.toHaveBeenCalled();
+		expect(chat).toHaveBeenCalledTimes(allowed?1:0);
+		if (allowed) {
+			expect(chat.mock.calls[0]![0].messages.at(-1)?.content).toBe('只保留用户原稿\n\n本轮限定证据');
+			expect(sessions.get('review')?.messages[0]?.content).toBe('只保留用户原稿');
+			expect(JSON.stringify(sessions.get('review'))).not.toContain('本轮限定证据');
+		} else {
+			expect(sessions.has('review')).toBe(false);
+		}
+	});
 });

@@ -9,7 +9,9 @@ import { KnowledgeController } from '../../src/ui/knowledge/controller';
 import { KnowledgeEngine } from '../../src/core/knowledge-mining';
 import type { MiningHost } from '../../src/core/knowledge-session';
 
-function fixture() {
+import { requestSize } from '../../src/core/knowledge-evidence';
+
+function fixture(questions?:string) {
 	const engine=new KnowledgeEngine();
 	const notes=new Map([['a.md','我把检查提前到排期前。'],['b.md','先核验证照，再定开业日期。']]);
 	const saved=new Map<string,string>();
@@ -24,7 +26,7 @@ function fixture() {
 	const chat=vi.fn(async function*(){yield {text:'{"facts":[]}',finishReason:'stop' as const};});
 	const insert=vi.fn();
 	const actions=new KnowledgeController({
-		host:()=>host,
+		host:()=>host,get questions(){return questions;},
 		check:async()=>true,
 		model:()=>({label:'Test',context:8000,client:{chat}}),
 		open:async()=>{},save:async()=>{},insert,
@@ -41,7 +43,7 @@ function fixture() {
 			clear:async()=>{saved.clear();},
 		},
 	});
-	return {actions,chat,notes,insert,allow,saved,beforeWrite,dependencies};
+	return {actions,chat,notes,insert,allow,saved,beforeWrite,dependencies,changeQuestions:(next:string)=>{questions=next;}};
 }
 it('对照 - 用户纠正后再次查看 - 不自动发给模型，纠正仅绑定原始证据',async()=>{
 	const {actions,chat,notes}=fixture();
@@ -212,4 +214,54 @@ it('撤销 - 本组纠正与其他组的单项拒绝并存 - 立即返回仍有�
 	await expect(actions.reviewFact(one!,null)).resolves.toEqual({kind:'rejected'});
 	await actions.reviewFact(one!,null);
 	expect((await actions.analyze())[0]?.review).toBeUndefined();
+});
+
+it('官方问题纳入预览、实际指令和输入上限，旧授权不能随包复用',async()=>{
+	const questions='分别找出两份材料中的决定。';
+	const {actions,chat,changeQuestions}=fixture(questions);
+	await actions.scan({},()=>{});
+	const comparison=await actions.compare(['a.md','b.md']);
+	expect(comparison.questions).toBe(questions);
+	expect(comparison.estimated).toBe(requestSize(comparison.excerpts)+new TextEncoder().encode('\n'+questions).length);
+	await actions.analyze();
+	const req=(chat.mock.calls as unknown as [{messages:{content:string}[]} ][])[0]![0];
+	expect(req.messages[0]!.content).toContain(questions);
+	expect(JSON.stringify(req.messages)).not.toContain('a.md');
+	changeQuestions('新的技能问题');
+	await expect(actions.analyze()).rejects.toThrow();
+	expect(chat).toHaveBeenCalledTimes(1);
+});
+
+it('对照问题也可能超量，拒绝整组，仍能逐条阅读',async()=>{
+	const {actions,chat}=fixture('核验'.repeat(800));
+	await actions.scan({},()=>{});
+	const comparison=await actions.compare(['a.md']);
+	expect(comparison.estimated).toBeGreaterThan(4000);
+	await expect(actions.analyze()).rejects.toThrow();
+	expect(chat).not.toHaveBeenCalled();
+});
+
+it('回填到草稿时每份引用都带着完整来源版本',async()=>{
+	const {actions,insert}=fixture();
+	await actions.scan({},()=>{});
+	await actions.compare(['a.md','b.md']);
+	await actions.insert!('分享结论');
+	expect(insert).toHaveBeenCalledWith('分享结论',[
+		{path:'a.md',version:expect.stringMatching(/^[a-f0-9]{64}$/)},
+		{path:'b.md',version:expect.stringMatching(/^[a-f0-9]{64}$/)},
+	]);
+});
+
+it('面板预算检查在派发前执行，发后无用量不能因失败再次花费',async()=>{
+	const {actions,chat}=fixture('核对条件');
+	await actions.scan({},()=>{});
+	const comparison=await actions.compare(['a.md','b.md']);
+	await expect(actions.analyze({cap:'1'})).rejects.toThrow();
+	expect(chat).not.toHaveBeenCalled();
+	const limits={cap:String((comparison.estimated+1200)/1000+0.01),inputPrice:'1000',outputPrice:'1000'};
+	chat.mockRejectedValueOnce(new Error('超时'));
+	await expect(actions.analyze(limits)).rejects.toThrow();
+	expect(actions.previewBudget(limits)?.unknown).toBe(1);
+	await expect(actions.analyze(limits)).rejects.toThrow();
+	expect(chat).toHaveBeenCalledOnce();
 });

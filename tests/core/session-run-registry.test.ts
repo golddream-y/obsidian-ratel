@@ -2,6 +2,36 @@ import { describe, expect, it } from 'vitest';
 import { decidePlacement, SessionRunRegistry } from '../../src/core/session-run-registry';
 
 describe('SessionRunRegistry', () => {
+	it('首条消息等待名额 - 切回已落盘会话 - 临时会话仍可调度和取回失效原稿', () => {
+		const registry = new SessionRunRegistry();
+		const saved = [{ id: 'a', title: '已有会话', createdAt: 1, updatedAt: 2 }];
+		registry.startRun('a', 'running', new AbortController());
+		const ref = { sessionId: 'b', identity: 'v1', markdown: '待核引用', sources: [{path: 'n.md', version: '1'}] };
+		const item = registry.enqueue('b', '未发原稿', undefined, [ref]);
+		registry.startRun('b', decidePlacement(registry.runningCount(), 1), null);
+		registry.finishRun('a', 'done');
+		const entries = registry.withPendingSessions(saved);
+		expect(entries.filter(e => registry.get(e.id).status === 'waiting').map(e => e.id)).toEqual(['b']);
+		expect(saved).toHaveLength(1);
+		expect(JSON.stringify(entries)).not.toMatch(/未发原稿|待核引用/);
+		expect(registry.holdForReview('b', item.id, [])).toBe(true);
+		expect(registry.withPendingSessions(saved).map(e => e.id)).toContain('b');
+		expect(registry.pendingSession('b')).toMatchObject({id: 'b', title: ''});
+		expect(registry.removeQueuedMessage('b', item.id)).toMatchObject({text: '未发原稿', needsReview: true});
+		expect(registry.pendingSession('b')).toBeUndefined();
+		expect(registry.withPendingSessions(saved)).toEqual(saved);
+	});
+	it('首条消息晋升 - 队首已移除到会话落盘之间 - 临时入口不中断且落盘后不重复', () => {
+		const registry = new SessionRunRegistry();
+		registry.startRun('b', 'running', new AbortController());
+		expect(registry.withPendingSessions([]).map(e => e.id)).toEqual(['b']);
+		const saved = [{id: 'b', title: '已落盘', createdAt: 1, updatedAt: 2}];
+		expect(registry.withPendingSessions(saved)).toEqual(saved);
+		registry.finishRun('b', 'done');
+		expect(registry.withPendingSessions([])).toEqual([]);
+		expect(registry.pendingSession('unknown')).toBeUndefined();
+		expect(registry.size).toBe(1);
+	});
 	it('enqueues while active and shifts FIFO', () => {
 		const r = new SessionRunRegistry();
 		const ac = new AbortController();

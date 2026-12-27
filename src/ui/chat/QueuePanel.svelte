@@ -9,6 +9,7 @@
 	interface QueuePanelItem {
 		id: string;
 		text: string;
+		needsReview?: boolean;
 	}
 
 	let {
@@ -36,7 +37,7 @@
 					onclick={() => onEdit(item.id)}
 				>{item.text}</button>
 				<span class="ratel-queue-state"
-					>{waiting ? $t('chat.session.queueStateSlot') : $t('chat.session.queueStateRound')}</span
+					>{item.needsReview ? $t('knowledge.reviewQueue') : waiting ? $t('chat.session.queueStateSlot') : $t('chat.session.queueStateRound')}</span
 				>
 				<button
 					type="button"

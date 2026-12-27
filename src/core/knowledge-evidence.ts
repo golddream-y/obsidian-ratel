@@ -3,7 +3,7 @@
  * @description 选取可核对原句，在一次匿名请求中提取事实和待核对的关系
  * @module core/knowledge-evidence
  */
-import type { LLMClient } from '../ports/llm';
+import type { LLMClient, ChatDelta } from '../ports/llm';
 import { parseProposals, PROPOSAL_KINDS, type Analysis, type Fact } from './knowledge-proposals';
 export type { Fact } from './knowledge-proposals';
 
@@ -53,23 +53,35 @@ export function excerptAt(path: string, body: string, start: number, limit=600):
 }
 
 /** 估算请求体积。正文按 UTF-8 字节数保守控制，避免截断证据。 */
-export function requestSize(excerpts: Excerpt[]): number {
-	return new TextEncoder().encode(INSTRUCTION+JSON.stringify(excerpts.map(e=>e.text))).byteLength+128;
+export function requestSize(excerpts: Excerpt[], questions?:string): number {
+	return new TextEncoder().encode(instruction(questions)+JSON.stringify(excerpts.map(e=>e.text))).byteLength+128;
+}
+
+function instruction(questions?:string):string {
+	return questions ? INSTRUCTION+'\n'+questions : INSTRUCTION;
+}
+
+/** 使用同一输入估计约束界面与实际调用，不截断证据。 */
+export function analysisOutputLimit(size:number,context:number):number {
+	const budget=Math.min(1200,Math.floor(context-size));
+	return size>4000 || !Number.isFinite(context) || budget<256 ? 0 : budget;
 }
 
 /** 发起一次没有工具、历史和路径的分析。调用方在发送及展示前分别判权。 */
-export async function analyzeProposals(client: Pick<LLMClient,'chat'>, excerpts: Excerpt[], signal: AbortSignal, context: number): Promise<Analysis> {
-	const size=requestSize(excerpts);
-	const budget=Math.min(1200,context-size);
+export async function analyzeProposals(client: Pick<LLMClient,'chat'>, excerpts: Excerpt[], signal: AbortSignal, context: number, questions?:string,
+	onUsage?:(usage:NonNullable<ChatDelta['usage']>)=>void): Promise<Analysis> {
+	const size=requestSize(excerpts,questions);
+	const budget=analysisOutputLimit(size,context);
 	const bad = new Error('模型输出无法核对');
-	if (excerpts.length<1 || excerpts.length>6 || size>4000 || !Number.isFinite(context) || budget<256 || signal.aborted) throw bad;
+	if (excerpts.length<1 || excerpts.length>6 || !budget || signal.aborted) throw bad;
 	const stream=client.chat({
-		messages:[{role:'system',content:INSTRUCTION},{role:'user',content:JSON.stringify(excerpts.map(e=>e.text))}],
+		messages:[{role:'system',content:instruction(questions)},{role:'user',content:JSON.stringify(excerpts.map(e=>e.text))}],
 		options:{maxTokens:budget,thinking:'disabled'},signal,
 	});
 	let text='';
 	let stopped=false;
 	for await (const delta of stream) {
+		if (delta.usage) onUsage?.(delta.usage);
 		if (signal.aborted || delta.toolCall || (delta.finishReason && delta.finishReason!=='stop') || (stopped && delta.text)) throw bad;
 		text+=delta.text;
 		if (text.length>12000) throw bad;

@@ -5,24 +5,27 @@
  */
 import { KnowledgeSession, type MiningHost, type MiningScope, type Overview } from '../../core/knowledge-session';
 import { practiceLinks, type MiningLink } from '../../core/knowledge-mining';
-import { analyzeProposals, requestSize, type Excerpt, type Fact } from '../../core/knowledge-evidence';
+import { analyzeProposals, analysisOutputLimit, requestSize, type Excerpt, type Fact } from '../../core/knowledge-evidence';
 import { DiscoveryBook, nodesOf, type Discovery, type KnowledgeItem, type LocatedDiscovery } from '../../core/knowledge-discoveries';
 import { decodeReview, encodeReview, restoreReview, reviewKeys, type FactReview, type ReviewedFact, type ReviewKeys } from '../../core/knowledge-review';
 import { practicePairs } from '../../core/knowledge-practice';
 import { factRange, RelationBook, type DecisionEffect, type ReadRelations, type ReviewedRelation } from '../../core/knowledge-relations';
-import type { LLMClient } from '../../ports/llm';
+import { KnowledgeBudget, type BudgetLimits, type BudgetPreview } from '../../core/knowledge-budget';
+import type { ChatDelta, LLMClient } from '../../ports/llm';
 import { sha256 } from '../../utils/hash';
 import type { Comparison, KnowledgeActions } from './actions';
 
 interface MiningModel { label:string; route?:string; context:number; client:Pick<LLMClient,'chat'> }
 interface Services {
+	questions?:string;
 	host():MiningHost;
 	check():Promise<boolean>;
 	clearCache?():Promise<void>;
 	model():MiningModel | undefined;
 	open(part:Excerpt):Promise<void>;
-	save(markdown:string):Promise<void>;
-	insert?:(markdown:string)=>void;
+	previewSave?():string;
+	save(markdown:string,target?:string):Promise<void>;
+	insert?:(markdown:string,sources:{path:string; version:string}[])=>void;
 	decisions:{
 		readKnowledge(paths:string[]):Promise<LocatedDiscovery[]>;
 		readMany(keys:string[]):Promise<Map<string,string>>;
@@ -39,7 +42,7 @@ export class KnowledgeController implements KnowledgeActions {
 	private session?:KnowledgeSession;
 	private overview?:Overview;
 	private selection?: {
-		parts:Excerpt[]; scope:string; model:string; route?:string; offsets?:number[]; savedVersions?:string[];
+		parts:Excerpt[]; scope:string; questions?:string; context?:number; model:string; route?:string; offsets?:number[]; savedVersions?:string[];
 		factKeys?:Map<ReviewedFact,ReviewKeys>;
 		book:RelationBook;
 		findings?:DiscoveryBook;
@@ -48,11 +51,14 @@ export class KnowledgeController implements KnowledgeActions {
 	private seq=0;
 	private changed?:()=>void;
 	private analyzing=false;
+	private readonly budget=new KnowledgeBudget();
+	readonly previewSave?:()=>string;
 	readonly insert?: (text:string)=>Promise<void>;
 	constructor(private readonly services:Services) {
+		this.previewSave=services.previewSave?.bind(services);
 		if (services.insert) this.insert=async text=>{
-			await this.revalidate();
-			services.insert!(text);
+			const {session,current}=await this.revalidate();
+			services.insert!(text,current.parts.map(({path})=>({path,version:session.sourceVersion(path)})));
 		};
 	}
 
@@ -142,8 +148,10 @@ export class KnowledgeController implements KnowledgeActions {
 		await this.checked(seq);
 		const target=this.services.model();
 		const model=target?.label??'';
-		this.selection={parts,scope,model,route:target?.route,offsets,book,savedVersions:saved?.versions};
-		return {excerpts:parts,decision:stored.get(scope)??'',legacyDecision:stored.get(key),model,estimated:requestSize(parts)};
+		const questions=this.services.questions;
+		const estimated=requestSize(parts,questions);
+		this.selection={parts,scope,model,route:target?.route,questions,context:target?.context,offsets,book,savedVersions:saved?.versions};
+		return {excerpts:parts,decision:stored.get(scope)??'',legacyDecision:stored.get(key),model,questions,estimated,outputLimit:analysisOutputLimit(estimated,target?.context??0)};
 	}
 
 	private visibleSelection() {
@@ -259,8 +267,16 @@ export class KnowledgeController implements KnowledgeActions {
 		return {session,current};
 	}
 
+	/** 只对当前预览报价，换组后沿用同一面板的用量。 */
+	previewBudget(limits:BudgetLimits):BudgetPreview|undefined {
+		const current=this.selection;
+		if (!current?.context) return;
+		const size=requestSize(current.parts,current.questions);
+		return this.budget.preview(size,analysisOutputLimit(size,current.context),limits);
+	}
+
 	/** 只有显式操作才发送预览的原文。模型变更要求重新预览。 */
-	async analyze():Promise<ReviewedFact[]> {
+	async analyze(limits:BudgetLimits={}):Promise<ReviewedFact[]> {
 		if (this.analyzing) expired();
 		this.analyzing=true;
 		try {
@@ -268,14 +284,17 @@ export class KnowledgeController implements KnowledgeActions {
 			current.factKeys=undefined;
 			current.findings=undefined;
 			const model=this.services.model();
-			if (!model || model.label!==current.model || model.route!==current.route) expired();
+			if (!model || model.label!==current.model || model.route!==current.route || model.context!==current.context || this.services.questions!==current.questions) expired();
+			const size=requestSize(current.parts,current.questions);
+			const reservation=this.budget.reserve(size,analysisOutputLimit(size,model.context),limits)??expired();
+			let usage:ChatDelta['usage'];
 			const abort=new AbortController();
 			const stop=()=>abort.abort();
 			const signal=session.signal;
 			signal.addEventListener('abort',stop,{once:true});
 			const timer=window.setTimeout(stop,60_000);
 			try {
-				const {facts,relations,unknowns}=await analyzeProposals(model.client,current.parts,abort.signal,model.context);
+				const {facts,relations,unknowns}=await analyzeProposals(model.client,current.parts,abort.signal,model.context,current.questions,value=>{usage=value;});
 				if (abort.signal.aborted || this.selection!==current) expired();
 				// 关键路径:不使用模型返回的序号作存储键。同一原句中的不同动作分别复核。
 				const entries=await Promise.all(facts.map(async fact=>{
@@ -305,6 +324,8 @@ export class KnowledgeController implements KnowledgeActions {
 				current.findings=findings;
 				return [...factKeys.keys()];
 			} finally {
+				// 任何已派发的失败、超时和过期响应都保留相应用量。
+				reservation.settle(usage);
 				window.clearTimeout(timer);
 				signal.removeEventListener('abort',stop);
 			}
@@ -371,8 +392,8 @@ export class KnowledgeController implements KnowledgeActions {
 		}
 	}
 	/** 保存前再验版本，宿主只能创建新笔记。 */
-	async save(markdown:string):Promise<void> {
+	async save(markdown:string,target?:string):Promise<void> {
 		await this.revalidate();
-		await this.services.save(markdown);
+		await this.services.save(markdown,target);
 	}
 }

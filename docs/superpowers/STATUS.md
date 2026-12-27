@@ -19,7 +19,7 @@
 
 | ID | 文件 | 状态 | 创建日期 | 备注 |
 |---|---|---|---|---|
-| S-KM-04-SKILL | [2026-12-27-knowledge-mining-skill-design.md](specs/2026-12-27-knowledge-mining-skill-design.md) | Active | 2026-12-27 | [KM-04](../prd/2.0/capabilities/knowledge-mining.md) 官方知识挖掘技能。商店独立安装、本地选材与单组证据复核。已获准并行实施，未上架 |
+| S-KM-04-SKILL | [2026-12-27-knowledge-mining-skill-design.md](specs/2026-12-27-knowledge-mining-skill-design.md) | Active | 2026-12-27 | [KM-04](../prd/2.0/capabilities/knowledge-mining.md) 官方知识挖掘技能。商店独立安装、本地选材与单组证据复核。已进入本地验证，待宿主与独立盲测，未上架 |
 | S-WEB-01 | [2026-12-27-ratel-site.md](specs/2026-12-27-ratel-site.md) | Active | 2026-12-27 | GOAL-2-001 · 五栏目静态官网与开发参考，未部署 |
 | S-SKILL-AUTHOR | [2026-12-27-ratel-skill-author-design.md](specs/2026-12-27-ratel-skill-author-design.md) | Active | 2026-12-27 | [GOAL-2-001](../prd/2.0/capabilities/skill-ecosystem.md) 外部 Agent 编写 Ratel 技能。通过一个版本指南链接查工具、编写并验证技能。待设计确认，未启动实现 |
 | S-KM-04 | [2026-12-26-knowledge-mining-design.md](specs/2026-12-26-knowledge-mining-design.md) | Active | 2026-12-26 | [KM-04](../prd/2.0/capabilities/knowledge-mining.md) 分支已支持跨主题选材和单组复核。12-27 修订待评审，涉及双层向量、本体关系、两种权重与成本预算，尚未实施。[模型实测](../research/2.0/2026-12-26-knowledge-mining-embedding-probe.md) |
@@ -40,7 +40,7 @@
 
 | ID | 文件 | 状态 | 所属 Spec | 备注 |
 |---|---|---|---|---|
-| P-KM-04-SKILL | [2026-12-27-knowledge-mining-skill.md](plans/2026-12-27-knowledge-mining-skill.md) | In Progress | S-KM-04-SKILL | `feat/knowledge-mining` · 官方包、安装校验、聊天交接与本地分析并行实施。保留内置日记 |
+| P-KM-04-SKILL | [2026-12-27-knowledge-mining-skill.md](plans/2026-12-27-knowledge-mining-skill.md) | In Progress | S-KM-04-SKILL | `feat/knowledge-mining` · 三包隔离安装、单组分析、关系图和引用复查已实现。保留内置日记，跨场景复用待验证 |
 | P-WEB-01 | [2026-12-27-ratel-site.md](plans/2026-12-27-ratel-site.md) | In Progress | S-WEB-01 | `feat/knowledge-mining` · 本地实现与验证完成，含单列版本目录及早期记录折叠，待审阅和合并，未部署 |
 | P-KM-04 | [2026-12-26-knowledge-mining.md](plans/2026-12-26-knowledge-mining.md) | In Progress | S-KM-04 | `feat/knowledge-mining` 已接入跨主题选材、模型关系复核和知识模型回查。待独立盲测、多模型对照及宿主验收 |
 | P-ADAPTIVE-INDEX | [2026-11-02-adaptive-indexing.md](plans/2026-11-02-adaptive-indexing.md) | In Progress | S-ADAPTIVE-INDEX | 2026-11-02 收敛交付范围并开工：M0 方向验证（T0）完成——Node 线程不可用，载体改为常驻 Blob Web Worker（Worker 内 fs 可写读）。T1 协议/宿主、T2 票据桥、T3 载体与**索引会话全量迁入线程**（分块、文件日志、清单、Vectra、提交、查询、恢复、按向量检索）已落地；T4 查询仲裁（嵌入仲裁器查询优先，端到端验证查询插到剩余索引批次之前）、T5 崩溃生命周期（`restart()` + 协调器按「线程已退出」类错误重启重试，每轮上界 2 次）、T6 模型批次公平（按批拆分、同级先进先出、队列上限拒绝、单批失败隔离）已完成；T-REL 全部关闭：派生清单恢复纯模块并接入后端、迁移侧与清单改走共享落盘、原子存储 `upsertFile` 改走共享落盘、配置身份守卫接进装配与生命周期、缺口 D 澄清为**非缺陷**（跨配置复用向量在数学上不成立，见 plans/2026-11-02-adaptive-indexing-cutover.md）。生产切换：`settings.indexThreadMode`（默认 false）可启用线程装配，失败自动回落主线程，检索侧用委派门 + 候选来源保证回落仍可检索。**T9 尚未验收（唯一阻塞：宿主流畅度读数）**：正确性有 Node 用例（含关闭重开后仍可检索），效率有基准（线程 76.9 ms/篇 vs 主线程 85.4 ms/篇，主包 15.5 MB），**流畅度缺宿主读数**——实验命令已改为调试构建加载后自动采集，需在预览库重载一次；进度见 plans/2026-11-02-adaptive-indexing-progress.md；预览库链接当前指向生产构建（未启用线程模式）；按用户要求**未安装生产库**，待 spec 内容全部完成后统一验证 |

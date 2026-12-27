@@ -1,6 +1,6 @@
 # S-KM-04-SKILL · 知识挖掘官方 Skill
 
-> 2026-12-27 · 设计稿待评审 · [KM-04 需求](../../prd/2.0/capabilities/knowledge-mining.md) · [项目草稿](https://github.com/users/golddream-y/projects/1?pane=issue&itemId=357469102) · 尚无正式 Issue 或发布批次。已确认由官方商店独立分发。下文的包名、接入方式和验收条件是本次提案。
+> 2026-12-27 · 已进入[实施与验证](../plans/2026-12-27-knowledge-mining-skill.md) · [KM-04 需求](../../prd/2.0/capabilities/knowledge-mining.md) · [项目草稿](https://github.com/users/golddream-y/projects/1?pane=issue&itemId=357469102) · 尚无正式 Issue 或发布批次。已确认由官方商店独立分发。下文描述目标和验收条件，实际覆盖范围以实施记录为准。
 
 **用户不必先知道该搜什么。** 安装后点「梳理我的知识库」，选一批笔记，先看哪些材料值得放在一起读。核对后，用户应能说出一条可带到下次工作的经验，也能指出这条经验在哪些情况下可能不成立。
 

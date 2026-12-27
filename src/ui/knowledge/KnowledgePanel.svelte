@@ -5,7 +5,12 @@
 	 * @module ui/knowledge/KnowledgePanel
 	 */
 	import { onMount } from 'svelte';
+	import type { PracticeReview } from '../../core/knowledge-graph';
+	import KnowledgeGraph from './KnowledgeGraph.svelte';
+	import AnalysisBudget from './AnalysisBudget.svelte';
+	import type { BudgetLimits } from '../../core/knowledge-budget';
 	import { t, type StringKey } from '../../i18n';
+	import { relatedToSource } from '../../core/knowledge-neighbors';
 	import type { Overview } from '../../core/knowledge-session';
 	import { MAX_CORRECTION_LENGTH } from '../../core/knowledge-review';
 	import type { MiningLink, MiningTopic } from '../../core/knowledge-mining';
@@ -34,10 +39,18 @@
 	let tab = $state<(typeof tabs)[number]>('topics');
 	let page = $state(0);
 	let filter = $state('');
+	let anchor = $state('');
 	let group = $state.raw<MiningTopic>();
 	let selected = $state<string[]>([]);
 	let sample = $state.raw<{links: MiningLink[]; count: number}>();
 	let comparison = $state.raw<Comparison>();
+	let limits = $state<BudgetLimits>({});
+	let pricedModel = '';
+	const quote = $derived.by(() => {
+		// 报价依赖已结算用量，操作结束后要重新取值。
+		void busy;
+		return comparison?.model ? actions.previewBudget?.(limits) : undefined;
+	});
 	let decision = $state('');
 	let relations = $state.raw<ReturnType<typeof relationRow>[]>([]);
 	let facts = $state.raw<ReturnType<typeof factRow>[]>();
@@ -46,6 +59,8 @@
 	let knowledge = $state.raw<KnowledgeItem[]>();
 	let concept = $state('');
 	let preview = $state(false);
+	let saveTarget = $state<string>();
+	let reviews = $state.raw<PracticeReview[]>([]);
 	let confirmForget = $state(false);
 	let busy = $state<'scan' | 'analyze' | 'action' | null>(null);
 	let paused = $state(false);
@@ -70,7 +85,7 @@
 			if (existing) existing.reasons.add(link.kind);
 			else pairs.set(key, {link, reasons: new Set([link.kind])});
 		}
-		return [...pairs.values()];
+		return relatedToSource([...pairs.values()],anchor);
 	});
 	const highlights = $derived.by(() => {
 		// 首组中优先展示不同选材理由，避免前几项全部来自同一类近邻。
@@ -120,8 +135,10 @@
 		tab = next;
 		page = 0;
 		filter = '';
+		anchor = '';
 		group = topic;
 		selected = [];
+		reviews = [];
 		knowledge = undefined;
 		concept = '';
 		notify();
@@ -186,6 +203,8 @@
 
 	function showComparison(data: Comparison): void {
 		if (!data.excerpts.length) { notify('knowledge.noPassages', true); return; }
+		if (pricedModel !== data.model) limits = {cap:limits.cap};
+		pricedModel = data.model;
 		comparison = data;
 		decision = data.decision;
 		refreshRelations();
@@ -209,6 +228,7 @@
 				await actions.removeKnowledge(remove);
 				if (version !== request) return [];
 				// 删除成功后，重新读取失败也不能继续显示旧条目。
+				reviews = [];
 				knowledge = undefined;
 				focusConcept('');
 			}
@@ -222,7 +242,7 @@
 	function analyze(): void {
 		if (busy) return;
 		clearAnalysis();
-		void run(() => actions.analyze(), data => {
+		void run(() => quote ? actions.analyze({...limits}) : actions.analyze(), data => {
 			facts = data.map(factRow);
 			unknowns = actions.unknowns();
 			refreshDiscoveries();
@@ -236,6 +256,7 @@
 
 	function reviewedEvidence(): void {
 		// 关系或依据改动后，撤下回查时的摘要，返回知识模型时重新核验。
+		reviews = [];
 		knowledge = undefined;
 		if (comparison?.retained) comparison = {...comparison, retained: undefined};
 		refreshDiscoveries();
@@ -350,6 +371,7 @@
 			confirmForget = false;
 			relations = [];
 			clearAnalysis();
+			reviews = [];
 			knowledge = [];
 			focusConcept('');
 			decision = '';
@@ -546,7 +568,13 @@
 					</button>
 				{/if}
 			{:else if tab === 'connections'}
-				<p>{$t('knowledge.linkSample', {n: overview.links.length})}</p>
+				{#if anchor}
+					<div class="ratel-km-row"><strong>{anchor}</strong>
+						<button type="button" disabled={!!busy} onclick={()=>switchTab('connections')}>{$t('knowledge.clearAnchor')}</button>
+					</div>
+				{:else}
+					<p>{$t('knowledge.linkSample', {n: overview.links.length})}</p>
+				{/if}
 				<div class="ratel-km-row ratel-km-callout">
 					<div class="ratel-km-stat">
 						{$t('knowledge.sampleHint')}
@@ -561,6 +589,8 @@
 				{/each}
 			{:else if tab === 'model'}
 				{#if knowledge?.length}
+					<KnowledgeGraph items={knowledge} bind:reviews {concept}
+						onInspect={item=>run(()=>actions.inspect(item),showComparison)} disabled={!!busy} />
 					<p>{$t('knowledge.modelHint')}</p>
 					{#if concept}
 						<div class="ratel-km-row">
@@ -590,6 +620,13 @@
 				<div class="ratel-km-row">
 					<span>{$t('knowledge.selection')} · {$t('knowledge.selected',{n:selected.length})}</span>
 					{#if selected.length}<button type="button" disabled={!!busy} onclick={() => {selected=[];}}>{$t('knowledge.clear')}</button>{/if}
+					{#if selected.length===1 && links.some(({link})=>link.a===selected[0] || link.b===selected[0])}
+						<button type="button" disabled={!!busy} onclick={()=>{
+							const path=selected[0]!;
+							switchTab('connections');
+							anchor=path;
+						}}>{$t('knowledge.bySource')}</button>
+					{/if}
 					{@render compareButton(selected)}
 				</div>
 				<input type="search" aria-label={$t('knowledge.filter')} placeholder={$t('knowledge.filter')} bind:value={filter} oninput={() => {page=0;}} />
@@ -619,13 +656,15 @@
 		</div>
 		{#if preview}
 			<p>{$t('knowledge.previewHint')}</p>
+			{#if saveTarget}<p>{$t('knowledge.target',{name:saveTarget})}</p>{/if}
 			<pre>{markdown}</pre>
 			<div class="ratel-km-row">
 				<button type="button" disabled={!!busy} onclick={() => {preview=false; notify();}}>{$t('knowledge.edit')}</button>
 				{#if actions.insert}
 					<button type="button" disabled={!!busy} onclick={() => run(() => actions.insert!(markdown), () => notify('knowledge.inserted'))}>{$t('knowledge.insert')}</button>
 				{/if}
-				<button type="button" class="ratel-km-primary" disabled={!!busy} onclick={() => run(() => actions.save(markdown), () => notify('knowledge.saved'))}>{$t('knowledge.save')}</button>
+				<button type="button" class="ratel-km-primary" disabled={!!busy || (!!actions.previewSave && !saveTarget)}
+					onclick={() => run(() => saveTarget ? actions.save(markdown,saveTarget) : actions.save(markdown), () => {saveTarget=undefined;notify('knowledge.saved');})}>{$t('knowledge.save')}</button>
 			</div>
 		{:else}
 			{#if comparison.retained}{@render savedRelation(comparison.retained, false)}{/if}
@@ -665,16 +704,25 @@
 			<div class="ratel-km-row ratel-km-callout">
 				<div class="ratel-km-stat">
 					<strong>{$t('knowledge.analysis')}</strong>
+					{#if comparison.questions}
+						<p class="ratel-km-text">{comparison.questions}</p>
+					{/if}
 					{#if !comparison.model}
 						<p>{$t('knowledge.noModel')}</p>
-					{:else if comparison.estimated > 4000}
+					{:else if comparison.estimated > 4000 || comparison.outputLimit === 0}
 						<p>{$t('knowledge.tooLarge')}</p>
 					{:else}
 						<p>{$t('knowledge.destination',{model:comparison.model,count:comparison.excerpts.length,estimated:comparison.estimated})}</p>
+						{#if comparison.outputLimit}
+							<p>{$t('knowledge.outputLimit',{n:comparison.outputLimit})}</p>
+						{/if}
+						{#if quote}
+							<AnalysisBudget bind:limits {quote} disabled={!!busy} />
+						{/if}
 					{/if}
 				</div>
-				{#if comparison.model && comparison.estimated <= 4000}
-					<button type="button" disabled={!!busy} onclick={analyze}>{$t('knowledge.send')}</button>
+				{#if comparison.model && comparison.estimated <= 4000 && comparison.outputLimit !== 0}
+					<button type="button" disabled={!!busy || quote?.allowed===false} onclick={analyze}>{$t('knowledge.send')}</button>
 				{/if}
 			</div>
 			{#if facts}
@@ -754,7 +802,7 @@
 				<button type="button" disabled={!!busy} onclick={() => run(() => actions.remember(''), () => {decision='';notify('knowledge.decisionCleared');})}>
 					{$t('knowledge.clearDecision')}
 				</button>
-				<button type="button" class="ratel-km-primary" disabled={!!busy || !markdown} onclick={() => {preview=true; notify();}}>{$t('knowledge.preview')}</button>
+				<button type="button" class="ratel-km-primary" disabled={!!busy || !markdown} onclick={() => {saveTarget=actions.previewSave?.();preview=true;notify();}}>{$t('knowledge.preview')}</button>
 			</div>
 			{#if !markdown}<p>{$t('knowledge.unsafe')}</p>{/if}
 		{/if}

@@ -8,6 +8,8 @@ import { join } from 'node:path';
 import { mount,unmount } from 'svelte';
 import type RatelVaultPlugin from '../../main';
 import type { MiningClient, MiningHost } from '../../core/knowledge-session';
+import type { KnowledgeEntry } from '../../skills/analysis-entry';
+import type { KnowledgeCitation } from '../../core/knowledge-launch';
 import { KnowledgeCache } from '../../adapters/knowledge-cache';
 import { KnowledgeWorkerClient } from '../../adapters/knowledge-worker-client';
 import { KnowledgeDecisions,KnowledgePolicy } from '../../adapters/knowledge-storage';
@@ -40,15 +42,18 @@ export class KnowledgeModal extends Modal {
 	constructor(
 		private readonly plugin:RatelVaultPlugin,
 		root:string,
+		private readonly entry:Extract<KnowledgeEntry,{ok:true}>,
 		private readonly runtime:()=>Runtime|undefined,
 		private readonly done:()=>void,
-		insert?:(text:string)=>void,
+		insert?:(block:Omit<KnowledgeCitation,'sessionId'>)=>void,
 	) {
 		super(plugin.app);
 		this.policy=new KnowledgePolicy(root);
 		this.cache=new KnowledgeCache(join(root,this.app.vault.configDir,'plugins',plugin.manifest.id));
 		this.decisions=new KnowledgeDecisions(join(root,this.app.vault.configDir,'plugins',plugin.manifest.id),this.policy);
+		let saveTarget:string|undefined;
 		this.actions=new KnowledgeController({
+			questions:entry.questions,
 			host:()=>this.host(),
 			check:()=>this.check(),
 			decisions:{
@@ -64,11 +69,13 @@ export class KnowledgeModal extends Modal {
 				await plugin.vault.revealDiscovery(part.path,part.line);
 				this.close();
 			},
-			save:async text=>{
-				const name=tNow('knowledge.short')+'-'+String(Date.now())+'.md';
+			previewSave:()=>saveTarget=tNow('knowledge.short')+'-'+String(Date.now())+'.md',
+			save:async (text,name)=>{
+				if (!name || name!==saveTarget) throw new Error('保存预览已失效');
 				await plugin.vault.createDiscovery(name,text);
+				saveTarget=undefined;
 			},
-			insert:insert ? text=>{insert(text);this.close();}:undefined,
+			insert:insert ? (markdown,sources)=>{insert({markdown,sources,identity:entry.identity});this.close();}:undefined,
 		});
 	}
 
@@ -127,6 +134,13 @@ export class KnowledgeModal extends Modal {
 
 	private async check():Promise<boolean> {
 		if (this.closed) return false;
+		if (!await this.plugin.knowledgeLaunch.current(this.entry.identity)) {
+			if (!this.closed) {
+				this.close();
+				new Notice(tNow('knowledge.outdated'));
+			}
+			return false;
+		}
 		const ok=await this.policy.refresh();
 		if (this.closed) return false;
 		if (!ok || (this.snapshot?.ready && this.snapshot.client!==this.runtime()?.client)) {

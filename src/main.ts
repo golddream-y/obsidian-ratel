@@ -178,6 +178,9 @@ import { createTokenCounter, TOKEN_BUDGET_RESERVE } from './core/token-counter';
 import { Indexer } from './subagents/indexer';
 import { ChatView, VIEW_TYPE_CHAT } from './ui/chat/ChatView';
 import { MemoryModal, shouldCreateMemoryModal } from './ui/memory-panel/MemoryModal';
+import { adaptStoreResponse } from './adapters/skill-request';
+import type { KnowledgeCitation } from './core/knowledge-launch';
+import { KnowledgeLaunch, type KnowledgeReady } from './ui/knowledge/launch';
 import { KnowledgeModal } from './ui/knowledge/KnowledgeModal';
 import { McpManageModal, shouldCreateMcpManageModal } from './ui/mcp/McpManageModal';
 import { SkillManageModal, shouldCreateSkillManageModal } from './ui/skills/SkillManageModal';
@@ -433,6 +436,7 @@ export default class RatelVaultPlugin extends Plugin {
 	/** 记忆管理 Modal 单例 — 已打开则忽略再次 open */
 	private memoryModal: MemoryModal | null = null;
 	private knowledgeModal: KnowledgeModal | null = null;
+	knowledgeLaunch!: KnowledgeLaunch;
 	/** 目标管理 Modal 单例 — 已打开则忽略再次 open */
 	private goalManageModal: GoalManageModal | null = null;
 	/** MCP 管理 Modal 单例 — 已打开则忽略再次 open */
@@ -570,13 +574,9 @@ export default class RatelVaultPlugin extends Plugin {
 		// 关键路径(S-SKILL-STORE):索引只经 requestUrl 出站,缓存落 pluginDir;安装只写 ~/.ratel/skills。
 		const storeRequestUrl: RequestUrlLike = async (options) => {
 			const response = await requestUrl({ url: options.url, method: options.method, throw: false });
-			return {
-				status: response.status,
-				text: response.text,
-				json: response.json,
-				arrayBuffer: response.arrayBuffer,
-			};
+			return adaptStoreResponse(response);
 		};
+		this.knowledgeLaunch = new KnowledgeLaunch(this, this.vaultBase, APP_VERSION);
 		this.skillIndex = new SkillIndexClient({
 			requestUrl: storeRequestUrl,
 			cachePath: path.join(pluginDir, 'skill-index-cache.json'),
@@ -1127,7 +1127,7 @@ export default class RatelVaultPlugin extends Plugin {
 	this.addCommand({
 		id: 'discover-knowledge',
 		name: tNow('knowledge.title'),
-		callback: () => this.openKnowledge(),
+		callback: () => { void this.openKnowledge(); },
 	});
 
 	// 命令:Ask vault — 唤起聊天侧栏。
@@ -1615,19 +1615,17 @@ export default class RatelVaultPlugin extends Plugin {
 	/**
 	 * 构造对话 LLM：适配器外包一层网络/429/5xx 退避（S-LLM-RETRY）。
 	 */
-	private createChatLlm() {
-		return wrapLlmChatRetry(
-			new OpenAICompatLLM({
-				apiBase: this.settings.chatApiBase,
-				// 关键路径:apiKey 不再存 settings,从钥匙串按 chatApiBase 端点类型解析;
-				// localhost Ollama 免 Key 返回 null → 空串透传给 LLM(本地服务不校验)。
-				apiKey: resolveChatApiKey(this.app, this.settings) ?? '',
-				model: this.settings.chatModel,
-				// 关键路径:部分兼容端点(如 OpenCode Go)要求自定义请求头才能路由;
-				// 用户按配置填写,这里原样透传,不参与密钥存储。
-				headers: this.settings.chatHeaders,
-			}),
-		);
+	private createChatLlm(singleAttempt = false) {
+		const client = new OpenAICompatLLM({
+			apiBase: this.settings.chatApiBase,
+			// 由钥匙串按端点类型解析，免 Key 本地服务透传空串。
+			apiKey: resolveChatApiKey(this.app, this.settings) ?? '',
+			model: this.settings.chatModel,
+			headers: this.settings.chatHeaders,
+			singleAttempt,
+		});
+		// 每次带引用出站都须重新复核。适配器回退与通用重试均不能复用旧的授权。
+		return singleAttempt ? client : wrapLlmChatRetry(client);
 	}
 
 	/**
@@ -1705,6 +1703,7 @@ export default class RatelVaultPlugin extends Plugin {
 		// 全部用可选链,避免卸载时二次 TypeError 掩盖根因。
 		this.feedbackController?.destroy();
 		// 关键路径:热重载/禁用时若记忆 Modal 仍开,close 走 onClose→unmount,onClosed 清单例引用。
+		this.knowledgeLaunch?.close();
 		this.knowledgeModal?.close();
 		this.memoryModal?.close();
 		this.mcpManageModal?.close();
@@ -1942,6 +1941,8 @@ export default class RatelVaultPlugin extends Plugin {
 			goalRound?: boolean;
 			modelMessage?: string;
 			preloadedContext?: ContextManager;
+			onKnowledgeReady?: KnowledgeReady;
+			resolveReferences?: () => Promise<string | undefined>;
 			onRetryWait?: (state: LlmRetryWait | null) => void;
 		},
 	): AsyncIterable<AgentEvent> {
@@ -1996,7 +1997,7 @@ export default class RatelVaultPlugin extends Plugin {
 				const embeddingReady =
 					!(this.embedding instanceof EmbeddingLocal) || this.embedding.isReady;
 				if (
-					shouldAutoEmbedTopics({
+					!opts?.resolveReferences && shouldAutoEmbedTopics({
 						k: K,
 						message,
 						indexCount: indexEntries.length,
@@ -2105,11 +2106,12 @@ export default class RatelVaultPlugin extends Plugin {
 						message,
 						attachments,
 						modelMessage: opts?.modelMessage,
+						resolveReferences: opts?.resolveReferences,
 						onBreadcrumb: (phase, n) => this.breadcrumbs?.mark(phase, sessionId, n),
 						onRetryWait: opts?.onRetryWait,
 					},
 					ctx,
-					this.llm,
+					opts?.resolveReferences ? this.createChatLlm(true) : this.llm,
 					this.tools,
 					this.hooks,
 					signal,
@@ -2119,9 +2121,11 @@ export default class RatelVaultPlugin extends Plugin {
 					this.skillActivator,
 					skipAdd,
 					this.attachments, // S-VISION v1.3:出站前把附件引用解析回 base64(仅内存瞬态)
+					opts?.onKnowledgeReady ? this.knowledgeLaunch.handoff(opts.onKnowledgeReady) : undefined,
 				)) {
 					if (
 						ev.type === 'error' &&
+						!opts?.resolveReferences &&
 						shouldRetryAfterOverflow({
 							code: ev.payload.code,
 							toolsAlreadyRun: false,
@@ -2213,9 +2217,15 @@ export default class RatelVaultPlugin extends Plugin {
 	}
 
 	/** 显式打开梳理入口，只在当前活动的本地向量空间上执行分析。 */
-	openKnowledge(insert?: (text: string) => void): void {
-		if (this.knowledgeModal) return;
-		const modal = new KnowledgeModal(this, this.vaultBase, () => {
+	async openKnowledge(insert?: (block: Omit<KnowledgeCitation,'sessionId'>) => void, identity?:string): Promise<boolean> {
+		if (this.knowledgeModal) return false;
+		const entry=await this.knowledgeLaunch.resolve();
+		if (!entry.ok || (identity && identity!==entry.identity)) {
+			this.knowledgeLaunch.unavailable(entry.ok ? 'modified' : entry.reason);
+			return false;
+		}
+		if (this.knowledgeModal) return false;
+		const modal = new KnowledgeModal(this, this.vaultBase, entry, () => {
 			const identity = this.indexConfigIdentity;
 			if (!identity || this.indexUnavailable || !this.settings.autoIndex || !this.settings.indexThreadMode
 				|| this.settings.embedProvider !== 'local' || this.settings.embedLocalModel !== 'Xenova/bge-small-zh-v1.5'
@@ -2231,6 +2241,7 @@ export default class RatelVaultPlugin extends Plugin {
 		}, () => { if (this.knowledgeModal === modal) this.knowledgeModal = null; }, insert);
 		this.knowledgeModal = modal;
 		modal.open();
+		return true;
 	}
 
 	// ==================== 索引运行时装配(代际 / owner / 日志 / 协调器 / 看护)====================

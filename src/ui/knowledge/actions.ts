@@ -3,6 +3,7 @@
  * @description 梳理面板可用的操作。宿主核对权限后才能发布、写回和调用模型
  * @module ui/knowledge/actions
  */
+import type { BudgetLimits, BudgetPreview } from '../../core/knowledge-budget';
 import type { Excerpt } from '../../core/knowledge-evidence';
 import type { FactReview, ReviewedFact } from '../../core/knowledge-review';
 import type { ReviewedRelation } from '../../core/knowledge-relations';
@@ -17,6 +18,8 @@ export interface Comparison {
 	excerpts: Excerpt[];
 	model: string;
 	estimated: number;
+	questions?: string;
+	outputLimit?: number;
 	decision: string;
 	/** 旧版整组判断没有全文版本，只供用户单独核对。 */
 	legacyDecision?: string;
@@ -31,7 +34,8 @@ export interface KnowledgeActions {
 	compare(paths:string[],offsets?:number[]):Promise<Comparison>;
 	relations():ReviewedRelation[];
 	reviewRelation(relation:ReviewedRelation,review:FactReview | null):Promise<void>;
-	analyze():Promise<ReviewedFact[]>;
+	previewBudget?(limits:BudgetLimits):BudgetPreview|undefined;
+	analyze(limits?:BudgetLimits):Promise<ReviewedFact[]>;
 	discoveries():Discovery[];
 	unknowns():string[];
 	reviewDiscovery(row:Discovery,review:FactReview|null):Promise<void>;
@@ -44,6 +48,7 @@ export interface KnowledgeActions {
 	remember(decision:string):Promise<void>;
 	forget():Promise<void>;
 	clearCache?():Promise<void>;
-	save(markdown:string):Promise<void>;
+	previewSave?():string;
+	save(markdown:string,target?:string):Promise<void>;
 	insert?: (markdown:string)=>Promise<void>;
 }
