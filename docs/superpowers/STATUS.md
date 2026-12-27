@@ -19,7 +19,7 @@
 
 | ID | 文件 | 状态 | 创建日期 | 备注 |
 |---|---|---|---|---|
-| S-SKILL-AUTHOR | [2026-12-27-ratel-skill-author-design.md](specs/2026-12-27-ratel-skill-author-design.md) | Active | 2026-12-27 | [GOAL-2-001](../prd/2.0/capabilities/skill-ecosystem.md) 外部 Agent 编写 Ratel 技能。按版本查工具、离线验证与投稿准备。待设计确认，未启动实现 |
+| S-SKILL-AUTHOR | [2026-12-27-ratel-skill-author-design.md](specs/2026-12-27-ratel-skill-author-design.md) | Active | 2026-12-27 | [GOAL-2-001](../prd/2.0/capabilities/skill-ecosystem.md) 外部 Agent 编写 Ratel 技能。通过一个版本指南链接查工具、编写并验证技能。待设计确认，未启动实现 |
 | S-KM-04 | [2026-12-26-knowledge-mining-design.md](specs/2026-12-26-knowledge-mining-design.md) | Active | 2026-12-26 | [KM-04](../prd/2.0/capabilities/knowledge-mining.md) 分支已支持跨主题选材和单组复核。12-27 修订待评审，涉及双层向量、本体关系、两种权重与成本预算，尚未实施。[模型实测](../research/2.0/2026-12-26-knowledge-mining-embedding-probe.md) |
 | S-LLM-OUTPUT | [2026-12-08-llm-output-limit-design.md](specs/2026-12-08-llm-output-limit-design.md) | Draft | 2026-12-08 | REQ-1-LLM-001 设计正文（方案 A：档案级可空值 + 省略默认）；PRD 见 docs/prd/llm-output-limit.md；**待用户评审（连同需求确认一起）** |
 | S-ADAPTIVE-INDEX | [2026-11-02-adaptive-indexing.md](specs/2026-11-02-adaptive-indexing.md) | Active | 2026-11-02 | BUG-1-INDEX-PERF-001；[总体架构](../architecture/proposals/2026-11-02-index-runtime.md)与 spec 自审通过；2026-11-02 确定交付目标「索引期间 Obsidian 能正常使用」，M1 线程与可靠性、M2 自适应后置，验收分正确性/流畅度/效率三组；关联 P-ADAPTIVE-INDEX，**M1 代码已完成，宿主验收待执行** |
