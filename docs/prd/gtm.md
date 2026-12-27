@@ -40,12 +40,12 @@
 
 ### 建议首屏
 
-- 中文标题草案为「面向 AI 时代的知识沉淀、消费与生产」。
-- 中文说明可写「在 Obsidian 里，用 Ratel 把零散的记录整理成经验，回到原文核对依据，再和 AI 一起写出下一份方案。」
+- 中文主标题为「面向 AI 时代的知识沉淀、消费与生产」。
+- 副标题说明知识积累如何帮助用户解决问题。当前文案为「让 AI 用好你在 Obsidian 中积累的知识，帮你做出更有依据的判断，找到解决问题的新思路。」
 - 英文标题草案为 “Capture, apply, and create knowledge with AI”。
 - 英文说明可写 “In Obsidian, use Ratel to turn scattered notes into lessons, check the original sources, and draft your next proposal with AI.”
 
-首屏保留开始使用和查看示例两个入口。上述标题供视觉评审，品牌口号另行确定。
+首屏保留开始使用和查看应用场景两个入口。首页场景可以展开查看。使用指南、技能商店、开发者中心和更新日志各有独立地址。开发者中心按版本提供可直接发给 AI 的指南链接。详见[官网设计](../superpowers/specs/2026-12-27-ratel-site.md)。品牌口号另行确定。
 
 ### README 信息架构
 
