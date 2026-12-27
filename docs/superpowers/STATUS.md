@@ -19,6 +19,7 @@
 
 | ID | 文件 | 状态 | 创建日期 | 备注 |
 |---|---|---|---|---|
+| S-KM-04-SKILL | [2026-12-27-knowledge-mining-skill-design.md](specs/2026-12-27-knowledge-mining-skill-design.md) | Active | 2026-12-27 | [KM-04](../prd/2.0/capabilities/knowledge-mining.md) 官方知识挖掘技能。商店独立安装、本地选材与单组证据复核。待设计确认，未实现技能接入或上架 |
 | S-WEB-01 | [2026-12-27-ratel-site.md](specs/2026-12-27-ratel-site.md) | Active | 2026-12-27 | GOAL-2-001 · 五栏目静态官网与开发参考，未部署 |
 | S-SKILL-AUTHOR | [2026-12-27-ratel-skill-author-design.md](specs/2026-12-27-ratel-skill-author-design.md) | Active | 2026-12-27 | [GOAL-2-001](../prd/2.0/capabilities/skill-ecosystem.md) 外部 Agent 编写 Ratel 技能。通过一个版本指南链接查工具、编写并验证技能。待设计确认，未启动实现 |
 | S-KM-04 | [2026-12-26-knowledge-mining-design.md](specs/2026-12-26-knowledge-mining-design.md) | Active | 2026-12-26 | [KM-04](../prd/2.0/capabilities/knowledge-mining.md) 分支已支持跨主题选材和单组复核。12-27 修订待评审，涉及双层向量、本体关系、两种权重与成本预算，尚未实施。[模型实测](../research/2.0/2026-12-26-knowledge-mining-embedding-probe.md) |
