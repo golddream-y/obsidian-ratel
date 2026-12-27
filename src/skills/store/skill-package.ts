@@ -6,7 +6,11 @@
  */
 
 import { gunzipSync } from 'node:zlib';
-import matter from 'gray-matter';
+import { parseSkillFrontmatter } from '../skill-frontmatter';
+import {
+	KNOWLEDGE_MANIFEST_BYTES, KNOWLEDGE_QUESTIONS_PATH, KNOWLEDGE_SKILL_NAME,
+	isKnowledgePackage, knowledgeQuestions, parseSkillAnalysis,
+} from '../analysis-manifest';
 import {
 	SKILL_NAME_PATTERN,
 	isExactSemver,
@@ -348,7 +352,7 @@ export function validateSkillPackage(extracted: ExtractedSkillPackage, entry: Sk
 	// 关键路径:frontmatter 可解析、name 与索引一致、description 非空。
 	let data: Record<string, unknown>;
 	try {
-		const parsed = matter(Buffer.from(skillRaw).toString('utf-8'));
+		const parsed = parseSkillFrontmatter(Buffer.from(skillRaw).toString('utf-8'));
 		data = parsed.data;
 	} catch {
 		throw new SkillPackageError('frontmatter', 'parse');
@@ -369,6 +373,17 @@ export function validateSkillPackage(extracted: ExtractedSkillPackage, entry: Sk
 	const pkgRaw = extracted.files.get('package.json');
 	if (!pkgRaw) throw new SkillPackageError('packageJson', 'missing');
 	validatePackageJson(pkgRaw, entry);
+	if (isKnowledgePackage(entry)) {
+		if (skillRaw.byteLength > KNOWLEDGE_MANIFEST_BYTES) throw new SkillPackageError('size', 'SKILL.md');
+		if (skillName !== KNOWLEDGE_SKILL_NAME || !parseSkillAnalysis(data.analysis)) {
+			throw new SkillPackageError('frontmatter', 'analysis');
+		}
+		if (hasScripts) throw new SkillPackageError('hasScripts', 'analysis');
+		if (entry.peers?.length) throw new SkillPackageError('packageJson', 'peers');
+		if (!knowledgeQuestions(extracted.files.get(KNOWLEDGE_QUESTIONS_PATH))) {
+			throw new SkillPackageError('frontmatter', KNOWLEDGE_QUESTIONS_PATH);
+		}
+	}
 }
 
 /** 校验 package.json 分发字段与禁止项(spec §3.2)。 */
@@ -380,6 +395,9 @@ function validatePackageJson(raw: Uint8Array, entry: SkillIndexEntry): void {
 		throw new SkillPackageError('packageJson', 'json');
 	}
 	if (typeof pkg.name !== 'string' || pkg.name.length === 0) {
+		throw new SkillPackageError('packageJson', 'name');
+	}
+	if (isKnowledgePackage(entry) && pkg.name !== entry.package) {
 		throw new SkillPackageError('packageJson', 'name');
 	}
 	if (pkg.version !== entry.version) throw new SkillPackageError('packageJson', 'version');
@@ -431,6 +449,9 @@ function validatePackageJson(raw: Uint8Array, entry: SkillIndexEntry): void {
 	if (scripts !== undefined) {
 		if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) {
 			throw new SkillPackageError('packageJson', 'scripts');
+		}
+		if (isKnowledgePackage(entry) && Object.keys(scripts).length) {
+			throw new SkillPackageError('installScript', 'scripts');
 		}
 		const lifecycle = ['preinstall', 'install', 'postinstall', 'prepare', 'prepack', 'postpack'];
 		for (const key of lifecycle) {

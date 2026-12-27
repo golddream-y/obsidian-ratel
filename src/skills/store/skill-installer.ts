@@ -6,9 +6,10 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import {
+	SKILL_NAME_PATTERN,
 	compareSemver,
 	isMinAppVersionSatisfied,
 	type RequestUrlLike,
@@ -23,14 +24,17 @@ import {
 } from './skill-package';
 import {
 	collectFingerprints,
+	computeTreeHash,
 	detectDrift,
 	pathExists,
 	readStoreState,
 	repairCorruptStoreState,
 	resolveStorePaths,
 	revokeChangedScriptTrust,
+	scriptFingerprints,
 	writeStoreStateAtomic,
 	type SkillFingerprints,
+	type StorePreviousRecord,
 	type StoreSkillRecord,
 	type StoreState,
 	type StoreStateReadResult,
@@ -138,6 +142,17 @@ export interface RollbackResult {
 	trustedScripts: string[];
 }
 
+/** 离线读取结果，失败时不暴露未经验证的文件。 */
+type ManagedFile =
+	| { ok: true; record: StoreSkillRecord; bytes: Uint8Array }
+	| { ok: false; reason: 'missing' | 'invalid' | 'shadowed' | 'modified' };
+
+/** 更新和回滚共用同一个备份格式，保留该版安装时的来源和摘要。 */
+function backupRecord(record: StoreSkillRecord, savedAt: string): StorePreviousRecord {
+	const { package: packageName, channel, minAppVersion, version, integrity, treeHash, files } = record;
+	return { package: packageName, channel, minAppVersion, version, integrity, treeHash, files, savedAt };
+}
+
 /**
  * 商店安装器 — 只负责文件与清单事务,不碰 settings、不调 reloadSkills。
  *
@@ -197,6 +212,35 @@ export class SkillInstaller {
 	/** 读取托管清单(损坏时 corrupt=true,不删任何目录)。 */
 	async getState(): Promise<StoreStateReadResult> {
 		return readStoreState(this.paths.statePath);
+	}
+
+	/**
+	 * 在安装事务队列中核对生效目录和整包摘要，仅交出本次已核对的普通文件。
+	 * @param name - 目标技能名
+	 * @param dir - 注册表选中的目录，缺失时区分尚未安装与损坏的安装
+	 * @param relativePath - 仅与扫描所得路径匹配，不拼接为磁盘路径
+	 */
+	async readVerifiedFile(name: string, dir: string | undefined, relativePath: string): Promise<ManagedFile> {
+		return this.runExclusive<ManagedFile>(async () => {
+			if (!SKILL_NAME_PATTERN.test(name)) return { ok: false, reason: 'invalid' };
+			const { state, corrupt } = await this.getState();
+			if (corrupt) return { ok: false, reason: 'invalid' };
+			const expected = path.resolve(this.options.globalSkillsDir, name);
+			if (dir && path.resolve(dir) !== expected) return { ok: false, reason: 'shadowed' };
+			const record = state.skills[name];
+			if (!record) return { ok: false, reason: await pathExists(expected) ? 'invalid' : 'missing' };
+			if (!dir) return { ok: false, reason: 'modified' };
+			if (!record.files[relativePath] || record.treeHash !== computeTreeHash(record.files)) {
+				return { ok: false, reason: 'invalid' };
+			}
+			if (!(await lstat(expected)).isDirectory()) return { ok: false, reason: 'modified' };
+			let bytes: Uint8Array | undefined;
+			const actual = await collectFingerprints(expected, (rel, content) => {
+				if (rel === relativePath) bytes = content;
+			});
+			if (!bytes || detectDrift(record, actual).drift) return { ok: false, reason: 'modified' };
+			return { ok: true, record, bytes };
+		});
 	}
 
 	/**
@@ -297,17 +341,16 @@ export class SkillInstaller {
 		try {
 			await this.renameFile(swapDir, prevDir);
 		} catch (err) {
-			// 关键路径:prev 位换不回去时把新目标退回旧版,保持两边与操作前一致。
-			await rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
-			await this.renameFile(prevDir, targetDir).catch(() => undefined);
-			await this.renameFile(swapDir, prevDir).catch(() => undefined);
+			// 修复:第三次改名失败时，目标目录是用户可能改过的备份，必须先移回原位。
+			await this.renameFile(targetDir, prevDir).catch(() => undefined);
+			await this.renameFile(swapDir, targetDir).catch(() => undefined);
 			throw new SkillStoreError('installFailed', String(err));
 		}
 
 		const now = this.now().toISOString();
 		let restoredPrints: SkillFingerprints;
 		try {
-			// 关键路径:回滚后以磁盘实际内容为准重算指纹,同步 files/scripts/treeHash。
+			// 关键路径:磁盘脚本只用于撤销授权，绝不把本地修改当成原始安装摘要。
 			restoredPrints = await collectFingerprints(targetDir);
 		} catch (err) {
 			const undo = path.join(this.paths.tmpDir, `${this.newId()}-undo`);
@@ -316,21 +359,20 @@ export class SkillInstaller {
 			await this.renameFile(undo, prevDir).catch(() => undefined);
 			throw new SkillStoreError('installFailed', String(err));
 		}
+		const previous = record.previous;
 		const restored: StoreSkillRecord = {
 			...record,
-			version: record.previous.version,
-			integrity: record.previous.integrity,
-			treeHash: restoredPrints.treeHash,
-			files: restoredPrints.files,
-			scripts: restoredPrints.scripts,
+			// 旧版清单沿用此前的展示信息，但缺少版本自己的来源就不能获得分析权限。
+			package: previous.package ?? record.package,
+			channel: previous.channel ?? record.channel,
+			minAppVersion: previous.package && previous.channel ? previous.minAppVersion : undefined,
+			version: previous.version,
+			integrity: previous.integrity,
+			treeHash: previous.treeHash,
+			files: previous.files,
+			scripts: scriptFingerprints(previous.files),
 			updatedAt: now,
-			previous: {
-				version: record.version,
-				integrity: record.integrity,
-				treeHash: record.treeHash,
-				files: record.files,
-				savedAt: now,
-			},
+			previous: backupRecord(record, now),
 		};
 		const nextState: StoreState = {
 			...state,
@@ -347,12 +389,14 @@ export class SkillInstaller {
 			await this.renameFile(undo, prevDir).catch(() => undefined);
 			throw new SkillStoreError('stateWriteFailed', String(err));
 		}
-		// 关键路径:回滚同样按 fingerprint 重算脚本信任 —— 与更新共用同一套撤销口径。
+		// 关键路径:只有两次安装的脚本与回滚后的磁盘三者相同才保留旧授权。
 		const trust = this.resolveScriptTrust(
 			trustedScripts,
 			name,
 			record.scripts,
-			restoredPrints.scripts,
+			Object.fromEntries(Object.entries(restored.scripts).filter(
+				([rel, hash]) => restoredPrints.scripts[rel] === hash,
+			)),
 		);
 		return { version: restored.version, ...trust };
 	}
@@ -639,6 +683,7 @@ export class SkillInstaller {
 		const record: StoreSkillRecord = {
 			package: entry.package,
 			channel: entry.channel,
+			minAppVersion: entry.minAppVersion,
 			version: entry.version,
 			integrity: entry.integrity,
 			installedAt: previous?.installedAt ?? stamp,
@@ -648,15 +693,7 @@ export class SkillInstaller {
 			scripts: fingerprints.scripts,
 			lastCheckedAt: previous?.lastCheckedAt,
 		};
-		if (previous) {
-			record.previous = {
-				version: previous.version,
-				integrity: previous.integrity,
-				treeHash: previous.treeHash,
-				files: previous.files,
-				savedAt: stamp,
-			};
-		}
+		if (previous) record.previous = backupRecord(previous, stamp);
 		return record;
 	}
 

@@ -5,7 +5,9 @@
  * @depends gray-matter, ports/skill-port, skills/types
  */
 
-import matter from 'gray-matter';
+import { parseSkillFrontmatter } from './skill-frontmatter';
+import { parseSkillAnalysis } from './analysis-manifest';
+import { hashBytes } from './store/store-state';
 import type { SkillPort } from '../ports/skill-port';
 import type { Skill, SkillManifest, SkillActivation, SkillLoadWarning } from './types';
 
@@ -86,11 +88,12 @@ export class SkillLoader {
 		const skillPath = `${port.rootDir}/${folderName}`;
 		try {
 			const raw = await port.readSkillManifest(folderName);
-			const parsed = matter(raw);
+			const parsed = parseSkillFrontmatter(raw);
 			const manifest = this.buildManifest(parsed.data, folderName, skillPath, warnings);
 			if (!manifest) return undefined;
 			return {
 				manifest,
+				...(manifest.analysis ? { manifestHash: hashBytes(Buffer.from(raw, 'utf8')) } : {}),
 				// 关键路径:gray-matter 的 content 是 frontmatter 之后的正文。
 				instructions: parsed.content.trim(),
 				source: port.source,
@@ -136,6 +139,11 @@ export class SkillLoader {
 		const enabled = typeof data.enabled === 'boolean' ? data.enabled : true;
 		const tags = Array.isArray(data.tags) ? data.tags.filter((t): t is string => typeof t === 'string') : [];
 		const i18nDescription = this.extractI18nDescription(data.i18n, skillPath, warnings);
+		const analysis = parseSkillAnalysis(data.analysis);
+		if (data.analysis !== undefined && !analysis) {
+			// 关键路径:无效声明仍保留普通技能和同名覆盖关系，避免绕过更高优先级来源。
+			warnings.push({ path: skillPath, message: 'analysis 声明不受支持，已忽略' });
+		}
 		return {
 			name,
 			description,
@@ -145,6 +153,7 @@ export class SkillLoader {
 			activation,
 			tags,
 			i18nDescription,
+			analysis,
 		};
 	}
 

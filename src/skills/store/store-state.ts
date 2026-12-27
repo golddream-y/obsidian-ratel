@@ -41,6 +41,10 @@ export function resolveStorePaths(globalSkillsDir: string): StorePaths {
 
 /** 上一版元数据(只保留一版)。 */
 export interface StorePreviousRecord {
+	/** 旧清单可能没有来源和最低宿主版本，不补猜分析权限。 */
+	package?: string;
+	channel?: string;
+	minAppVersion?: string;
 	version: string;
 	integrity: string;
 	treeHash: string;
@@ -52,6 +56,8 @@ export interface StorePreviousRecord {
 export interface StoreSkillRecord {
 	package: string;
 	channel: string;
+	/** 安装时已验证的索引要求，兼容旧版无此字段的普通技能。 */
+	minAppVersion?: string;
 	version: string;
 	integrity: string;
 	installedAt: string;
@@ -155,6 +161,9 @@ function isStringRecord(value: unknown): value is Record<string, string> {
 function isPreviousRecord(value: unknown): value is StorePreviousRecord {
 	if (!isPlainObject(value)) return false;
 	return (
+		(value.package === undefined || isNonEmptyString(value.package)) &&
+		(value.channel === undefined || typeof value.channel === 'string') &&
+		(value.minAppVersion === undefined || isNonEmptyString(value.minAppVersion)) &&
 		isNonEmptyString(value.version) &&
 		isNonEmptyString(value.integrity) &&
 		isNonEmptyString(value.treeHash) &&
@@ -169,6 +178,7 @@ function isStoreRecord(value: unknown): value is StoreSkillRecord {
 	if (
 		!isNonEmptyString(value.package) ||
 		typeof value.channel !== 'string' ||
+		(value.minAppVersion !== undefined && !isNonEmptyString(value.minAppVersion)) ||
 		!isNonEmptyString(value.version) ||
 		!isNonEmptyString(value.integrity) ||
 		!isNonEmptyString(value.installedAt) ||
@@ -235,23 +245,34 @@ export function computeTreeHash(files: Record<string, string>): string {
  * 关键路径:目录不计入;符号链接按「链接目标」计入,任何非普通文件都会造成 drift,
  * 不会被静默忽略。文件读取失败向上抛出,由调用方归类为「无法核对」。
  */
-export async function collectFingerprints(skillDir: string): Promise<SkillFingerprints> {
+export async function collectFingerprints(
+	skillDir: string,
+	onFile?: (rel: string, bytes: Uint8Array) => void,
+): Promise<SkillFingerprints> {
 	const files: Record<string, string> = {};
-	await walk(skillDir, '', files);
+	await walk(skillDir, '', files, onFile);
+	return { files, scripts: scriptFingerprints(files), treeHash: computeTreeHash(files) };
+}
+
+/** 从同一版的文件摘要派生脚本基线，回滚时不得从磁盘重建信任。 */
+export function scriptFingerprints(files: Record<string, string>): Record<string, string> {
 	const scripts: Record<string, string> = {};
 	for (const [rel, hash] of Object.entries(files)) {
 		if (rel.startsWith('scripts/')) scripts[rel] = hash;
 	}
-	return { files, scripts, treeHash: computeTreeHash(files) };
+	return scripts;
 }
 
 /** 深度优先遍历目录,填充相对路径 → 指纹。 */
-async function walk(root: string, prefix: string, out: Record<string, string>): Promise<void> {
+async function walk(
+	root: string, prefix: string, out: Record<string, string>,
+	onFile?: (rel: string, bytes: Uint8Array) => void,
+): Promise<void> {
 	const entries = await readdir(path.join(root, prefix), { withFileTypes: true });
 	for (const entry of entries) {
 		const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
 		if (entry.isDirectory()) {
-			await walk(root, rel, out);
+			await walk(root, rel, out, onFile);
 			continue;
 		}
 		const abs = path.join(root, rel);
@@ -260,7 +281,10 @@ async function walk(root: string, prefix: string, out: Record<string, string>): 
 			continue;
 		}
 		if (!entry.isFile()) continue;
-		out[rel] = hashBytes(await readFile(abs));
+		const bytes = await readFile(abs);
+		out[rel] = hashBytes(bytes);
+		// 关键路径:入口消费的是已计算摘要的同一批字节，避免核对后再次打开不同内容。
+		onFile?.(rel, bytes);
 	}
 }
 
@@ -287,8 +311,7 @@ export function detectDrift(
 /**
  * 安装/更新后撤销发生变化的脚本信任(spec §9「脚本信任」)。
  *
- * 关键路径:只移除「旧版本存在且内容变化/被删除」的 `name/scriptPath` 条目;
- * 未变化脚本的授权保留,新增脚本天然未受信。其他技能的条目不受影响。
+ * 关键路径:仅两版都有相同原始指纹时保留授权。其他技能的条目不受影响。
  */
 export function revokeChangedScriptTrust(
 	trusted: string[],
@@ -299,10 +322,13 @@ export function revokeChangedScriptTrust(
 	const prefix = `${skillName}/`;
 	return trusted.filter((scriptId) => {
 		if (!scriptId.startsWith(prefix)) return true;
-		const rel = scriptId.slice(prefix.length);
-		const before = previousScripts[rel];
-		if (before === undefined) return true;
-		return nextScripts[rel] === before;
+		// 修复:运行工具的授权路径相对 scripts/，商店指纹相对技能根目录。
+		const rel = scriptId.slice(prefix.length).split(path.sep).join('/');
+		const key = `scripts/${rel}`;
+		// 两版均无对应运行路径时才识别旧的包内路径，避免把嵌套 scripts/ 认成顶层。
+		const file = rel.startsWith('scripts/') && !(key in previousScripts) && !(key in nextScripts)
+			? rel : key;
+		return previousScripts[file] !== undefined && nextScripts[file] === previousScripts[file];
 	});
 }
 

@@ -108,7 +108,7 @@ afterEach(async () => {
 /** 构造安装器;失败矩阵通过可注入的 rename / writeState 实现。 */
 function makeInstaller(
 	requestUrl: RequestUrlLike,
-	overrides: Pick<SkillInstallerOptions, 'rename' | 'writeState'> = {},
+	overrides: Partial<Pick<SkillInstallerOptions, 'rename' | 'writeState' | 'appVersion'>> = {},
 ): SkillInstaller {
 	let counter = 0;
 	return new SkillInstaller({
@@ -225,6 +225,35 @@ describe('全新安装', () => {
 });
 
 describe('更新、回滚与卸载', () => {
+	it('回滚 - 不同渠道和版本要求 - 还原独立的安装记录并保留本地修改痕迹', async () => {
+		const one = makeTarball({ files: [{ path: 'package/references/one.md', data: '原件' }] });
+		const installer = makeInstaller(makeRegistry(one.integrity, one.bytes));
+		const first = makeEntry(one.integrity, { channel: 'recommended', package: 'other' });
+		await installer.install(first, []);
+		const original = (await installer.getState()).state.skills[first.name]!;
+		const reference = path.join(globalSkillsDir, first.name, 'references', 'one.md');
+		await writeFile(reference, '保留用户修改');
+
+		const two = makeTarball({ version: '1.3.0' });
+		const next = makeEntry(two.integrity, { version: '1.3.0', minAppVersion: '1.7.0' });
+		const upgraded = makeInstaller(makeRegistry(two.integrity, two.bytes), { appVersion: '1.7.0' });
+		await upgraded.install(next, []);
+		const current = (await upgraded.getState()).state.skills[first.name]!;
+		const offline = makeInstaller(vi.fn());
+		await offline.rollback(first.name, []);
+		const restored = (await offline.getState()).state.skills[first.name]!;
+		expect(restored.treeHash).toBe(original.treeHash);
+		expect(restored.files).toEqual(original.files);
+		expect(await readFile(reference, 'utf8')).toBe('保留用户修改');
+		expect((await offline.describeInstalled([]))[0]?.changed).toEqual(['references/one.md']);
+		const identity = (entry: SkillIndexEntry) => ({
+			package: entry.package, channel: entry.channel, version: entry.version,
+			minAppVersion: entry.minAppVersion, integrity: entry.integrity,
+		});
+		expect(current).toMatchObject({ ...identity(next), previous: identity(first) });
+		expect(restored).toMatchObject({ ...identity(first), previous: identity(next) });
+	});
+
 	it('更新 - 旧版进入 previous - 回滚后版本与 treeHash 恢复', async () => {
 		const v1 = makeTarball({ version: '1.2.0' });
 		const installerV1 = makeInstaller(makeRegistry(v1.integrity, v1.bytes));
@@ -509,6 +538,18 @@ describe('回滚脚本信任与失败矩阵', () => {
 		expect(result.trustedScripts).toEqual(['daily-ledger/scripts/report.js']);
 	});
 
+	it.each(['daily-ledger/report.js', 'daily-ledger/scripts/report.js'])(
+		'回滚 - 原本相同的脚本备份已改写 - 撤销 %s 授权并保留原始指纹', async (scriptId) => {
+			const installer = await prepareRollback('same', 'same');
+			const original = (await installer.getState()).state.skills['daily-ledger']!.scripts;
+			await writeFile(path.join(globalSkillsDir, '.store/prev/daily-ledger/scripts/report.js'), '修改');
+			const result = await installer.rollback('daily-ledger', [scriptId]);
+			expect(result.trustedScripts).toEqual([]);
+			expect(result.revokedScripts).toEqual([scriptId]);
+			expect((await installer.getState()).state.skills['daily-ledger']?.scripts).toEqual(original);
+		},
+	);
+
 	it('当前版本没有脚本基线 - 回滚撤销该技能名下全部授权', async () => {
 		const v1 = makeTarball({ files: [{ path: 'package/scripts/report.js', data: 'v1' }] });
 		await makeInstaller(makeRegistry(v1.integrity, v1.bytes)).install(
@@ -534,6 +575,17 @@ describe('回滚脚本信任与失败矩阵', () => {
 		const { state } = await readStoreState(resolveStorePaths(globalSkillsDir).statePath);
 		expect(state.skills['daily-ledger']?.version).toBe('1.3.0');
 		expect(await readFile(path.join(globalSkillsDir, 'daily-ledger', 'scripts', 'report.js'), 'utf-8')).toBe('v2');
+		expect(await listTmp()).toEqual([]);
+	});
+
+	it('回滚 - 第三步改名失败 - 保留当前版和手改的备份', async () => {
+		await prepareRollback('v1', 'v2');
+		const backup = path.join(globalSkillsDir, '.store/prev/daily-ledger/scripts/report.js');
+		await writeFile(backup, '保留我的修改');
+		const installer = makeInstaller(vi.fn(), { rename: failRenameAt(3) });
+		await expect(installer.rollback('daily-ledger', [])).rejects.toMatchObject({ code: 'installFailed' });
+		expect(await readFile(backup, 'utf8')).toBe('保留我的修改');
+		expect(await readFile(path.join(globalSkillsDir, 'daily-ledger/scripts/report.js'), 'utf8')).toBe('v2');
 		expect(await listTmp()).toEqual([]);
 	});
 

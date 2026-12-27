@@ -90,6 +90,27 @@ describe('treeHash 与指纹', () => {
 });
 
 describe('脚本信任撤销', () => {
+	it('授权核对 - 运行工具使用 scripts 目录内的相对路径 - 仅保留原件未变的授权', () => {
+		const trusted = ['demo/report.js', 'demo/sub/keep.js', 'demo/sub/gone.js', 'demo/new.js', 'other/report.js'];
+		const next = revokeChangedScriptTrust(
+			trusted,
+			'demo',
+			{ 'scripts/report.js': 'old', 'scripts/sub/keep.js': 'same', 'scripts/sub/gone.js': 'old' },
+			{ 'scripts/report.js': 'new', 'scripts/sub/keep.js': 'same', 'scripts/new.js': 'new' },
+		);
+		expect(next).toEqual(['demo/sub/keep.js', 'other/report.js']);
+	});
+
+	it('授权核对 - 运行路径也有一层 scripts - 不把顶层同名原件当成嵌套脚本', () => {
+		const next = revokeChangedScriptTrust(
+			['demo/report.js', 'demo/scripts/report.js'],
+			'demo',
+			{ 'scripts/report.js': 'same', 'scripts/scripts/report.js': 'old' },
+			{ 'scripts/report.js': 'same', 'scripts/scripts/report.js': 'new' },
+		);
+		expect(next).toEqual(['demo/report.js']);
+	});
+
 	it('脚本内容变化 - 撤销该脚本授权 - 未变化脚本与其他技能保留', () => {
 		const trusted = ['demo/scripts/a.js', 'demo/scripts/b.js', 'other/scripts/a.js'];
 		const next = revokeChangedScriptTrust(

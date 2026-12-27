@@ -2,8 +2,10 @@
  * @file src/skills/types.ts
  * @description Skill 机制核心类型 — Skill / SkillManifest / SkillSource / SkillActivation
  * @module skills/types
- * @depends prompts/types(仅 PromptSectionId 引用,无运行时依赖)
+ * @depends skills/analysis-manifest(仅类型)
  */
+
+import type { SkillAnalysis } from './analysis-manifest';
 
 /**
  * Skill 来源标识,对应三源合并存储的优先级。
@@ -62,6 +64,8 @@ export interface SkillManifest {
 	tags: string[];
 	/** 多语言 description,locale → 文案 */
 	i18nDescription?: SkillI18nDescription;
+	/** 可选的分析能力声明，实际授权由宿主在每次使用前核对。 */
+	analysis?: SkillAnalysis;
 }
 
 /**
@@ -75,6 +79,8 @@ export interface SkillManifest {
 export interface Skill {
 	/** Manifest(frontmatter 解析结果) */
 	manifest: SkillManifest;
+	/** 声明分析能力时，绑定加载器实际解析的 SKILL.md 原文。 */
+	manifestHash?: string;
 	/** SKILL.md 正文(frontmatter 之后的全部内容) */
 	instructions: string;
 	/** 来源 */

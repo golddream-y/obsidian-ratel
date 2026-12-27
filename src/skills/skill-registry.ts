@@ -30,6 +30,8 @@ export class SkillRegistry {
 	private activeSkills = new Set<string>();
 	/** 用户手动 toggle 的 enabled 覆盖(name → boolean);未在 map 中则用 manifest.enabled */
 	private enabledOverrides = new Map<string, boolean>();
+	/** 已经签发过本地入口的技能，在停用或被替换后使旧授权失效。 */
+	private entryRevisions = new Map<string, number>();
 
 	/**
 	 * 全量替换已加载 skill(供 main.ts reload 调用)。
@@ -43,7 +45,17 @@ export class SkillRegistry {
 	 * @param warnings - Loader 产生的 warning 列表
 	 */
 	reload(skills: Skill[], warnings: SkillLoadWarning[]): void {
-		this.skills = new Map(skills.map((s) => [s.manifest.name, s]));
+		const next = new Map(skills.map((s) => [s.manifest.name, s]));
+		for (const [name, revision] of this.entryRevisions) {
+			const before = this.skills.get(name);
+			const after = next.get(name);
+			// 关键路径:重载本身不能撤销授权，只在有效来源、声明或启用状态发生变化时失效。
+			if (before?.source !== after?.source || before?.dir !== after?.dir ||
+				before?.manifestHash !== after?.manifestHash || before?.manifest.enabled !== after?.manifest.enabled) {
+				this.entryRevisions.set(name, revision + 1);
+			}
+		}
+		this.skills = next;
 		this.warnings = warnings;
 		// 关键路径:清理已不存在的 active skill。
 		for (const name of Array.from(this.activeSkills)) {
@@ -76,6 +88,12 @@ export class SkillRegistry {
 		return this.skills.get(name);
 	}
 
+	/** 获取本次宿主运行中该技能的授权代次，停用后即使重新启用也不复用原代次。 */
+	getEntryRevision(name: string): number {
+		if (!this.entryRevisions.has(name)) this.entryRevisions.set(name, 0);
+		return this.entryRevisions.get(name)!;
+	}
+
 	/**
 	 * 判断 skill 是否启用(考虑 manifest.enabled 与 enabledOverrides)。
 	 *
@@ -95,6 +113,8 @@ export class SkillRegistry {
 	 */
 	setEnabled(name: string, enabled: boolean): void {
 		if (!this.skills.has(name)) return;
+		const revision = this.entryRevisions.get(name);
+		if (revision !== undefined && this.isEnabled(name) !== enabled) this.entryRevisions.set(name, revision + 1);
 		this.enabledOverrides.set(name, enabled);
 		// 关键路径:禁用时清掉 active 状态,避免 instructions 仍在 system prompt 里。
 		if (!enabled) {
@@ -111,7 +131,14 @@ export class SkillRegistry {
 	 * @param record - settings.skillEnabled(name → 是否启用)
 	 */
 	applyEnabledOverrides(record: Record<string, boolean>): void {
-		this.enabledOverrides = new Map(Object.entries(record));
+		const next = new Map(Object.entries(record));
+		for (const [name, revision] of this.entryRevisions) {
+			const skill = this.skills.get(name);
+			if (skill && this.isEnabled(name) !== (next.get(name) ?? skill.manifest.enabled)) {
+				this.entryRevisions.set(name, revision + 1);
+			}
+		}
+		this.enabledOverrides = next;
 		// 关键路径:禁用条目同步清 active,与 setEnabled 行为对齐,
 		// 避免「已激活又持久化禁用」的 skill 经 getActive 漏出。
 		for (const [name, enabled] of this.enabledOverrides) {
