@@ -1392,24 +1392,14 @@ describe('技能商店 v2 样式契约', () => {
 		expect(count).toContain('line-height: 18px');
 	});
 
-	it('开关 - 36×20 轨道 - 16px 圆点 - 50% 垂直居中', () => {
+	it('原生开关 - 宿主控制轨道和圆点 - 只固定行内布局，不叠加位移', () => {
 		const track = cssBlock(css, '.ratel-skill-manage-modal .ratel-skill-toggle {');
-		expect(track).toContain('width: 36px');
-		expect(track).toContain('height: 20px');
-		expect(track).toContain('border-radius: 10px');
+		expect(track).toContain('flex: 0 0 auto');
 		expect(track).toContain('margin: 0');
-		expect(track).toContain('border: 0');
-		expect(track).toContain('box-sizing: border-box');
-
-		const dot = cssBlock(css, '.ratel-skill-manage-modal .ratel-skill-toggle::after {');
-		expect(dot).toContain('top: 50%');
-		expect(dot).toContain('left: 2px');
-		expect(dot).toContain('width: 16px');
-		expect(dot).toContain('height: 16px');
-		expect(dot).toContain('translate(0, -50%)');
-
-		const enabled = cssBlock(css, '.modal.ratel-skill-manage-modal .ratel-skill-toggle.is-enabled::after {');
-		expect(enabled).toContain('translate(16px, -50%)');
+		// 宿主拥有独立的 translate，叠加 transform 会让启用态圆点滑出轨道。
+		for (const [, rules] of css.matchAll(/\.ratel-skill-toggle[^{}]*\{([^{}]*)\}/g)) {
+			expect(rules).not.toMatch(/\b(?:width|height|transform|translate|inset|left|right|top|bottom)\s*:/);
+		}
 	});
 
 	it('行内 ⋯ - 默认透明 - hover / focus-within 才显示', () => {
