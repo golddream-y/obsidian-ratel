@@ -8,6 +8,9 @@ function releaseNotes(source) {
 		.replace(/^## \[([^\]]+)\] - (\d{4}-\d{2}-\d{2})$/gm, '## $1\n\n$2')
 		.replace(/^### (\w+)$/gm, (s, k) => (categories[k] ? '### ' + categories[k] : s));
 }
+function legacyReleases(content) {
+	return `<details class="legacy-releases"><summary><span>展开</span><span>收起</span> 1.0 之前的版本</summary>${content}</details>`;
+}
 function shareGuide(base, version) {
 	const url = base + 'api/' + version + '/authoring.md';
 	return `<section class="share">
@@ -37,13 +40,22 @@ export function book({ path, title, description, source, sourcePath, active, lan
 				`<h2 id="${id}"><a href="#${id}">v${name}</a><time datetime="${date}">${date}</time></h2>`,
 		);
 	const mainSections = headings.filter((h) => h.level === 2);
-	const links = mainSections
-		.map(({ id, text }, i) => {
-			const label = text.replace(/^\d+\. /, '');
-			const number = log ? '' : `<span>${String(i + 1).padStart(2, '0')}</span>`;
-			return `<a href="#${esc(id)}">${number}${log ? 'v' : ''}${esc(label)}</a>`;
-		})
-		.join('');
+	const chapters = mainSections.map(({ id, text }, i) => {
+		const label = text.replace(/^\d+\. /, '');
+		const number = log ? '' : `<span>${String(i + 1).padStart(2, '0')}</span>`;
+		return `<a href="#${esc(id)}">${number}${log ? 'v' : ''}${esc(label)}</a>`;
+	});
+	// 日志按新到旧排列。渲染完再分组，以免重复的小节标题重新编号，破坏原链接。
+	const cutoff = log ? mainSections.findIndex(({ text }) => text.startsWith('0.')) : -1;
+	if (cutoff !== -1) {
+		const start = html.indexOf(`<h2 id="${mainSections[cutoff].id}">`);
+		if (start < 0 || mainSections.slice(cutoff).some(({ text }) => !text.startsWith('0.')))
+			throw new Error('更新日志版本顺序或标题异常');
+		html = html.slice(0, start) + legacyReleases(html.slice(start));
+		const archivedLinks = chapters.splice(cutoff);
+		chapters.push(legacyReleases(archivedLinks.join('')));
+	}
+	const links = chapters.join('');
 	const resources = dev
 		? `<a href="${base}api/${version}/tools.json">工具清单 JSON ${icon('diag')}</a><a href="${base}contributing/scene-skill.html">场景安装技能 ${icon('arr')}</a><a href="${base}llms.txt">Agent 文档目录 ${icon('diag')}</a>`
 		: `<a href="${base}developers/${cfg.api}/">${isEn ? 'Developer guide' : '开发者中心'} ${icon('arr')}</a><a href="${base}skills/">${isEn ? 'Skills' : '技能商店'} ${icon('arr')}</a>`;

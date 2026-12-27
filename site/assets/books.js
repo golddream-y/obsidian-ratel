@@ -1,4 +1,8 @@
-/** 就地搜索当前页，文本与查询不离开浏览器。 */
+/**
+ * @file site/assets/books.js
+ * @description 在浏览器内检索文档、同步目录和折叠版本，并复制分享链接。
+ * @module site/assets/books
+ */
 (() => {
 	const en = document.documentElement.lang === 'en';
 	const side = document.querySelector('.book-side');
@@ -9,6 +13,8 @@
 	const small = matchMedia('(max-width:760px)');
 	const headings = [...document.querySelectorAll('.reading h2')];
 	const links = [...toc.querySelectorAll('.chapters a')];
+	const archive = document.querySelector('.reading > .legacy-releases');
+	const recent = archive ? headings.filter((h) => !archive.contains(h)) : headings;
 	const open = (show) => {
 		toggle.setAttribute('aria-expanded', String(show));
 		side.classList.toggle('expanded', show);
@@ -24,7 +30,10 @@
 	const sections = [];
 	const historyPage = !!document.querySelector('.history');
 	let section, release;
-	for (const el of document.querySelector('.reading').children) {
+	// 折叠仅影响展示。按原有正文顺序索引旧版本，跳过展开按钮。
+	for (const el of document.querySelectorAll(
+		'.reading > :not(.legacy-releases), .reading > .legacy-releases > :not(summary)',
+	)) {
 		if (el.matches('h2,h3')) {
 			let title = el.textContent;
 			if (historyPage) {
@@ -77,7 +86,9 @@
 		}
 	});
 	side.addEventListener('click', (e) => {
-		if (!e.target.closest('a')) return;
+		const anchor = e.target.closest('a');
+		if (!anchor) return;
+		if (anchor.getAttribute('href')?.startsWith('#')) revealVersion(anchor.hash);
 		open(false);
 		if (search.value) {
 			search.value = '';
@@ -87,9 +98,11 @@
 	});
 	let current = -1;
 	function follow() {
+		// 收起时隐藏标题的坐标为零，不能用于判断当前所在版本。
+		const visible = archive?.open ? headings : recent;
 		const index = Math.max(
 			0,
-			headings.findLastIndex((h) => h.getBoundingClientRect().top < 130),
+			visible.findLastIndex((h) => h.getBoundingClientRect().top < 130),
 		);
 		if (index === current) return;
 		links[current]?.removeAttribute('aria-current');
@@ -103,6 +116,30 @@
 			if (pos.bottom > bounds.bottom || pos.top < bounds.top)
 				side.scrollTop += pos.top - bounds.top - bounds.height / 2;
 		}
+	}
+	function revealVersion(hash) {
+		if (!archive || archive.open || !hash) return;
+		let id;
+		try {
+			id = decodeURIComponent(hash.slice(1));
+		} catch {
+			return;
+		}
+		if (archive.contains(document.getElementById(id))) archive.open = true;
+	}
+	if (archive) {
+		const directory = toc.querySelector('.legacy-releases');
+		for (const [source, target] of [
+			[archive, directory],
+			[directory, archive],
+		]) {
+			source.addEventListener('toggle', () => {
+				if (target.open !== source.open) target.open = source.open;
+				follow();
+			});
+		}
+		window.addEventListener('hashchange', () => revealVersion(location.hash));
+		revealVersion(location.hash);
 	}
 	window.addEventListener('scroll', follow, { passive: true });
 	follow();

@@ -344,12 +344,37 @@
 	letter-spacing: 0;
 }
 .history .chapters {
-	grid-template-columns: 1fr 1fr;
+	gap: 1px;
 }
 .history .chapters a {
+	padding-block: 3px;
 	font:
 		14px/1.4 ui-monospace,
 		monospace;
+}
+.legacy-releases {
+	margin-top: 8px;
+	padding: 0;
+}
+.legacy-releases summary {
+	padding: 12px 8px;
+	color: var(--link);
+}
+.legacy-releases summary:hover {
+	background: var(--slight);
+}
+.legacy-releases[open] summary span:first-child,
+.legacy-releases:not([open]) summary span:last-child {
+	display: none;
+}
+.reading .legacy-releases {
+	margin-top: 36px;
+}
+.reading .legacy-releases summary {
+	padding: 20px 0;
+}
+.reading .legacy-releases h2:first-of-type {
+	margin-top: 0;
 }
 .history .reading h3 {
 	font: 600 14px/1.4 system-ui;
@@ -438,8 +463,8 @@
 	.share-top strong {
 		font-size: 16px;
 	}
-	.history .chapters {
-		grid-template-columns: repeat(3, 1fr);
+	.history .chapters a {
+		padding-block: 10px;
 	}
 	.history h2 a {
 		font-size: 22px;

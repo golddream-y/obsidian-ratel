@@ -38,6 +38,37 @@ test('每个栏目都有独立地址，首页只保留三个场景弹窗', () =>
 	assert.doesNotMatch(read('index.html'), /互动示例|虚构笔记|#start|#market|#guide-1/);
 	assert.match(read('index.html'), /知识沉淀、消费与生产/);
 });
+test('版本目录和正文默认折叠 1.0 之前的版本，保留全部旧链接', () => {
+	const elementsInLog = elements('changelog/index.html');
+	const archives = elementsInLog.filter((el) => attr(el, 'class') === 'legacy-releases');
+	assert.equal(archives.length, 2);
+	for (const group of archives) {
+		assert.equal(group.tagName, 'details');
+		assert.equal(attr(group, 'open'), undefined);
+		assert.equal(group.childNodes.find((el) => el.tagName)?.tagName, 'summary');
+	}
+	const hrefs = (group) => [...walk(group)].filter((el) => el.tagName === 'a').map((el) => attr(el, 'href'));
+	const headings = elementsInLog.filter((el) => el.tagName === 'h2');
+	const old = headings.filter((el) => el.childNodes[0].childNodes[0].value.startsWith('v0.'));
+	const prior = old.map((el) => '#' + attr(el, 'id'));
+	assert.ok(prior.includes('#0100') && prior.includes('#010'));
+	assert.deepEqual(hrefs(archives[0]), prior);
+	assert.deepEqual(
+		[...walk(archives[1])].filter((el) => el.tagName === 'h2').map((el) => '#' + attr(el, 'id')),
+		prior,
+	);
+	const toc = elementsInLog.find((el) => attr(el, 'class') === 'chapters');
+	assert.deepEqual(
+		hrefs(toc),
+		headings.map((el) => '#' + attr(el, 'id')),
+	);
+	assert.equal(
+		hrefs(toc)
+			.filter((link) => !prior.includes(link))
+			.at(-1),
+		'#100',
+	);
+});
 test('保留旧站入口，只发布核准的文件与已发布内容', () => {
 	for (const path of [
 		'user-guide.html',
