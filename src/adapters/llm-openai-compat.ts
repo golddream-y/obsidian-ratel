@@ -154,6 +154,7 @@ export class OpenAICompatLLM implements LLMClient {
 	 * @throws 当 HTTP 状态非 2xx、响应体为空、或底层网络异常时抛出。
 	 */
 	async *chat(req: ChatRequest): AsyncIterable<ChatDelta> {
+		const singleAttempt = this.config.singleAttempt || req.singleAttempt;
 		let body = this.buildRequestBody(req);
 		const url = new URL(`${this.config.apiBase}/chat/completions`);
 		const baseHeaders: Record<string, string> = {
@@ -180,7 +181,7 @@ export class OpenAICompatLLM implements LLMClient {
 			({ stream, statusCode } = await openStream());
 		} catch (err) {
 			// 关键路径:用户主动取消导致的失败禁止降级 requestUrl — 降级会再发一个不可取消的请求
-			if (this.config.singleAttempt || req.signal?.aborted) throw err;
+			if (singleAttempt || req.signal?.aborted) throw err;
 			// 降级:若原生流式请求失败(如特殊代理/协议问题),回退到 requestUrl 一次性请求。
 			// 这种降级模式下无打字机效果,但保证功能可用。
 			yield* this.chatViaRequestUrl(req);
@@ -191,7 +192,7 @@ export class OpenAICompatLLM implements LLMClient {
 			// 消费掉错误体以便连接干净关闭
 			let errText = await this.readAll(stream);
 			const thinkingSent = 'thinking' in body;
-			if (!this.config.singleAttempt && thinkingSent && isThinkingFieldRejection(statusCode, errText)) {
+			if (!singleAttempt && thinkingSent && isThinkingFieldRejection(statusCode, errText)) {
 				// 关键路径:未知端点先按支持发,被 400 拒绝后去掉字段重试一次。
 				// 这一步发生在 yield 任何 delta 之前,不会重复已产出的内容或工具调用。
 				markThinkingUnsupportedForSession(this.config.apiBase, this.config.model);
@@ -199,7 +200,7 @@ export class OpenAICompatLLM implements LLMClient {
 				try {
 					({ stream, statusCode } = await openStream());
 				} catch (err) {
-					if (this.config.singleAttempt || req.signal?.aborted) throw err;
+					if (singleAttempt || req.signal?.aborted) throw err;
 					yield* this.chatViaRequestUrl(req);
 					return;
 				}
@@ -470,6 +471,7 @@ export class OpenAICompatLLM implements LLMClient {
 	 * 当原生 https 模块因特殊环境(如某些代理配置)失败时作为兜底。
 	 */
 	private async *chatViaRequestUrl(req: ChatRequest): AsyncIterable<ChatDelta> {
+		const singleAttempt = this.config.singleAttempt || req.singleAttempt;
 		let body = this.buildRequestBody(req);
 		const send = () =>
 			requestUrl({
@@ -483,7 +485,7 @@ export class OpenAICompatLLM implements LLMClient {
 				throw: false,
 			});
 		let response = await send();
-		if ('thinking' in body && isThinkingFieldRejection(response.status, response.text ?? '')) {
+		if (!singleAttempt && 'thinking' in body && isThinkingFieldRejection(response.status, response.text ?? '')) {
 			// 与主路径同一策略:去掉字段重试一次,并在本会话记住该端点不支持。
 			markThinkingUnsupportedForSession(this.config.apiBase, this.config.model);
 			body = this.buildRequestBody(req, { omitThinking: true });

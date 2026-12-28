@@ -20,7 +20,7 @@ Follow this sequence: install → configure a chat model → review permissions 
 
 ### Install and configure a model
 
-1. In Obsidian, open **Settings → Community plugins → Browse**, search for **Ratel**, install, and enable it.
+1. In Obsidian, open **Settings → Community plugins → Browse**, search for [**Ratel**](https://community.obsidian.md/plugins/ratel-vault), install, and enable it.
    The main file is about 9.2 MiB, above Obsidian Sync Standard's 5 MB per-file limit, so `main.js` is not synced; install or update through the community catalog, BRAT, or a manual copy.
 2. Open **Settings → Ratel → Chat model** and click the row marked Current under Saved setups. Choose a provider, then a model. Ollama is under On this machine; search Common providers for Volcengine or DeepSeek. For a custom endpoint, enter its API Base and model name. Use a model available from your provider or installed locally.
 3. For a remote service, enter the API key in that setup's API key field. It is automatically synced to Obsidian Keychain for encrypted storage; no separate manual entry is needed. Local Ollama usually uses `http://localhost:11434/v1` without a key; start Ollama and prepare the model first.
@@ -63,28 +63,35 @@ Ask by topic, or specify an active note, file, tag, or property. Use vault-relat
 
 A citation gives you a source to inspect; it does not guarantee a correct conclusion. Verify important claims in the original. If no note is open, specify a path or use `@` instead of asking about “this note.”
 
-### Find related notes without backlinks
+### Explore topics and connections across the vault
 
-To compare how you handled similar tasks across projects, open the status area in the Ratel sidebar and choose **Explore**, or run **Ratel: Explore my vault** from the command palette.
+> Download the [official skill](https://golddream-y.github.io/obsidian-ratel/skills/knowledge-mining/) and make sure vector analysis tools are available in your chat.
 
-1. Choose a folder and modification dates, then select **Start exploring**. Ratel uses the existing index locally without embedding your notes again. If the index is unavailable, choose notes manually under **Sources**.
-2. **Overview** shows topics and notes worth comparing. In **Discoveries**, choose **Next group** for more suggestions or **Sample practices** to read up to two passages from each of up to 64 notes locally. Exploratory pairs can span unrelated topics. You can also select one to three notes under **Sources** and choose **Compare passages**.
-3. Use **Open passage** to check who did what, under which conditions, and whether the outcome actually occurred. Similar wording may describe different people's work.
-4. Look for **Practice comparison** when two passages specify the order of steps. For example, “We verified the permit before scheduling” and “We checked the rollback plan after scheduling” show opposite orders. You can confirm, correct, reject, or undo each comparison locally. Ratel recognizes some descriptions of checks, backups, and pilots. Verify who was involved and what happened separately.
-5. For help from a model, check the selected passages, model, and destination first. **Send for analysis** sends the selected passages to the configured model service. The passages themselves may contain names, paths, or other private information. Refresh and review the sources again if notes or permissions change.
-6. Review each extract separately. For example, you can confirm that you ran a trial while correcting who proposed it. You can also reject an extract or undo a review. Confirmations and rejections return when the note content, quote and its position, action, and interpretation still match. Corrections may mention other notes, so they appear only for the same set of passages and note versions, in any order.
+Choose `/knowledge-mining` and send it in chat. A skill name alone is enough to start across the permitted vault. You can also ask a question or specify a folder or period, such as “Compare this year’s training notes with the delivery reviews.”
 
-**Keep a discovery in the knowledge model**
+The model starts with the distribution of topics, selects passages and looks for counterexamples. It should distinguish actions from plans and say what evidence is missing. Stop as usual or ask a follow-up in the same chat.
 
-Imagine a reading note about closing a book and recalling a chapter, and an interview note about answering from memory before checking the answer key. The model might suggest that the two exercises share a method. Check the quotes, differences, and any counterexamples. Without a later assessment, these passages alone cannot show whether recall improved. The model may return only extracts or no connection at all.
+**What leaves the vault**
 
-For a dependency, change over time, or counterexample that points the wrong way, choose **Correct**, select **Reverse direction**, check both endpoints, and enter your correction. After you confirm or correct a suggestion, open **Knowledge model** and select an action or concept to see its connections. **Review sources** opens the original passages without another model request. Ratel may read the relevant notes locally to check their versions. **Remove connection** leaves the source notes intact.
+- Ratel uses existing vectors locally and honors exclusions. If the index is unavailable, check automatic indexing, the index worker and the default local embedding model. The analysis tools do not create new embeddings.
+- Your current chat model receives the conversation and statistics. It can request keywords from titles and headings and short passages, which may contain private information. You can deny `read_evidence` in tool permissions. Automatic and dangerous modes may allow calls without prompting.
+- A turn allows up to 24 analysis tool calls and 12 passages of up to 480 characters each. Model requests may repeat passages during that turn. Your usual chat rates apply. Temporary results are kept out of subsequent chat history. Text the model includes in its reply is saved as usual.
 
-Practice reviews also apply only to the same passages and note versions. If a source changes and Ratel finds the same connection again, it asks you to review it again. Correcting or rejecting a model extract also invalidates confirmed or corrected comparisons that rely on overlapping text.
+**Reading the report**
 
-Choose **Append to selection notes** to copy a confirmed connection, a sequence, or your correction into the text box. The preview includes only your selection notes and references. You can create a Markdown note or, when you started from the sidebar, add the text to a chat draft and decide when to send it. Text you already copied stays in place if you undo a review or the evidence changes.
+Keyword counts use note titles and section headings. Each note counts once per term, even if the term appears several times. Repetitive diary formats receive lower priority for review and still count toward the totals.
 
-Individual reviews are saved in the plugin folder. Keeping a model suggestion also saves the selected connection, differences, actions or concepts, and source locations. **Remember for this selection** saves your selection notes separately. They return automatically only for matching source versions. Expand older notes to read them if their source versions are unknown. Both may sync with the vault. Model analysis excludes both. **Clear selection notes** keeps individual reviews. To remove both, choose **Clear all notes and reviews** and confirm. Caching across sessions is off by default. Enabling it stores representative vectors, headings, and paths. Clearing the analysis cache keeps the index, notes, and reviews.
+The model discusses findings in chat. When enough evidence is available and HTML generation succeeds, follow its link to open the report in a new Obsidian tab. Check claims against the map, counts and quotations. The report distinguishes index coverage, duplicates, gaps and the material reviewed. A change in modification dates can reflect edits to old notes.
+
+Links work only in the originating conversation. Ratel keeps the last four reports in memory. Regenerate a report after the plugin closes, a source becomes invalid or the report expires. Opening a report does not call a model or write a note.
+
+**Apply a finding to the next project**
+
+If a report finds references to network recovery in several reviews, continue in the same conversation.
+
+> Check the acceptance records. Which projects proposed a fix, and which actually tested network recovery? Cite the original passages. Draft a checklist for the cases without results and show it in chat first.
+
+If you do this regularly, follow the [developer guide](https://golddream-y.github.io/obsidian-ratel/developers/) to save the steps, criteria, and expected output in your own skill. Ratel provides the vector tools directly. Other skills can use them within your permissions without installing Knowledge Mining.
 
 ### Write a document from several notes
 
@@ -113,7 +120,7 @@ Ratel maintains the index note by note; you do not need to rebuild it by hand:
 
 ### Set up the diary workflow
 
-The built-in setup is for recording work time blocks in daily notes and tracking goals in a monthly ledger. Ask:
+Install the [diary setup skill](https://golddream-y.github.io/obsidian-ratel/skills/install-diary-plugins/) to record work periods in daily notes and track goals in a monthly ledger. Try asking
 
 > Set up daily notes and monthly reviews.
 
@@ -153,7 +160,7 @@ Reload the app after restoration and check the plugin's version, settings, and e
 
 ## 4. Plan today, close out work, and review the month
 
-Set up the diary environment first, or tell Ratel where your existing daily notes and monthly ledger are. Use `/diary-month-ledger` to invoke the built-in workflow explicitly, or ask for a task below.
+Install the [daily and monthly planning skill](https://golddream-y.github.io/obsidian-ratel/skills/diary-month-ledger/) and tell Ratel where your daily notes and monthly ledger are. Use `/diary-month-ledger` or ask for a task below.
 
 | When | Ask | Input and output |
 |---|---|---|
@@ -207,13 +214,13 @@ Attach images in the input alongside text. They go to the current chat model, wh
 
 ### Use and manage skills
 
-A skill is a reusable method. Built-in skills cover diary setup, daily ledger work, and Ratel configuration. Name one in chat or select it from the `/` menu.
+A skill is a reusable method. Ratel includes only the configuration assistant, `/ratel-config`. Diary setup, daily planning and knowledge mining are separate official downloads.
 
 To install your own skill, place its folder containing `SKILL.md` under the vault's `.ratel/skills/`, or under `.ratel/skills/` in your user home directory, then reload the plugin. A vault skill takes precedence over a global skill with the same name. The Skills panel in the status drawer shows sources and supports enabling, disabling, editing, and deleting. Built-in skills are updated with the plugin and cannot be edited directly.
 
 The Skills panel also includes a store. Its right column lists official and recommended skills from the index. Installed skills go to `.ratel/skills/` in your user home directory and share the global source with manually installed skills. Versions are pinned by the index, downloads are verified against the index sha512, and npm lifecycle scripts are never run; non-compliant packages are rejected entirely. Recommended skills are marked “unaudited, unsigned” and are not endorsed by Ratel; the first script run still asks for trust. The plugin reads the index and contacts `registry.npmjs.org` only when you open the store or choose “Check for updates”; there is no background refresh. If the network fails, a disk cache is shown with its fetch date, otherwise an offline message appears. If the managed manifest `state.json` is corrupt, the panel offers “Repair manifest”: the original file is backed up as `state.json.corrupt-<timestamp>`, then an empty manifest is written and no skill folder is deleted. After repair, store-managed skills become “manually installed”; delete their folders and reinstall to restore store management.
 
-The two diary skills (`/install-diary-plugins`, `/diary-month-ledger`) move to the official store. During the overlap release the built-in copies remain, and an installed store version takes precedence. The next release removes the built-in copies; users who have not installed the store versions will lose those built-in skills, so install them in advance.
+Download a ZIP from the [website skill store](https://golddream-y.github.io/obsidian-ratel/skills/). Unzip it, move the entire folder containing `SKILL.md` into `.ratel/skills/` in your vault, then select Rescan in Skills. Preserve any local changes first. Update these downloads manually. If diary commands disappear after an upgrade, install them this way. Your notes and ledger stay in place.
 
 Skills can include text in `references/` and JavaScript in `scripts/`. Scripts run in a restricted vm context with no default network access or external module loading, and cannot access Obsidian's configuration directory. Enabling host access does not loosen this restriction. Node's vm is not a hard security boundary—only run scripts you trust. First execution asks for trust: allow and remember, allow once, or reject.
 
@@ -254,6 +261,7 @@ Absolute paths copied from your file manager can be pasted into the input but ar
 | Indexes, chats, attachments, and diagnostics | Local plugin directory. No telemetry; diagnostics exclude note bodies. |
 | Memory | `.ratel/memory/` in the vault; relevant memory is included in chat context. |
 | Chat model | Questions, selected note content, memory, tool results, and attachments may go to the configured endpoint. |
+| [Knowledge mining](#explore-topics-and-connections-across-the-vault) | Statistics are computed locally. The chat model receives statistics, permitted keywords and excerpts. Raw vectors and path mappings stay local. Replies may contain private details. |
 | Remote embeddings or reranking | When enabled, relevant note text or candidate passages go to those endpoints. |
 | First local embedding setup | Model download from ModelScope; WASM runtime download from jsDelivr. |
 | MCP | Connections to enabled servers and tool-call parameters; boundaries depend on the server. |
@@ -330,10 +338,11 @@ Index-related commands in the command palette:
 | `/compact` | Compress model context while keeping chat history. |
 | `/model` | View model configuration. |
 | `/reindex` | Verify the current index file by file (without clearing it). |
-| `/install-diary-plugins` | Built-in diary setup skill. |
-| `/diary-month-ledger` | Built-in planning, closeout, and monthly review skill; add a task description. |
+| `/install-diary-plugins` | Set up daily notes after installing the official skill. |
+| `/diary-month-ledger` | Plan the day, close it out, or review the month after installing the official skill. |
+| `/knowledge-mining` | Install and enable the official skill, then send the command to [explore the permitted vault](#explore-topics-and-connections-across-the-vault). Optionally specify a folder, time period, or question. |
 
-The first five are fixed commands; the last two come from enabled skills. Selecting a skill or `/goal` puts it in the input for completion and sending. Commands without arguments execute on selection. The command palette also opens chat, shows index status, pauses or resumes indexing, rebuilds the current index, cleans up inactive index generations, and retries index setup.
+The first five are fixed commands. The other three come from enabled skills. Selecting a skill or `/goal` puts it in the input. Fixed commands without arguments run on selection. The command palette also opens chat, shows index status, pauses or resumes indexing, rebuilds the current index, cleans up inactive index generations, and retries index setup.
 
 | Settings tab | Purpose |
 |---|---|

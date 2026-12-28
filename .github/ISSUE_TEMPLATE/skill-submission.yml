@@ -1,16 +1,21 @@
 name: 技能提交
-description: 申请把技能收录进 Ratel 技能商店索引
+description: 已发布公开 npm 包，申请收录或更新商店里的技能
 title: '[Skill] '
 labels: ['skill-submission']
 body:
     - type: markdown
       attributes:
           value: |
-              提交前请确认包内没有安装脚本、依赖与第二个技能。channel 最终由维护者确认。
+              请先读[发包与收录指南](https://github.com/golddream-y/obsidian-ratel/blob/main/docs/contributing/publish-skill.md)。在自己的 GitHub 仓库公开源码，发布到公共 npm 注册表，再填写此表。只供自己使用无需提交。
+
+              标题建议写成 `[Skill] 技能名 — 用途`。更新时在申请理由中列出原 Issue、改动和新增权限。请勿粘贴私人笔记、令牌或带凭据的网址。
+
+              提交后请在本 Issue 回复补充材料。维护者确认渠道、核对安装包，再通过索引 PR 收录。提交 Issue 不会自动上架。
     - type: input
       id: skill-name
       attributes:
           label: 技能名（kebab-case）
+          description: 与 SKILL.md 的 name、package.json 的 ratel.skill 一致。以小写英文字母开头，只用小写字母、数字和短横线，最长 64 个字符。
           placeholder: daily-ledger
       validations:
           required: true
@@ -24,6 +29,7 @@ body:
       id: description
       attributes:
           label: 中文描述
+          description: 写明触发方式、输入和预期结果，以及读取、写入、联网范围和模型需要的工具。
       validations:
           required: true
     - type: textarea
@@ -36,6 +42,7 @@ body:
       id: package
       attributes:
           label: npm 包名
+          description: 填写 package.json 的 name，包含作用域。请勿填写 ZIP 或 GitHub Release 地址。
           placeholder: '@acme/ratel-skill-daily-ledger'
       validations:
           required: true
@@ -43,13 +50,23 @@ body:
       id: version
       attributes:
           label: 精确版本
+          description: 已发布的 npm 包版本，不接受 latest 或版本范围。
           placeholder: 1.2.0
+      validations:
+          required: true
+    - type: input
+      id: min-app-version
+      attributes:
+          label: 最低 Ratel 插件版本
+          description: 填 package.json 中 ratel.minAppVersion 的精确值，区别于 npm 包版本和 Obsidian 客户端版本。
+          placeholder: 2.0.0
       validations:
           required: true
     - type: input
       id: integrity
       attributes:
           label: dist.integrity
+          description: '用实际值替换占位符，粘贴 `npm view <包名>@<精确版本> dist.integrity --registry=https://registry.npmjs.org/` 输出的完整值。'
           placeholder: sha512-...
       validations:
           required: true
@@ -57,6 +74,7 @@ body:
       id: repo
       attributes:
           label: 公开仓库地址
+          description: 指向可公开访问的源码仓库。建议同时在申请理由中给出对应提交或标签。
           placeholder: https://github.com/acme/skill-daily-ledger
       validations:
           required: true
@@ -71,15 +89,17 @@ body:
       id: channel
       attributes:
           label: 申请渠道
+          description: 社区技能选 recommended，official 供 Ratel 官方维护的技能申请。最终渠道由维护者确认。
           options:
-              - official
               - recommended
+              - official
       validations:
           required: true
     - type: textarea
       id: channel-reason
       attributes:
           label: 申请理由
+          description: 谁会反复用到这套方法？请提供一条能复现的示例请求和预期结果。更新时写明原 Issue 和变化。
       validations:
           required: true
     - type: dropdown
@@ -95,6 +115,7 @@ body:
       id: scripts-purpose
       attributes:
           label: 脚本用途说明（含脚本时必填）
+          description: 列出 scripts/ 内文件、用途、输入输出、读写和联网范围，以及用户如何确认。无脚本可留空。
       validations:
           required: false
     - type: checkboxes
@@ -102,9 +123,11 @@ body:
       attributes:
           label: 作者声明
           options:
+              - label: 已核对实际 npm 包内容，根目录只有一份 SKILL.md，包内没有第二个技能
+                required: true
               - label: 包内无安装脚本（preinstall/install/postinstall/prepare/prepack/postpack）
                 required: true
-              - label: 包内无 dependencies / devDependencies / optionalDependencies / peerDependencies
+              - label: 包内不带运行、开发、可选、对等或捆绑依赖
                 required: true
               - label: 内容不含密钥、token 与私人数据
                 required: true

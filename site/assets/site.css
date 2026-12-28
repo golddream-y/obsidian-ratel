@@ -405,6 +405,8 @@ footer a:hover,
 }
 .tab {
 	justify-content: center;
+	white-space: nowrap;
+	transition: background-color 220ms ease, color 220ms ease;
 	border-radius: 8px;
 	gap: 9px;
 	font-size: 15px;
@@ -421,6 +423,23 @@ footer a:hover,
 	color: var(--link);
 	background: var(--tint);
 	font-weight: 600;
+}
+.rotation {
+	display: grid;
+	place-items: center;
+	flex: none;
+	width: 36px;
+	height: 36px;
+	color: var(--dim);
+	border-radius: 50%;
+}
+.rotation svg {
+	width: 20px;
+	height: 20px;
+}
+.rotation:hover {
+	background: var(--tint);
+	color: var(--link);
 }
 .app {
 	margin-top: -17px;
@@ -465,10 +484,22 @@ footer a:hover,
 	width: 13px;
 	height: 13px;
 }
+.slides {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr);
+}
 .workspace {
+	grid-area: 1 / 1;
 	display: grid;
 	grid-template-columns: 19% 45% 36%;
 	min-height: 440px;
+	transition: opacity 300ms ease 100ms, transform 360ms ease-out 70ms;
+}
+.workspace[inert] {
+	visibility: hidden;
+	opacity: 0;
+	transform: translateY(8px);
+	transition: opacity 140ms ease-out, visibility 0s linear 140ms;
 }
 .explorer,
 .note {

@@ -7,5 +7,11 @@
       "pluginVersion": "1.7.0",
       "manifest": "1.7.0/manifest.json"
     }
+  ],
+  "previews": [
+    {
+      "pluginVersion": "1.7.1-km.5",
+      "manifest": "1.7.1-km.5/manifest.json"
+    }
   ]
 }

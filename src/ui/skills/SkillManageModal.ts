@@ -1474,6 +1474,7 @@ export class SkillManageModal extends Modal {
 			this.renderStoreEmpty(container);
 			return;
 		}
+		this.renderOfficialLink(container);
 		for (const channel of ['official', 'recommended'] as const) {
 			const items = entries.filter((entry) => entry.channel === channel);
 			if (items.length === 0) continue;
@@ -1503,6 +1504,7 @@ export class SkillManageModal extends Modal {
 			cls: 'ratel-skill-offline-desc',
 			text: tNow('skillStore.store.offlineStillUsable'),
 		});
+		this.renderOfficialLink(body);
 		const actions = body.createDiv({ cls: 'ratel-skill-offline-actions' });
 		const retry = this.createButton(actions, tNow('skillStore.store.retry'), 'secondary');
 		retry.setDisabled(this.busy || this.loadingStore);
@@ -1511,10 +1513,20 @@ export class SkillManageModal extends Modal {
 		goInstalled.onClick(() => this.switchTab('installed'));
 	}
 
+	/** 官网独立下载不写入托管清单。只有用户打开链接后才访问网站。 */
+	private renderOfficialLink(container: HTMLElement): void {
+		container.createEl('a', {
+			cls: 'ratel-official-skills-link',
+			text: tNow('skillStore.store.downloads'),
+			attr: { href: 'https://golddream-y.github.io/obsidian-ratel/skills/', target: '_blank', rel: 'noopener noreferrer' },
+		});
+	}
+
 	private renderStoreEmpty(container: HTMLElement): void {
 		const empty = container.createDiv({ cls: 'ratel-skill-empty' });
 		empty.createDiv({ cls: 'ratel-skill-empty-title', text: tNow('skillStore.store.empty') });
 		empty.createDiv({ cls: 'ratel-skill-empty-desc', text: tNow('skillStore.store.emptyHint') });
+		this.renderOfficialLink(empty);
 		const goInstalled = this.createButton(empty, tNow('skillStore.store.viewInstalled'), 'secondary');
 		goInstalled.onClick(() => this.switchTab('installed'));
 	}

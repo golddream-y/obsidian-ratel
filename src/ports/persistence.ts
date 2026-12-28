@@ -79,6 +79,12 @@ export interface CompactMarker {
 	at: number;
 }
 
+/** 显式保留的原文位置。不得参与模型请求或上下文压缩。 */
+export interface AtlasLocations {
+	identity:string;
+	refs:{path:string;line:number;version:string}[];
+}
+
 /**
  * Session 实体:UI 侧主键 id,消息历史 messages,以及创建/更新时间戳。
  */
@@ -89,6 +95,7 @@ export interface Session {
 	/** Header chip 短标题,≤12 字;缺省时由 title 截断派生 */
 	shortTitle?: string;
 	messages: ChatMessage[];
+	atlasLocations?: AtlasLocations;
 	/** 投影压缩标记;缺省表示从未全量压过 */
 	compactMarkers?: CompactMarker[];
 	createdAt: number;

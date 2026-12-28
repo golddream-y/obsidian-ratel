@@ -8,6 +8,8 @@ import type { Excerpt } from './knowledge-evidence';
 const MODES=['记录','预期','否定','未知'] as const;
 const REFERENCES=['roleIds','conditionIds','resultIds'] as const;
 export const PROPOSAL_KINDS=['analogy','contrast','depends_on','evolves_to','counterexample'] as const;
+export const PROBE_KINDS=['transfer','counterexample','boundary'] as const;
+export const MAX_PROBE_CHARS=120;
 
 /** 旧版没有编号。概念沿用动作的定位与复核入口，保留原字段供展示。 */
 export interface Fact {
@@ -27,12 +29,21 @@ export interface Proposal {
 	against:Fact[];
 	claim:string;
 	difference:string;
+	/** 用于下一次决策的建议，不能视作已观察到的收益。 */
+	application?:string;
 	from?:Fact;
 	to?:Fact;
 	/** 间接引用的角色、条件和结果也参与过期与撤回判断。 */
 	dependencies?:Fact[];
 }
-export interface Analysis { facts:Fact[]; relations:Proposal[]; unknowns:string[] }
+export interface ProbeQuestion { kind:typeof PROBE_KINDS[number]; question:string }
+export interface Analysis {
+	facts:Fact[];
+	relations:Proposal[];
+	unknowns:string[];
+	/** 追问只能指向本轮已定位的事实，模型提供的 id 不跨批次使用。 */
+	probe?:ProbeQuestion & {fact:Fact};
+}
 
 function check(valid:unknown):asserts valid {
 	if (!valid) throw new Error('模型输出无法核对');
@@ -53,6 +64,21 @@ function strings(value:unknown):string[] {
 
 function member<T extends string>(value:unknown,choices:readonly T[]):value is T {
 	return choices.some(choice=>choice===value);
+}
+
+/** 解析建议与派发前共用的校验，不把模型提供的问题当作下一轮指令。 */
+export function isProbeQuestion(value:unknown):value is ProbeQuestion {
+	return !!value && typeof value==='object' && !Array.isArray(value) &&
+		'kind' in value && member(value.kind,PROBE_KINDS) &&
+		'question' in value && nonempty(value.question) && value.question.length<=MAX_PROBE_CHARS;
+}
+
+function probeOf(value:unknown,usable:Fact[]):Analysis['probe'] {
+	// 追问是可选建议。无效编号或额外字段只撤下建议，不连带丢弃已核实的原句。
+	if (!isProbeQuestion(value) || !('factId' in value) ||
+		Object.keys(value).some(key=>!['factId','kind','question'].includes(key))) return;
+	const fact=usable.find(f=>f.id===value.factId);
+	return fact ? {fact,kind:value.kind,question:value.question.trim()} : undefined;
 }
 
 function factOf(value:unknown,legacy:boolean,count:number):Fact {
@@ -90,13 +116,19 @@ function located(quote:string,text:string):boolean {
 }
 
 function relationOf(value:unknown,resolve:(id:string)=>Fact):Proposal {
-	fields(value,['kind','support','against','claim','difference','from','to']);
+	fields(value,['kind','support','against','claim','difference','from','to','application']);
 	const {kind,claim,difference,from,to}=value;
 	check(member(kind,PROPOSAL_KINDS) && nonempty(claim) && typeof difference==='string');
 	const support=[...new Set(strings(value.support).map(resolve))];
 	const against=[...new Set(strings(value.against).map(resolve))];
-	check(!against.some(fact=>support.includes(fact)));
+	// 同一原句换一个事实编号，仍然不能同时用作支持与反例。
+	check(!against.some(opposed=>support.some(fact=>fact.source===opposed.source &&
+		fact.quote===opposed.quote && fact.action===opposed.action)));
 	const edge:Proposal={kind,support,against,claim,difference};
+	if ('application' in value) {
+		check(typeof value.application==='string' && value.application.length<=400);
+		if (value.application.trim()) edge.application=value.application.trim();
+	}
 	if (kind==='analogy' || kind==='contrast') {
 		check(!('from' in value) && !('to' in value));
 	} else {
@@ -119,9 +151,9 @@ function independent(edge:Proposal,parts:Excerpt[]):boolean {
 
 /** 整组结构合法后再筛选位置，编号不存在必须报错，已声明但引文失效只撤下相关判断。 */
 export function parseProposals(value:unknown,parts:Excerpt[]):Analysis {
-	fields(value,['facts','relations','unknowns']);
+	fields(value,['facts','relations','unknowns','probe']);
 	check(Array.isArray(value.facts) && value.facts.length<=8);
-	const legacy=Object.keys(value).length===1;
+	const legacy=!('relations' in value) && !('unknowns' in value);
 	const facts=value.facts.map((item:unknown)=>factOf(item,legacy,parts.length));
 	const valid=new Set(facts.filter(f=>{
 		if (!located(f.quote,parts[f.source-1]!.text)) return false;
@@ -164,5 +196,6 @@ export function parseProposals(value:unknown,parts:Excerpt[]):Analysis {
 		if (dependencies.length) edge.dependencies=dependencies;
 		relations.push(edge);
 	}
-	return {facts:usable,relations,unknowns:strings(value.unknowns)};
+	const probe=probeOf(value.probe,usable);
+	return {facts:usable,relations,unknowns:strings(value.unknowns),...(probe && {probe})};
 }

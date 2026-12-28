@@ -16,11 +16,11 @@ import { hashBytes } from './store/store-state';
 
 export { KNOWLEDGE_SKILL_NAME };
 export type KnowledgeEntry =
-	| { ok: true; identity: string; questions: string }
+	| { ok: true; identity: string; installIdentity: string; questions: string }
 	| { ok: false; reason: 'missing' | 'disabled' | 'shadowed' | 'incompatible' | 'modified' | 'invalid' };
 
 /**
- * 核对本地安装记录，失败只返回可供界面处理的分类。入口和发送前都重新执行，不刷新商店。
+ * 核对本地安装记录，失败只返回可供界面处理的分类。仅用于兼容旧版来源，不参与普通技能激活。
  * @param registry - 已按来源优先级合并并应用用户开关的注册表
  * @param installer - 与全局技能共用根目录的安装器
  * @param appVersion - 当前 Ratel 插件版本
@@ -52,30 +52,19 @@ export async function resolveKnowledgeEntry(
 			!/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity)) {
 			return { ok: false, reason: 'invalid' };
 		}
-		if (!isExactSemver(appVersion) || compareSemver(appVersion, minAppVersion) < 0) {
+		if (current.manifest.analysis?.version !== 2 || !isExactSemver(appVersion) || compareSemver(appVersion, minAppVersion) < 0) {
 			return { ok: false, reason: 'incompatible' };
 		}
 		const questions = knowledgeQuestions(bytes);
 		if (!questions) return { ok: false, reason: 'invalid' };
-		// 身份同时绑定安装与启用状态。回滚、停用后恢复也要用户重新预览。
-		const identity = hashBytes(Buffer.from(JSON.stringify([
-			record.package, channel, version, minAppVersion, integrity, treeHash, updatedAt, revision,
-		])));
-		return { ok: true, identity, questions };
+		// 本地出处只绑定已核验的安装。运行权限另含进程内的开关代次，重启不会恢复授权。
+		const installation=[record.package,channel,version,minAppVersion,integrity,treeHash,updatedAt];
+		const installIdentity=hashBytes(Buffer.from(JSON.stringify(installation)));
+		const identity=hashBytes(Buffer.from(JSON.stringify([...installation,revision])));
+		// 修复:取证和综合都需要已核验的技能正文。仅引用方法文件会丢掉技能本身的写作指导。
+		return { ok: true, identity, installIdentity, questions: [current.instructions, questions].filter(Boolean).join('\n\n') };
 	} catch {
 		// 目录被移除、文件不可读等情况均拒绝启动，不向用户暴露路径或底层错误。
 		return { ok: false, reason: 'invalid' };
 	}
-}
-
-/** 同名的普通技能保留原激活语义，损坏的已托管官方包不能绕开入口验证。 */
-export async function useKnowledgeHandoff(registry:SkillRegistry, installer:SkillInstaller):Promise<boolean> {
-	const skill=registry.get(KNOWLEDGE_SKILL_NAME);
-	if (!skill || skill.manifest.analysis) return true;
-	if (skill.source!=='global') return false;
-	try {
-		const {state,corrupt}=await installer.getState();
-		const record=state.skills[KNOWLEDGE_SKILL_NAME];
-		return corrupt || registry.get(KNOWLEDGE_SKILL_NAME)!==skill || !!(record && isKnowledgePackage(record));
-	} catch { return true; }
 }

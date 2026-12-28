@@ -258,7 +258,7 @@ it('面板预算检查在派发前执行，发后无用量不能因失败再次�
 	const comparison=await actions.compare(['a.md','b.md']);
 	await expect(actions.analyze({cap:'1'})).rejects.toThrow();
 	expect(chat).not.toHaveBeenCalled();
-	const limits={cap:String((comparison.estimated+1200)/1000+0.01),inputPrice:'1000',outputPrice:'1000'};
+	const limits={cap:((comparison.estimated+1200)/1000+0.01).toFixed(6),inputPrice:'1000',outputPrice:'1000'};
 	chat.mockRejectedValueOnce(new Error('超时'));
 	await expect(actions.analyze(limits)).rejects.toThrow();
 	expect(actions.previewBudget(limits)?.unknown).toBe(1);

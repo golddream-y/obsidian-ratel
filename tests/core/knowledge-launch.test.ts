@@ -5,17 +5,9 @@
  */
 import { expect, it, vi } from 'vitest';
 import { sha256 } from '../../src/utils/hash';
-import { knowledgeCommand, validateCitations, type KnowledgeCitation } from '../../src/core/knowledge-launch';
+import { validateCitations, type KnowledgeCitation } from '../../src/core/knowledge-launch';
 import { adaptStoreResponse } from '../../src/adapters/skill-request';
 import { SessionRunRegistry } from '../../src/core/session-run-registry';
-
-it('直接命令不进聊天，附带正文或附件需选择，近似命令不拦截',()=>{
-	expect(knowledgeCommand(' /KNOWLEDGE-MINING ',false)).toBe('open');
-	expect(knowledgeCommand('/knowledge-mining\n不要外发',false)).toBe('choose');
-	expect(knowledgeCommand('/knowledge-mining',true)).toBe('choose');
-	expect(knowledgeCommand('/knowledge-mining-tools',false)).toBeUndefined();
-	expect(knowledgeCommand('请执行 /knowledge-mining',false)).toBeUndefined();
-});
 
 it('草稿引用和用户正文独立排队，换会话、来源编辑、权限改变或换包时拒绝带入',async()=>{
 	const data='原始内容';

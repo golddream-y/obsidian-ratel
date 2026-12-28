@@ -21,3 +21,7 @@ describe('sessionHasContent', () => {
 		).toBe(true);
 	});
 });
+
+it('保留位置的会话即使没有普通聊天也不视为空场',()=>{
+	expect(sessionHasContent([],{identity:'version',refs:[{path:'a.md',line:2,version:'v1'}]})).toBe(true);
+});

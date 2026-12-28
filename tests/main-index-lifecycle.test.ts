@@ -1,6 +1,6 @@
 /**
  * @file tests/main-index-lifecycle.test.ts
- * @description main.ts 启动索引结果与完成反馈集成测试
+ * @description main.ts 安装升级、启动索引结果与完成反馈集成测试
  * @module tests/main-index-lifecycle
  * @depends src/main
  */
@@ -93,11 +93,68 @@ function barePlugin(): any {
     return plugin;
 }
 
+describe('安装和升级', () => {
+	it.each([
+		{ scenario: '首次安装', data: null, autoIndex: true },
+		{ scenario: '从旧版本升级', data: { lastSeenRelease: '1.1.0', autoIndex: false }, autoIndex: false },
+	])('启动 - $scenario - 保持当前标签，不保存设置并按配置初始化索引', async ({ data, autoIndex }) => {
+		const plugin = barePlugin();
+		const leaf = { setViewState: vi.fn() };
+		const workspace = {
+			getLeavesOfType: vi.fn(() => []),
+			getLeaf: vi.fn(() => leaf),
+			revealLeaf: vi.fn(),
+			setActiveLeaf: vi.fn(),
+		};
+		plugin.app = { workspace };
+		plugin.manifest = { version: '1.2.0' };
+		plugin.loadData = vi.fn(async () => data);
+		plugin.saveData = vi.fn();
+		const saveSettings = vi.spyOn(plugin, 'saveSettings').mockResolvedValue(undefined);
+		plugin.indexController = { onLayoutReady: vi.fn(async () => null) };
+		plugin.workerManager = { clearProgressCallback: vi.fn() };
+
+		await plugin.loadSettings();
+		// 只验证启动调度，绕过默认的本地模型下载。
+		plugin.settings.embedProvider = 'api';
+		await plugin.onLayoutReady();
+
+		expect(plugin.indexController.onLayoutReady).toHaveBeenCalledExactlyOnceWith(autoIndex);
+		expect.soft(workspace.getLeaf).not.toHaveBeenCalled();
+		expect.soft(leaf.setViewState).not.toHaveBeenCalled();
+		expect.soft(workspace.revealLeaf).not.toHaveBeenCalled();
+		expect.soft(workspace.setActiveLeaf).not.toHaveBeenCalled();
+		expect.soft(saveSettings).not.toHaveBeenCalled();
+		expect(plugin.saveData).not.toHaveBeenCalled();
+	});
+
+	it('设置迁移 - 旧版已读标记 - 加载时忽略，正常保存时移除并保留会话和其他设置', async () => {
+		const plugin = barePlugin();
+		const stored = { lastSeenRelease: '1.1.0', language: 'en' };
+		plugin.loadData = vi.fn().mockResolvedValueOnce({ ...stored });
+		plugin.saveData = vi.fn();
+		plugin.syncToolDefinitions = vi.fn();
+		plugin.userStatus = { patchContextUsage: vi.fn() };
+
+		await plugin.loadSettings();
+		expect.soft(plugin.settings).not.toHaveProperty('lastSeenRelease');
+		expect(plugin.saveData).not.toHaveBeenCalled();
+
+		// 会话在加载设置之后创建，只有合并当前磁盘数据才能保留。
+		plugin.loadData.mockResolvedValue({ ...stored, lastSessionId: 's1' });
+		plugin.settings.autoIndex = false;
+		await plugin.saveSettings();
+		expect(plugin.saveData).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			language: 'en', lastSessionId: 's1', autoIndex: false,
+		}));
+		expect(plugin.saveData.mock.calls[0][0]).not.toHaveProperty('lastSeenRelease');
+	});
+});
+
 describe('启动完成通知', () => {
 	it.each([true, false])('启动结果 - 空结果且 autoIndex=%s - 不通知完成', async (autoIndex) => {
 		const plugin = barePlugin();
-		plugin.settings = { embedProvider: 'api', autoIndex, lastSeenRelease: '1.2.0' };
-		plugin.manifest = { version: '1.2.0' };
+		plugin.settings = { embedProvider: 'api', autoIndex };
 		plugin.indexController = { onLayoutReady: vi.fn(async () => null) };
 		plugin.workerManager = { clearProgressCallback: vi.fn(), setProgressCallback: vi.fn() };
 		plugin.feedbackController = { notifyFullIndexComplete: vi.fn() };
@@ -120,8 +177,7 @@ describe('启动完成通知', () => {
             getEmbeddingReady: () => true,
             getSettings: () => ({ embedProvider: 'api', embedApiBase: '', chatApiBase: '' }),
         });
-        plugin.settings = { embedProvider: 'api', autoIndex: true, lastSeenRelease: '1.2.0' };
-        plugin.manifest = { version: '1.2.0' };
+        plugin.settings = { embedProvider: 'api', autoIndex: true };
         plugin.indexController = { onLayoutReady: () => manager.onLayoutReady() };
         plugin.workerManager = { clearProgressCallback: vi.fn() };
         plugin.feedbackController = feedback;
@@ -149,8 +205,7 @@ describe('启动完成通知', () => {
             getSettings: () => ({ embedProvider: 'api', embedApiBase: '', chatApiBase: '' }),
         });
         const notify = vi.spyOn(feedback, 'notifyFullIndexComplete');
-        plugin.settings = { embedProvider: 'api', autoIndex: true, lastSeenRelease: '1.2.0' };
-        plugin.manifest = { version: '1.2.0' };
+        plugin.settings = { embedProvider: 'api', autoIndex: true };
         plugin.indexController = { onLayoutReady: () => manager.onLayoutReady() };
         // 关键路径:本轮有队列/失败/凭据缺口时 isIndexComplete() 为假,不得弹「全库完成」。
         plugin.indexBackend = { isIndexComplete: vi.fn(async () => false) };
@@ -180,8 +235,7 @@ describe('启动完成通知', () => {
             getSettings: () => ({ embedProvider: 'api', embedApiBase: '', chatApiBase: '' }),
         });
         const notify = vi.spyOn(feedback, 'notifyFullIndexComplete');
-        plugin.settings = { embedProvider: 'api', autoIndex: true, lastSeenRelease: '1.2.0' };
-        plugin.manifest = { version: '1.2.0' };
+        plugin.settings = { embedProvider: 'api', autoIndex: true };
         plugin.indexController = { onLayoutReady: () => manager.onLayoutReady() };
         plugin.indexBackend = { isIndexComplete: vi.fn(async () => true) };
         plugin.workerManager = { clearProgressCallback: vi.fn() };

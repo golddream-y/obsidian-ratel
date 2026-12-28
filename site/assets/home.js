@@ -59,74 +59,79 @@ const examples = [
 		},
 	},
 ];
-let active = 0;
-function lastFile() {
-	return [2, 1, 3][active];
-}
-function read(index, manual) {
-	const ex = examples[active],
-		note = $('#note'),
-		d = notes[index];
-	const isDraft = index >= notes.length;
-	const draft = index === 2 ? examples[0].draft : examples[2].draft;
-	if (index > lastFile() || index < 0) return;
-	const title = isDraft ? draft.name : d[0];
-	$('#filename').textContent = title;
-	if (isDraft) {
-		note.innerHTML =
-			'<h3>' +
-			title +
-			'</h3><div class="meta"><span>Markdown</span><em># ' +
-			draft.tag +
-			'</em></div>' +
-			draft.sections
-				.map(
-					([heading, body], i) =>
-						'<h4>' + heading + '</h4><p>' + (i === 2 ? '<mark>' + body + '</mark>' : body) + '</p>',
-				)
-				.join('');
-	} else {
-		note.innerHTML =
-			'<h3>' +
-			title +
-			'</h3><div class="meta"><span>' +
-			d[1] +
-			'</span><em># ' +
-			d[2] +
-			'</em></div><h4>' +
-			d[3] +
-			'</h4><p>' +
-			d[4] +
-			'<mark>' +
-			d[5] +
-			'</mark>' +
-			d[6] +
-			'</p><h4>下一步</h4><p>' +
-			d[7] +
-			'</p>';
+// 让三个场景占用同一格，按内容最高的一页预留高度。切换时只改变可见性。
+const tour = $('#review');
+const tabs = all('.tab');
+const slides = $('.slides');
+const scenes = examples.map((ex, index) => {
+	const panel = $('.workspace').cloneNode(true);
+	const find = (selector) => panel.querySelector(selector);
+	const items = (selector) => panel.querySelectorAll(selector);
+	const names = notes.map((d) => d[0]);
+	if (ex.draft) names.push(examples[0].draft.name);
+	if (index === 2) names.push(ex.draft.name);
+	const last = names.length - 1;
+	panel.id = 'scene-' + index;
+	panel.inert = true;
+	tabs[index].setAttribute('aria-controls', panel.id);
+	function read(file, manual = false) {
+		if (file > last || file < 0) return;
+		const note = find('.note');
+		const d = notes[file];
+		const isDraft = file >= notes.length;
+		const draft = file === 2 ? examples[0].draft : examples[2].draft;
+		const title = isDraft ? draft.name : d[0];
+		if (!panel.inert) $('#filename').textContent = title;
+		if (isDraft) {
+			note.innerHTML =
+				'<h3>' +
+				title +
+				'</h3><div class="meta"><span>Markdown</span><em># ' +
+				draft.tag +
+				'</em></div>' +
+				draft.sections
+					.map(
+						([heading, body], i) =>
+							'<h4>' + heading + '</h4><p>' + (i === 2 ? '<mark>' + body + '</mark>' : body) + '</p>',
+					)
+					.join('');
+		} else {
+			note.innerHTML =
+				'<h3>' +
+				title +
+				'</h3><div class="meta"><span>' +
+				d[1] +
+				'</span><em># ' +
+				d[2] +
+				'</em></div><h4>' +
+				d[3] +
+				'</h4><p>' +
+				d[4] +
+				'<mark>' +
+				d[5] +
+				'</mark>' +
+				d[6] +
+				'</p><h4>下一步</h4><p>' +
+				d[7] +
+				'</p>';
+		}
+		items('.source').forEach((el, i) => el.setAttribute('aria-pressed', i === file));
+		items('.file').forEach((el, i) => {
+			el.classList.toggle('chosen', i === file);
+			el.setAttribute('aria-pressed', i === file);
+		});
+		find('.backdraft').hidden = !ex.draft || file === last;
+		if (ex.draft) find('.backdraft span').textContent = '回到' + ex.draft.name;
+		if (find('.mention')) find('.mention').setAttribute('aria-pressed', file === 2);
+		if (manual) {
+			note.classList.remove('pulse');
+			void note.offsetWidth;
+			note.classList.add('pulse');
+			if (matchMedia('(max-width:760px)').matches) note.scrollIntoView({ block: 'nearest' });
+		}
 	}
-	all('.source').forEach((el, i) => el.setAttribute('aria-pressed', i === index));
-	all('.file').forEach((el, i) => {
-		el.classList.toggle('chosen', i === index);
-		el.setAttribute('aria-pressed', i === index);
-	});
-	$('.backdraft').hidden = !ex.draft || index === lastFile();
-	if (ex.draft) $('.backdraft span').textContent = '回到' + ex.draft.name;
-	if ($('.mention')) $('.mention').setAttribute('aria-pressed', index === 2);
-	if (manual) {
-		note.classList.remove('pulse');
-		void note.offsetWidth;
-		note.classList.add('pulse');
-		if (matchMedia('(max-width:760px)').matches) note.scrollIntoView({ block: 'nearest' });
-	}
-}
-function show(index) {
-	active = index;
-	const ex = examples[index];
-	all('.tab').forEach((el, i) => el.setAttribute('aria-pressed', i === index));
-	$('#folder').textContent = $('.folders span').textContent = '产品设计';
-	$('.question').innerHTML = ex.ask;
-	$('.answers').innerHTML = ex.answer.replace(
+	find('.question').innerHTML = ex.ask;
+	find('.answers').innerHTML = ex.answer.replace(
 		/([^<>[\]]{1,3})\[(\d)\]/g,
 		(_, word, i) =>
 			'<span class="citing">' +
@@ -139,10 +144,7 @@ function show(index) {
 			i +
 			'</button></span>',
 	);
-	const names = notes.map((d) => d[0]);
-	if (ex.draft) names.push(examples[0].draft.name);
-	if (index === 2) names.push(ex.draft.name);
-	$('#files').innerHTML = names
+	find('.files').innerHTML = names
 		.map(
 			(name, i) =>
 				'<button class="file" data-note="' +
@@ -156,24 +158,83 @@ function show(index) {
 				'</button>',
 		)
 		.join('');
-	$('.sources').innerHTML = notes
+	find('.sources').innerHTML = notes
 		.map(
 			(d, i) =>
 				'<button class="source" data-note="' + i + '"><span>' + (i + 1) + '</span>' + d[0] + '</button>',
 		)
 		.join('');
-	read(ex.draft ? lastFile() : 0, false);
-}
-$('.backdraft').onclick = () => read(lastFile(), true);
-all('.tab').forEach((t, i) => (t.onclick = () => show(i)));
-
-$('.workspace').onclick = (e) => {
-	const b = e.target.closest('[data-note]');
-	if (b) read(Number(b.dataset.note), true);
-};
-show(0);
+	find('.backdraft').onclick = () => read(last, true);
+	panel.onclick = (event) => {
+		const button = event.target.closest('[data-note]');
+		if (button) read(Number(button.dataset.note), true);
+	};
+	const reset = () => read(ex.draft ? last : 0);
+	reset();
+	return { panel, reset };
+});
+slides.replaceChildren(...scenes.map(({ panel }) => panel));
 
 const dlg = $('#dialog');
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const rotation = $('.rotation');
+const interval = 8000;
+let active = 0;
+let paused = motion.matches;
+let visible = false;
+let timer;
+
+function schedule() {
+	window.clearTimeout(timer);
+	const playing = visible && !paused && !document.hidden && !dlg.open;
+	slides.setAttribute('aria-live', playing ? 'off' : 'polite');
+	rotation.title = paused ? '开始自动切换' : '暂停自动切换';
+	rotation.setAttribute('aria-label', rotation.title);
+	rotation.querySelector('use').setAttribute('href', paused ? '#icon-play' : '#icon-pause');
+	if (playing) timer = window.setTimeout(() => show((active + 1) % scenes.length), interval);
+}
+
+function show(index) {
+	active = index;
+	scenes.forEach(({ panel }, i) => {
+		panel.inert = i !== active;
+		tabs[i].setAttribute('aria-pressed', String(i === active));
+	});
+	scenes[active].reset();
+	schedule();
+}
+
+function pause() {
+	paused = true;
+	schedule();
+}
+
+rotation.onclick = () => {
+	paused = !paused;
+	schedule();
+};
+tabs.forEach((tab, index) => {
+	tab.onclick = () => {
+		paused = true;
+		show(index);
+	};
+});
+// 用户查看引用或用键盘进入演示时，停在当前内容，直到主动恢复。
+slides.addEventListener('click', pause);
+slides.addEventListener('focusin', pause);
+tour.addEventListener('focusin', (event) => {
+	if (event.target.matches('.tab:focus-visible')) pause();
+});
+motion.addEventListener('change', () => {
+	if (motion.matches) pause();
+});
+document.addEventListener('visibilitychange', schedule);
+new IntersectionObserver(([entry]) => {
+	visible = entry.intersectionRatio >= 0.2;
+	schedule();
+}, { threshold: 0.2 }).observe(tour);
+show(0);
+
 const scenarios = new Map(all('template').map((t) => ['#' + t.id.slice(0, -5), t]));
 function route() {
 	const panel = scenarios.get(location.hash);
@@ -183,6 +244,7 @@ function route() {
 	}
 	$('#inside').replaceChildren(panel.content.cloneNode(true));
 	if (!dlg.open) dlg.showModal();
+	schedule();
 	dlg.scrollTop = 0;
 }
 $('.close').onclick = () => dlg.close();
@@ -193,6 +255,7 @@ dlg.onclick = (e) => {
 	}
 };
 dlg.addEventListener('close', () => {
+	schedule();
 	if (scenarios.has(location.hash)) history.replaceState(null, '', location.pathname + location.search);
 });
 window.addEventListener('hashchange', route);

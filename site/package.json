@@ -2,7 +2,9 @@
   "name": "ratel-site",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.12" },
+  "engines": {
+    "node": ">=22.12"
+  },
   "scripts": {
     "build": "node build.mjs",
     "preview": "node preview.mjs",
@@ -12,6 +14,7 @@
     "check": "node reference/verify.mjs --release && npm run build && npm test"
   },
   "devDependencies": {
+    "fflate": "0.8.4",
     "marked": "18.0.9",
     "parse5": "8.0.1"
   }

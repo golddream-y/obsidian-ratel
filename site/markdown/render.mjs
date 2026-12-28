@@ -18,33 +18,15 @@ const pages = new Map([
 const entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escape = (text) => text.replace(/[&<>"']/g, (ch) => entities[ch]);
 
-// 修复: 发布标签不可改。只在站点渲染时纠正迁移预告、手册错链和排版。
-function correctPublishedMarkup(source, { sourcePath, version }) {
-	if (version !== '1.7.0') return source;
+// 手册隐藏产品版本，更新日志保留历史原文。文件大小、阈值和接口参数保持不变。
+function publicMarkdown(source, { sourcePath }) {
 	if (sourcePath === 'docs/user-guide.md') {
 		return source
-			.replace('明确调用内置工作流', '直接调用日记工作流')
-			.replace(
-				/^日记两件（.*建议提前安装。$/m,
-				'Ratel 1.7.0 已内置 `/install-diary-plugins` 和 `/diary-month-ledger`，可以直接使用。' +
-					'如果安装了同名商店版，Ratel 会优先使用商店版。库内同名技能优先级最高。' +
-					'可安装的技能请查看[技能商店](' +
-					published +
-					'skills/)。',
-			);
+			.replace(/，需要 \d+\.\d+\.\d+ 或更新版本/u, '，请保持 Obsidian 更新')
+			.replace(/升级到 \d+\.\d+ 后首次启动会重建索引/u, '如升级涉及索引布局变更，首次启动会重建索引');
 	}
 	if (sourcePath === 'docs/user-guide.en.md') {
-		return source
-			.replace('invoke the built-in workflow explicitly', 'run the diary workflow directly')
-			.replace(
-				/^The two diary skills .*install them in advance\.$/m,
-				'Ratel 1.7.0 includes `/install-diary-plugins` and `/diary-month-ledger`. You can use both immediately. ' +
-					'An installed store version takes precedence over the built-in skill of the same name. ' +
-					'A matching vault skill takes precedence over both. ' +
-					'Check the [Skill Store](' +
-					published +
-					'skills/) for available skills.',
-			);
+		return source.replace(/ and requires version \d+\.\d+\.\d+ or later/u, '. Keep Obsidian up to date');
 	}
 	if (sourcePath === 'docs/contributing/scene-skill.md') {
 		return source.replace(
@@ -58,7 +40,7 @@ function correctPublishedMarkup(source, { sourcePath, version }) {
 	return source;
 }
 
-function linkTarget(raw, { sourcePath, base, version }) {
+function linkTarget(raw, { sourcePath, base, version = 'main' }) {
 	const href = raw.trim();
 	if (!href || /[\\\p{Cc}]/u.test(href) || href.startsWith('//')) return null;
 	if (href.startsWith('#')) return href;
@@ -94,8 +76,8 @@ function titleText(markup) {
 /**
  * 生成站点正文及导航用的纯文本标题。每次调用单独计算去重序号。
  *
- * @param {string} source - 发布版 Markdown
- * @param {{sourcePath:string,base:string,version:string}} options - 仓库相对路径、站点前缀与插件版本
+ * @param {string} source - 公开的 Markdown 正文
+ * @param {{sourcePath:string,base:string,version?:string}} options - 仓库相对路径、站点前缀与插件版本
  * @returns {{html:string,headings:{id:string,text:string,level:number}[]}} 正文与对应目录
  */
 export function renderMarkdown(source, options) {
@@ -128,6 +110,6 @@ export function renderMarkdown(source, options) {
 	renderer.table = function (token) {
 		return '<div class="table-scroll">' + Renderer.prototype.table.call(this, token) + '</div>\n';
 	};
-	const markdown = correctPublishedMarkup(source, options);
+	const markdown = publicMarkdown(source, options);
 	return { html: marked.parse(markdown, { renderer, async: false }), headings };
 }

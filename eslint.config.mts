@@ -22,6 +22,8 @@ export default tseslint.config(
 			'.trae/**',
 			'scripts/**',
 			'.worktrees/**',
+			// 本地试装在 .temp/ 暂存独立构建目录，包含源码副本和已压缩的 Worker。
+			'.temp/**',
 			'tests/**',
 			'eslint.config.mts',
 			'vitest.config.ts',
@@ -67,6 +69,7 @@ export default tseslint.config(
 			// 构建期注入的常量,类型声明在 svelte.d.ts,值由 esbuild.config.mjs 的 define 写入。
 			globals: {
 				__RATEL_INDEX_EXPERIMENT__: 'readonly',
+				__RATEL_SKILL_HOME__: 'readonly',
 				__RATEL_GPU_WORKER__: 'readonly',
 				__RATEL_ORT_GLUE__: 'readonly',
 				__RATEL_VECTRA_GPT_TOKENIZER__: 'readonly',

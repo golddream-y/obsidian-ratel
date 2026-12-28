@@ -1,15 +1,64 @@
-import { describe, it, expect, vi } from 'vitest';
+import { afterEach, describe, it, expect, vi } from 'vitest';
+import { setLang } from '../../src/i18n';
 import {
 	ToolPermissionSessionGrants,
 	resolveToolPermission,
 	isDestructiveTool,
 	mustConfirmAgentsMd,
+	summarizeToolCall,
 } from '../../src/core/tool-permissions';
 import type { ToolCall } from '../../src/ports/llm';
 
 const writeCall: ToolCall = { id: '1', name: 'write_note', args: { path: 'a.md', content: 'x' } };
 const deleteCall: ToolCall = { id: '2', name: 'delete_note', args: { path: 'a.md' } };
 const mcpCall: ToolCall = { id: '3', name: 'mcp__srv__tool', args: {} };
+
+describe('向量工具确认摘要', () => {
+	afterEach(() => setLang('zh'));
+	const overview = (args: ToolCall['args']) => summarizeToolCall({ id: '1', name: 'vector_overview', args });
+
+	it('概览 - 指定目录和修改时间 - 显示起止边界与发送给模型的材料', () => {
+		const summary = overview({
+			folder: '案例/教学', since: 0, until: Date.UTC(2025, 2, 1), words: true, excerpts: true,
+		});
+		expect(summary).toContain('案例/教学');
+		expect(summary).toMatch(/≥ 1970-01-01.*< 2025-03-01/);
+		expect(summary).toMatch(/关键词.*原文片段.*本轮聊天.*当前模型/);
+	});
+
+	it('概览 - 首次空参和本轮复用 - 说明默认范围、材料限制和复用条件', () => {
+		const summary = overview({});
+		expect(summary).toContain('全部获准笔记');
+		expect(summary).toMatch(/仅.*统计/);
+		expect(summary).toContain('沿用');
+	});
+
+	it('概览 - 单独授权材料 - 只列出本次申请发送的内容', () => {
+		const words = overview({ words: true });
+		expect(words).toContain('关键词');
+		expect(words).not.toContain('原文');
+		const excerpts = overview({ excerpts: true });
+		expect(excerpts).toContain('原文片段');
+		expect(excerpts).not.toContain('关键词');
+	});
+
+	it('概览 - 时间戳越界 - 确认前不抛出日期异常', () => {
+		expect(overview({ since: Number.MAX_SAFE_INTEGER })).toContain('参数');
+	});
+
+	it('概览 - 目录含替换符号 - 确认框原样显示实际目录', () => {
+		expect(overview({ folder: '案例/$&' })).toContain('案例/$&');
+	});
+
+	it('读取证据 - 中英文 - 明示原文片段去向且不回显额外参数', () => {
+		const read = () => summarizeToolCall({ id: '2', name: 'read_evidence', args: { ids: ['p1'], path: '秘密' } });
+		expect(read()).toMatch(/原文片段.*本轮聊天.*当前模型/);
+		expect(read()).not.toContain('秘密');
+		setLang('en');
+		expect(read()).toMatch(/excerpts.*current model/i);
+		expect(overview({ words: true })).toMatch(/keywords.*current model/i);
+	});
+});
 
 describe('mustConfirmAgentsMd', () => {
 	it('mustConfirmAgentsMd - apply_patch 的 Update File 指向 AGENTS.md - 要确认', () => {

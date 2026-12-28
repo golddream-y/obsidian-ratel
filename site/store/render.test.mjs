@@ -25,29 +25,27 @@ function pages(skills, version = '1.7.0') {
 	return storePages({ index, base: '/obsidian-ratel/', version });
 }
 
-test('空目录 - 明确区分内置技能，不生成上架项', () => {
+test('官网技能商店 - 官方目录和内置分开 - 只有配置助手无需下载', () => {
 	const [list, ...details] = pages([]);
 	assert.equal(list.path, 'skills/index.html');
-	assert.match(list.html, /暂无上架技能/);
 	assert.match(list.html, /内置技能/);
-	assert.match(list.html, /\/obsidian-ratel\/developers\/1\.7\.0\/#发布到技能商店/);
+	assert.match(list.html, /官方技能/);
+	assert.ok(list.html.includes('https://github.com/golddream-y/obsidian-ratel/issues/new?template=skill-submission.yml'));
 	assert.match(list.html, /type="search"/);
-	assert.equal(details.length, 3);
-	for (const { path, html } of details) {
-		assert.match(path, /^skills\/builtin\/[a-z-]+\/index\.html$/);
-		assert.ok(list.html.includes('/obsidian-ratel/' + path.replace('index.html', '')));
-		assert.ok(html.includes('/' + path.split('/')[2]));
-		assert.match(html, /无需安装/);
+	assert.equal(details.length, 4);
+	assert.equal((list.html.match(/data-store-channel="official"/gu) ?? []).length, 3);
+	assert.equal((list.html.match(/data-store-channel="builtin"/gu) ?? []).length, 1);
+	assert.match(details.find(d => d.path === 'skills/builtin/ratel-config/index.html').html, /无需安装/);
+	for (const name of ['install-diary-plugins','diary-month-ledger','knowledge-mining']) {
+		const detail = details.find(d => d.path === 'skills/' + name + '/index.html');
+		assert.ok(list.html.includes('/obsidian-ratel/skills/' + name + '/'));
+		assert.ok(detail.html.includes('/obsidian-ratel/skills/downloads/' + name + '.zip'));
+		assert.match(detail.html, /重新扫描/);
+		assert.doesNotMatch(detail.html, /无需安装|未上架/);
 	}
 });
 
-test('其他版本 - 不会自动沿用旧版内置技能', () => {
-	const [list, ...details] = pages([], '2.0.0');
-	assert.deepEqual(details, []);
-	assert.doesNotMatch(list.html, /diary-month-ledger/);
-});
-
-test('商店详情 - 官方与推荐来源分组展示，保留最低版本和脚本风险', () => {
+test('商店详情 - 官方与推荐来源分组展示，展示安装步骤和脚本风险', () => {
 	const [list, ...details] = pages([
 		fixture,
 		{
@@ -66,7 +64,7 @@ test('商店详情 - 官方与推荐来源分组展示，保留最低版本和�
 	const { html } = details.find((item) => item.path === 'skills/notes-review/index.html');
 	assert.match(html, /未审核、未签名/);
 	assert.match(html, /脚本/);
-	assert.match(html, /1\.7\.0/);
+	assert.doesNotMatch(html, /\d+\.\d+\.\d+/);
 	assert.match(html, /Review Lab/);
 	assert.match(html, /https:\/\/github\.com\/team\/notes-review/);
 	assert.match(html, /商店/);
@@ -83,11 +81,12 @@ test('目录生命周期 - 下架项不出现在目录，弃用项明确提示',
 	assert.match(details.find((item) => item.path === 'skills/legacy/index.html').html, /已弃用/);
 });
 
-test('迁移期 - 商店同名技能不会覆盖内置技能的详情地址', () => {
+test('官方技能上架 - 不重复展示或绕过已下架状态', () => {
 	const [list, ...details] = pages([{ ...fixture, name: 'diary-month-ledger' }]);
-	assert.match(list.html, /skills\/builtin\/diary-month-ledger\//);
+	assert.doesNotMatch(list.html, /skills\/builtin\/diary-month-ledger\//);
 	assert.match(list.html, /skills\/diary-month-ledger\//);
-	assert.equal(new Set(details.map((item) => item.path)).size, 4);
+	assert.equal(details.length, 4);
+	assert.doesNotMatch(pages([{ ...fixture, name:'diary-month-ledger', status:'removed' }])[0].html, /diary-month-ledger/);
 });
 
 test('目录校验 - 拒绝非法路径、重复技能和未经识别的来源', () => {
@@ -121,7 +120,7 @@ test('详情转义 - 文案与作者不生成标签，不嵌入危险链接或�
 	assert.match(html, /&lt;script&gt;/);
 });
 
-test('上架技能 - 关联技能必须存在且来源一致 - 详情注明最低版本', () => {
+test('上架技能 - 关联技能必须存在且来源一致 - 引导用户检查兼容性', () => {
 	assert.throws(() => pages([{ ...fixture, peers: ['missing'] }]));
 	assert.throws(() =>
 		pages([
@@ -129,6 +128,18 @@ test('上架技能 - 关联技能必须存在且来源一致 - 详情注明最�
 			{ ...fixture, name: 'other', channel: 'recommended' },
 		]),
 	);
-	const [, detail] = pages([{ ...fixture, minAppVersion: '2.0.0' }]);
-	assert.match(detail.html, /安装前.*Ratel 2\.0\.0/);
+	const detail = pages([{ ...fixture, minAppVersion: '2.0.0' }]).find(item => item.path === 'skills/team-notes/index.html');
+	assert.match(detail.html, /兼容/);
+});
+
+test('官方技能 - 商店与手动安装共用一个详情页，保留包信息和校验值', () => {
+	const name = 'knowledge-mining';
+	const item = { ...fixture, name, package: '@ratel-works/obsidian-skill-' + name };
+	const detail = (entry) => pages([entry]).find(p => p.path === 'skills/' + name + '/index.html').html;
+	for (const value of ['知识挖掘', '技能 → 商店', 'skills/downloads/knowledge-mining.zip', item.package, item.integrity]) {
+		assert.ok(detail(item).includes(value), value);
+	}
+	for (const change of [{status: 'deprecated'}, {channel: 'recommended'}, {package: '@other/mining'}]) {
+		assert.doesNotMatch(detail({ ...item, ...change }), /skills\/downloads/);
+	}
 });

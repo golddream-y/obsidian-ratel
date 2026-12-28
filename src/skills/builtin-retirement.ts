@@ -6,9 +6,10 @@
  */
 
 import { createHash } from 'node:crypto';
-import { readdir, readFile, rm } from 'node:fs/promises';
+import { lstat, readdir, readFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import matter from 'gray-matter';
+import { parseSkillFrontmatter } from './skill-frontmatter';
 import { devLogger } from '../logging/dev-logger';
 
 /** 单个退役技能的期望快照。 */
@@ -24,7 +25,7 @@ export interface RetiredBuiltinSkill {
 }
 
 /**
- * 退役清单 — 随 N+1 发布;当前仓库仍是 N(两个日记技能同时内置与商店并存),
+ * 两个日记技能已独立分发。旧内置副本只在与发布快照一致时清理。
  * 清理例程会跳过仍在 `BUILTIN_SKILLS` 里的名字,保证重叠期不被提前删除。
  *
  * 快照文件:`src/skills/builtin-retired/<name>.SKILL.md` 与
@@ -34,7 +35,7 @@ export interface RetiredBuiltinSkill {
 export const BUILTIN_SKILL_RETIRED: RetiredBuiltinSkill[] = [
 	{
 		name: 'install-diary-plugins',
-		lastBuiltinVersion: '1.6.0',
+		lastBuiltinVersion: '1.7.0',
 		expectedBodySha256: '5ac191aa8802ba5c718a0cd22770a497a6eda6e6bc54c52fa1f21d639a4628d2',
 		expectedFiles: {
 			'references/daily-note-template.md': '65ee05adcbeb6ff047ebe0b20f2d291b3a14038f9c4052ccb67e4426d89768ad',
@@ -43,7 +44,7 @@ export const BUILTIN_SKILL_RETIRED: RetiredBuiltinSkill[] = [
 	},
 	{
 		name: 'diary-month-ledger',
-		lastBuiltinVersion: '1.6.0',
+		lastBuiltinVersion: '1.7.0',
 		expectedBodySha256: '02d82a47da36e6c56057a3099426bc022c523c7f9beca7822aab379f5d13b177',
 		expectedFiles: {},
 	},
@@ -74,7 +75,7 @@ export interface CleanupRetiredOptions {
  * 跨版本升级时 `version` 必然不同;去掉 version 后正文与其它字段才是用户是否改写的判据。
  */
 export function normalizeSkillBody(raw: string): string {
-	const parsed = matter(raw);
+	const parsed = parseSkillFrontmatter(raw);
 	const data: Record<string, unknown> = { ...parsed.data };
 	delete data.version;
 	return matter.stringify(parsed.content, data);
@@ -141,17 +142,16 @@ async function inspectRetiredDir(
 	dir: string,
 	item: RetiredBuiltinSkill,
 ): Promise<'missing' | 'match' | 'modified'> {
-	let entries: string[];
 	try {
-		entries = await listFiles(dir);
+		// 旧内置目录可能被用户链接到别处。绝不沿技能根目录的链接清理目标。
+		if (!(await lstat(path.dirname(dir))).isDirectory()) return 'modified';
+		if (!(await lstat(dir)).isDirectory()) return 'modified';
 	} catch (err) {
 		return (err as { code?: string }).code === 'ENOENT' ? 'missing' : 'modified';
 	}
 	const allowed = new Set(['SKILL.md', ...Object.keys(item.expectedFiles)]);
-	// 关键路径:多出任何文件(用户新增、临时文件)都不删。
-	if (entries.some((rel) => !allowed.has(rel))) return 'modified';
-	if (!entries.includes('SKILL.md')) return 'modified';
 	try {
+		if (!(await matchesSnapshotTree(dir, allowed))) return 'modified';
 		const body = await readFile(path.join(dir, 'SKILL.md'), 'utf-8');
 		if (hashNormalizedBody(body) !== item.expectedBodySha256) return 'modified';
 		for (const [rel, expected] of Object.entries(item.expectedFiles)) {
@@ -164,17 +164,17 @@ async function inspectRetiredDir(
 	return 'match';
 }
 
-/** 递归列出目录内全部文件的 POSIX 相对路径。 */
-async function listFiles(dir: string, prefix = ''): Promise<string[]> {
+/** 只进入快照列出的目录，保留额外空目录、链接及特殊文件。缺少的文件由后续读取校验。 */
+async function matchesSnapshotTree(dir: string, allowed: ReadonlySet<string>, prefix = ''): Promise<boolean> {
 	const entries = await readdir(path.join(dir, prefix), { withFileTypes: true });
-	const files: string[] = [];
 	for (const entry of entries) {
 		const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
 		if (entry.isDirectory()) {
-			files.push(...(await listFiles(dir, rel)));
-		} else {
-			files.push(rel);
+			if (![...allowed].some(file => file.startsWith(rel + '/'))) return false;
+			if (!(await matchesSnapshotTree(dir, allowed, rel))) return false;
+		} else if (!entry.isFile() || !allowed.has(rel)) {
+			return false;
 		}
 	}
-	return files;
+	return true;
 }

@@ -14,6 +14,7 @@ import { serveRuntime, type RuntimeServerPort } from '../../src/worker/index-run
 import type { RuntimeWorkerLike } from '../../src/worker/index-runtime-host';
 import { estimatePayloadBytes } from '../../src/worker/index-runtime-protocol';
 import { VectraStore } from '../../src/adapters/vector-vectra';
+import { streamedShard } from '../../src/adapters/vector-analysis-shard';
 import { AtomicIndexStorage } from '../../src/adapters/atomic-index-storage';
 import { MIN_SHARDS, shardDirectoryName, shardIdForPath } from '../../src/core/index-shard-routing';
 import { JOURNAL_PENDING_DIRNAME, JOURNAL_PREPARED_FILENAME } from '../../src/core/index-file-journal';
@@ -71,6 +72,28 @@ function shardFile(filePath: string): string {
 	return path.join(root, 'shards', shardDirectoryName(shardIdForPath(filePath, MIN_SHARDS)), 'index.json');
 }
 
+// 用未获准的条目把索引撑过整片加载预算，含嵌套数组、中文、转义和跨缓冲边界的字符串。
+async function largeShard(file: string, corruptLast = false) {
+	const { items } = JSON.parse(await fs.readFile(file, 'utf8')) as {
+		items: { metadata: { commitId: string; headingPath: string[] } }[];
+	};
+	if (corruptLast) items.at(-1)!.metadata.commitId = 'stale';
+	for (const item of items) item.metadata.headingPath = ['测试标题 】}],"\\{'];
+	const padding = JSON.stringify({
+		id: 'private.md#chunk-0', metadata: { path: 'private.md', headingPath: ['非授权 }],"\\{'.repeat(4096)] },
+		vector: [0.5, 0.125],
+	}) + ',';
+	const handle = await fs.open(file, 'w');
+	try {
+		await handle.writeFile('{"version":1,"metadata_config":{"fields":[]},"items":[');
+		const batch = padding.repeat(16);
+		for (let i = 0; i < 25 * 1024 * 1024; i += Buffer.byteLength(batch)) await handle.writeFile(batch);
+		await handle.writeFile(items.reverse().map(item => JSON.stringify(item)).join(',') + ']}');
+	} finally {
+		await handle.close();
+	}
+}
+
 describe('知识发现只读索引页', () => {
 	it('冷分片 - 只有 index.json - 读取授权块不补写目录文件且不驻留分片', async () => {
 		const storage = new AtomicIndexStorage({ generationRoot: root });
@@ -114,14 +137,14 @@ describe('知识发现只读索引页', () => {
 		expect(await fs.readdir(root)).toEqual(['index.json']);
 	});
 
-	it('分析清单 - 分片超额或缺失 - 每片仅预检一次，保留健康分片，直接打开旧清单也拒绝', async () => {
+	it('分析清单 - 分片空文件或缺失 - 每片仅预检一次，保留健康分片，直接打开旧清单也拒绝', async () => {
 		await start();
 		// 1、7 路由到同一片，其余两份各占一片。
 		const docs = ['doc-0.md', 'doc-1.md', 'doc-2.md', 'doc-7.md'];
 		await client.indexFiles(docs.map(file => ({ path: file, content: '样例' })));
 		const before = await client.listAnalyzable();
 		expect(before).toHaveLength(4);
-		await fs.truncate(shardFile('doc-0.md'), 25 * 1024 * 1024);
+		await fs.truncate(shardFile('doc-0.md'), 0);
 		await fs.unlink(shardFile('doc-2.md'));
 		const stat = vi.spyOn(fs, 'lstat');
 		const read = vi.spyOn(AtomicIndexStorage.prototype, 'readFile');
@@ -136,6 +159,74 @@ describe('知识发现只读索引页', () => {
 		const good = await client.pageAnalysis(await client.openAnalysis(after));
 		expect(good.rows.map(row => row.path)).toEqual(['doc-1.md', 'doc-7.md']);
 		expect(good.done).toBe(true);
+	});
+
+	it('大分片 - 乱序、多页、混有未获准路径 - 不读取整片，按序返回全部授权块', async () => {
+		await start();
+		const item = await source();
+		const file = shardFile(item.path);
+		await largeShard(file);
+		const read = vi.spyOn(AtomicIndexStorage.prototype, 'readFile');
+		const whole = vi.spyOn(fs, 'readFile');
+		const calls = embed.mock.calls.length;
+		const open = fs.open;
+		const handles: Array<() => { fd: number; requested: number }> = [];
+		vi.spyOn(fs, 'open').mockImplementation(async (...args) => {
+			const handle = await open(...args);
+			if (args[0] === file) {
+				const event = vi.spyOn(handle, 'read');
+				handles.push(() => ({
+					fd: handle.fd,
+					requested: event.mock.calls.reduce((sum, call) => sum + Number((call as unknown[])[2]), 0),
+				}));
+			}
+			return handle;
+		});
+		const sources = await client.listAnalyzable();
+		expect(sources).toEqual([expect.objectContaining({ path: item.path })]);
+		const id = await client.openAnalysis(sources);
+		const first = await client.pageAnalysis(id);
+		expect(first.rows).toHaveLength(128);
+		expect(first.done).toBe(false);
+		const second = await client.pageAnalysis(id);
+		expect(second.done).toBe(true);
+		const rows = [...first.rows, ...second.rows];
+		expect(rows.map(row => row.chunkIndex)).toEqual(Array.from({ length: item.chunkCount }, (_, i) => i));
+		expect(rows.every(row => row.path === item.path && row.headingPath[0] === '测试标题 】}],"\\{' && row.vector[0] === 0.25)).toBe(true);
+		expect(whole.mock.calls.some(([target]) => target === file)).toBe(false);
+		expect(read).not.toHaveBeenCalled();
+		expect(handles).toHaveLength(3);
+		expect(handles.every(state => state().fd === -1)).toBe(true);
+		expect(handles[0]!().requested).toBe((await fs.stat(file)).size);
+		expect(handles.slice(1).every(state => state().requested < 512 * 1024)).toBe(true);
+		expect(embed.mock.calls.length).toBe(calls);
+	});
+
+	it('大分片 - 扫描中途撤销 - 窗口间检查，不继续读取损坏的后半段', async () => {
+		const file = path.join(root, 'index.json');
+		await fs.writeFile(file, ' '.repeat(256 * 1024) + '无效');
+		const active = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
+		await expect(streamedShard(file, await fs.stat(file), [], active)).rejects.toThrow('analysis-closed');
+		expect(active).toHaveBeenCalledTimes(2);
+	});
+
+	it('大分片 - 末块提交标识过期 - 首次分页前拒绝，游标失效', async () => {
+		await start();
+		const item = await source();
+		await largeShard(shardFile(item.path), true);
+		const id = await client.openAnalysis([item]);
+		await expect(client.pageAnalysis(id)).rejects.toThrow('analysis-inconsistent');
+		await expect(client.pageAnalysis(id)).rejects.toThrow('analysis-cursor-invalid');
+	});
+
+	it('大分片 - 结构截断 - 不返回部分结果', async () => {
+		await start();
+		const item = await source();
+		const file = shardFile(item.path);
+		await largeShard(file);
+		await fs.truncate(file, (await fs.stat(file)).size - 1);
+		const id = await client.openAnalysis([item]);
+		await expect(client.pageAnalysis(id)).rejects.toThrow('analysis-shard-invalid');
 	});
 
 	it.each([null, true, '2'])('向量 - 数组中掺入 %j - 转换前拒绝非数值数据', async invalid => {

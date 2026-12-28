@@ -42,19 +42,20 @@ export interface SkillUsageStats {
  *
  * @param registry - SkillRegistry 实例
  * @param definition - LLM 侧 schema
- * @param sessionHooks - 可选;写入当前会话 transcript
+ * @param hooks - 可选;写入当前会话 transcript
  * @param stats - 可选;使用统计回调(pluginDir/usage-stats.json)
  */
 export function createActivateSkillTool(
 	registry: SkillRegistry,
 	definition: ToolDefinition,
-	sessionHooks?: SkillSessionHooks,
+	hooks?: SkillSessionHooks | ((sessionId:string) => SkillSessionHooks | undefined),
 	stats?: SkillUsageStats,
 ): Tool {
 	return {
 		definition,
 		readOnly: true,
-		async execute(args: Record<string, unknown>) {
+		async execute(args: Record<string, unknown>, ctx) {
+			const sessionHooks = typeof hooks === 'function' ? hooks(ctx?.sessionId ?? '') : hooks;
 			if (typeof args.name !== 'string' || args.name.length === 0) {
 				throw new Error(tNow('error.tool.invalidArg', { label: 'name', type: typeof args.name }));
 			}

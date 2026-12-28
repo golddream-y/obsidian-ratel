@@ -8,13 +8,13 @@ export const repo = 'https://github.com/golddream-y/obsidian-ratel';
 
 export function layout(
 	{ path, title, description, html, active, lang = 'zh-CN', styles = [], scripts = [] },
-	{ base, version, api, minAppVersion },
+	{ base },
 ) {
 	const links = [
 		['home', '', '首页'],
 		['manual', 'user-guide.html', '使用指南'],
 		['skills', 'skills/', '技能商店'],
-		['developers', `developers/${api}/`, '开发者中心'],
+		['developers', 'developers/', '开发者中心'],
 		['releases', 'changelog/', '更新日志'],
 	];
 	const nav = links
@@ -56,8 +56,8 @@ ${icons}
 </div></div></header>
 <main id="main" class="wrap">${html}</main>
 <footer class="wrap">
-<div class="flex"><a href="${base}" class="brand">Ratel</a> Obsidian ${minAppVersion}+ · 仅桌面端</div>
-<div class="flex"><a href="${base}user-guide.html">使用手册</a><a href="${repo}/issues">反馈问题</a><a href="${repo}/blob/${version}/LICENSE">Apache 2.0</a></div>
+<div class="flex"><a href="${base}" class="brand">Ratel</a> Obsidian 桌面端</div>
+<div class="flex"><a href="${base}user-guide.html">使用手册</a><a href="${repo}/issues">反馈问题</a><a href="${repo}/blob/main/LICENSE">开源许可</a></div>
 </footer>
 </body></html>`;
 }

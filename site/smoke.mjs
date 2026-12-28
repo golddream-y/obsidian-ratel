@@ -14,6 +14,7 @@ for (const file of files) {
 	const result = await fetch(url, { redirect: 'error', signal: AbortSignal.timeout(12000) });
 	assert.equal(result.status, 200, name);
 	if (name.endsWith('.json')) assert.match(result.headers.get('content-type'), /application\/json/);
+	if (name.endsWith('.zip')) assert.match(result.headers.get('content-type'), /application\/(?:zip|octet-stream)/);
 	const actual = Buffer.from(await result.arrayBuffer());
 	assert.ok(actual.equals(readFileSync(local)), name + ' 与本地构建不一致');
 }

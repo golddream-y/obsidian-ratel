@@ -1,20 +1,18 @@
 ---
 name: releasing-obsidian-plugin
 description: >-
-  Prepares and publishes a Ratel Obsidian plugin GitHub Release (manifest version, changelog vs last tag, lint, tag without v prefix, CI three-file assets). Use when the user asks to 发版, 出包, cut a release, bump manifest version, git tag, or create a GitHub Release for this plugin.
+  Prepares and publishes a Ratel Obsidian plugin GitHub Release (manifest version, changelog vs last tag, lint, tag without v prefix, CI three-file assets). Use when the user asks to 发版, 出包, cut a release, bump manifest version, git tag, or create a GitHub Release for this plugin. For CHANGELOG or 更新日志 edits alone, use A2 only to sync Markdown and website.
 ---
 
 # 发版 Ratel（Obsidian 插件）
 
-两阶段：**准备 → 硬停等人审发版说明（CHANGELOG + 升级弹窗原文，A6）→ 口头「发」之后才 git。** 不要和 finishing-a-development-branch 混用；那条管合分支选项。
+只维护更新日志时执行 A2 即可，不改版本、打标签或部署。
 
-用户说发版时，文档确认由本 skill 接管，不要再走一遍开发工作流 Skill 的文档勾选。
+发版分为准备和发布两阶段。文档核对由本 Skill 接管，不重复执行开发工作流的文档确认，也不使用 finishing-a-development-branch 代替发布流程。
 
 ## 硬闸
 
-阶段 A 结束必须停，摊出：建议版本、CHANGELOG 全文、**升级后用户实际看到的弹窗全文**（两者即「发版说明」）、文档勾选、lint/构建/测试结论、即将执行的 git，并执行 A6「发版说明确认」。
-
-**发版说明必须原封不动贴给用户确认，不能只说「已重写」或给摘要。** 更新完 CHANGELOG 与升级弹窗文案后，按 A6 原样输出渲染结果并等用户明确确认；用户确认后才进入阶段 B。
+阶段 A 完成后，按 A6 原样贴出 `CHANGELOG.md` 本版段落，说明版本、文档同步范围、检查结果和计划执行的 Git 操作。收到文案确认和明确发布指令后才进入阶段 B。
 
 **用户明确说「发」之前：不 commit、不合 `develop`/`main`、不打 tag、不 push。**
 
@@ -38,6 +36,12 @@ description: >-
 
 ### A2. Changelog（相对上一 tag，禁止按 commit 类型机械映射）
 
+**每次更新日志都要同步 Markdown 和官网，包括未发布改动。**
+
+1. 编辑仓库根 `CHANGELOG.md`。官网直接读取这份文件生成 `/obsidian-ratel/changelog/`，不另抄一份正文，也不手改 `site/dist`。若官网转换后丢失信息，同步调整渲染逻辑和回归测试。
+2. 在仓库根运行 `npm --prefix site run check`（首次先运行 `npm ci --prefix site --ignore-scripts`）。核对 `site/dist/changelog/index.html` 中最新条目的标题、分类、内容与顺序。官网只在更新日志展示产品版本号。未发布内容标为「尚未发布」。发布后核对目录和正文的版本号与 Markdown 一致，正文同时显示发布日期，同日发布的版本各自保留。首页、手册、技能商店、开发者中心和分享指南不写产品版本号。保留兼容锚点和机器接口所需版本字段。
+3. 工具接口有变化时运行 `node site/reference/replay.mjs --preview` 核对开发者中心。启动 `node site/preview.mjs` 后运行 `node site/smoke.mjs http://127.0.0.1:4173/obsidian-ratel/`，检查更新日志与商店下载。若将内置技能改为下载，发布插件前还须核实线上 `skills/downloads/*.zip` 链接可用，未就绪时明确提示阻塞。区分本地预览与线上发布，官网部署按单独授权执行。
+
 参照物是**上一 tag 里用户已经拿到的能力**，不是本分支开发时间线。
 
 对每条用户能感知的变化问：上一版用户会不会碰到？
@@ -54,7 +58,7 @@ description: >-
 - 说清用户能感知的变化即可，不要把「以前怎样 / 现在怎样」三段全铺开。禁止模块名、路径、commit 哈希、含糊标题。
 - 发版当天顶部就是 `[x.y.z] - 日期`。**不要加空的 `[Unreleased]`。**
 - 写完用「外行只读标题」试读；说不清就重写。
-- 篇幅与文案尺度（不写版本导语、每条一句加粗引导语加一句白话、不堆实现细节）见 [文档同步参考](../ratel-development-workflow/references/document-sync.md) 的 CHANGELOG 小节；CHANGELOG 与升级弹窗同样适用。
+- 篇幅与文案尺度（不写版本导语、每条一句加粗引导语加一句白话、不堆实现细节）见 [文档同步参考](../ratel-development-workflow/references/document-sync.md) 的 CHANGELOG 小节。
 
 例（0.7.0 vs 0.6.1）：`/goal` 整包 Added（含创建确认、满轮加轮）；贴图不再要视觉开关 → Changed；绝对路径不当成 `@` → Fixed（0.6.1 就会踩）。
 
@@ -92,21 +96,21 @@ description: >-
 
 ### A6. 发版说明确认（硬闸）
 
-「发版说明」= CHANGELOG 本版段落 + 升级弹窗正文（`buildReleaseNotesMarkdown(version, minAppVersion)` 渲染出的中英文全文）。**更新完发版说明后，必须原封不动输出给用户确认**：
+以仓库根 `CHANGELOG.md` 的本版段落为唯一发版文案。GitHub Release 只使用对应标签的本版原文，完整版本历史保留在仓库和官网。
 
-- 在对话里贴出渲染后的中英文全文（按原文，不改写、不概括、不省略、不替换成「同上」）；CHANGELOG 本版段落同样贴原文。不能只说「已重写」「文案已更新」。
-- 同时给出自动检查结果并注明仅供参考：本版条目互不重复、不含上一版版本号、不含槽位 key。
-- 停下等用户对**贴出的这段文字**明确确认。用户要求改文案 → 改完重新渲染、重新原样贴出，直到确认；后续任何对说明文字的改动都要重新确认。
-- 用户对文字确认 ≠ 授权发布；进入阶段 B 仍需用户明确说「发」。未经 A6 确认不得进入阶段 B。
+1. 核对标签、清单版本和本版标题一致。运行 `node scripts/release-changelog.mjs X.Y.Z` 提取本版段落，检查正文非空、无重复条目、无误入的历史章节。提取失败或版本不一致时停止发布。
+2. 在对话中原样贴出本版标题、日期、分类和条目。说明官网与 Markdown 的核对结果，分别标明本地构建和线上状态。自动检查结果仅供参考。
+3. 等待用户确认本版文案。若用户修改文字，重新执行 A2 和本节核对，再次原样贴出修订版。
+4. 确认文案和授权发布是两个决定。进入阶段 B 仍需用户明确说「发」。官网部署另行确认。
 
 ## 阶段 B — 用户说「发」之后
 
 1. 提交：`release: X.Y.Z — <changelog 那句用户能看懂的话>`
 2. fast-forward `develop` 和 `main`
-3. `git tag X.Y.Z`
-4. `git push origin main develop <feat-branch> X.Y.Z`
+3. **如本次升级依赖新增的官网下载包**，先按[站点维护说明](../../../site/README.md)核对部署授权，在未打标签时推送获准的分支，完成官网部署。用同一提交执行线上 smoke，并验证下载包能解压、加载。站点未就绪或未获部署授权时，保留插件标签待发。若线上已具备本次需要的全部资源，只需核验。
+4. 核对发布提交后执行 `git tag X.Y.Z` 和 `git push origin main develop <feat-branch> X.Y.Z`。已推送分支时只推标签。
 5. 等 workflow `Release Obsidian plugin` 绿
-6. 核对 Release：非 draft；附件只有 `main.js`、`manifest.json`、`styles.css`
+6. 核对 Release：非 draft；核对正文与本版更新日志相同；附件只有 `main.js`、`manifest.json`、`styles.css`
 
 不包含社区商店 PR。CI 绿了 BRAT 就能拉该 tag。
 
@@ -122,5 +126,5 @@ description: >-
 | 按 conventional commit 填 changelog | 相对已发布产品分桶 |
 | 架构文档顺手改 | 先问 |
 | 日常库画面没变去 link | 只动 Sandbox |
-| 说「发版说明已重写」而不贴原文 | 必须原样贴出中英文全文让用户确认（A6） |
+| 说「发版说明已重写」而不贴原文 | 按 A6 原样贴出本版更新日志并等待确认 |
 | 发版说明确认完就直接 tag/push | 文字确认 ≠ 发布授权；仍等用户明确说「发」 |

@@ -135,10 +135,8 @@
 			>
 				<span class="ratel-sm-cmd">{cmd.name}</span>
 				<span class="ratel-sm-desc">{cmd.description}</span>
-				{#if cmd.origin}
-					<span class="ratel-sm-tag ratel-sm-origin" class:ratel-sm-origin--installed={cmd.origin !== 'builtin'}>
-						{cmd.origin === 'builtin' ? $t('chat.slashMenu.origin.builtin') : $t('chat.slashMenu.origin.installed')}
-					</span>
+				{#if cmd.origin === 'builtin'}
+					<span class="ratel-sm-tag">{$t('chat.slashMenu.origin.builtin')}</span>
 				{/if}
 				<span class="ratel-sm-tag" class:ratel-sm-tag--skill={cmd.kind === 'skill'}>
 					{cmd.kind === 'skill' ? $t('chat.slashMenu.tag.skill') : $t('chat.slashMenu.tag.command')}
@@ -214,11 +212,6 @@
 	.ratel-sm-tag--skill {
 		color: var(--text-accent, var(--interactive-accent));
 		background: color-mix(in srgb, var(--interactive-accent) 16%, transparent);
-	}
-
-	.ratel-sm-origin--installed {
-		color: var(--color-purple);
-		background: color-mix(in srgb, var(--color-purple) 16%, transparent);
 	}
 
 	.ratel-sm-enter {

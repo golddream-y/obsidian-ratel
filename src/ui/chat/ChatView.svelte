@@ -20,6 +20,7 @@
 	import MessageList from './message-stream/MessageList.svelte';
 	import type { Message } from './message-stream/types';
 	import { newMessageId } from './message-stream/new-message-id';
+	import { createDiscoveryTurn, projectDiscoveryTurn } from './message-stream/discovery-turn';
 	import { hydrateSessionMessages } from './message-stream/hydrate-session-messages';
 	import type { AttachmentRef, LlmRetryWait } from '../../ports/llm';
 	import { latestCiteSearchResults } from './latest-cite-search';
@@ -52,7 +53,7 @@
 		normalizeTitlePair,
 	} from './session/session-title';
 	import { showSessionRenameModal } from './session/session-rename-modal';
-	import type { SessionIndexEntry } from '../../ports/persistence';
+	import type { AtlasLocations,SessionIndexEntry } from '../../ports/persistence';
 	import { t, tNow, type StringKey } from '../../i18n';
 	import type { ToolPermissionLevel } from '../../core/tool-permissions';
 	import {
@@ -86,7 +87,7 @@
 	import type { QueuedMessage, SessionRunStatus } from '../../core/session-run-registry';
 	import type { AgentEvent } from '../../types';
 	import { SvelteMap } from 'svelte/reactivity';
-	import { knowledgeCommand, type KnowledgeCitation } from '../../core/knowledge-launch';
+	import type { KnowledgeCitation } from '../../core/knowledge-launch';
 	import { FeedbackModal } from './feedback-modal';
 	import { openSponsorPage } from './sponsor-links';
 	import { openChatNote } from './open-chat-note';
@@ -148,7 +149,15 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	 */
 	function refreshQueueUi(): void {
 		// 修复:首条消息尚未派发时没有磁盘记录，切走后仍需保留排队与待核对入口。
-		sessionEntries = registry.withPendingSessions(savedSessionEntries);
+		const entries = registry.withPendingSessions(savedSessionEntries);
+		// 尚未落盘的引用草稿也要能从菜单找回。
+		const known=new Set(entries.map(e=>e.id));
+		for (const id of citationDrafts.keys()) {
+			if (known.has(id)) continue;
+			const now = Date.now();
+			entries.push({id,title:tNow('mining.title'),createdAt:now,updatedAt:now});
+		}
+		sessionEntries=entries;
 		if (sessionId) {
 			const st = registry.get(sessionId);
 			currentQueue = [...st.queue];
@@ -275,6 +284,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		return () => document.removeEventListener('click', onDocClick);
 	});
 	onDestroy(() => {
+		citationDrafts.clear();
 		appearanceUnsub?.();
 		if (navFlashTimer) clearTimeout(navFlashTimer);
 		if (errorHoldTimer) clearTimeout(errorHoldTimer);
@@ -298,7 +308,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	$effect(() => {
 		const leaf = chatRoot?.closest('.workspace-leaf-content');
 		if (!leaf) return;
-		leaf.classList.toggle('is-ratel-empty', messages.length === 0);
+		leaf.classList.toggle('is-ratel-empty', emptySession);
 		return () => leaf.classList.remove('is-ratel-empty');
 	});
 	let isRunning = $state(false);
@@ -317,24 +327,47 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	let compactFailTimer: number | null = null;
 	let sessionId = $state('');
 	const citationDrafts = new SvelteMap<string, KnowledgeCitation[]>();
-	const knowledgeInvites = new SvelteMap<string, string>();
-	const activeCitations = $derived(citationDrafts.get(sessionId) ?? []);
-	let knowledgeChoice = $state<{id:string; text:string}>();
+	// 兼容旧会话单独保留的出处。只在消息列表开头展示，不写入对话上下文。
+	let retained = $state.raw<AtlasLocations>();
+	const locationTurn = $derived(retained?.refs?.length ? createDiscoveryTurn(0) : undefined);
+	const displayMessages = $derived(projectDiscoveryTurn(messages, locationTurn));
+	const emptySession = $derived(displayMessages.length === 0);
+	let savingLocations = false;
 
-	/** 带回的证据保持独立，直到原会话派发前最后一次校验通过。 */
-	async function openLocalReview(identity?:string, command?:string):Promise<void> {
-		const origin=sessionId;
-		const opened=await plugin.openKnowledge(block=>{
-			if (!origin || sessionId!==origin || !textareaEl?.isConnected) throw new Error('会话已切换');
-			citationDrafts.set(origin,[...(citationDrafts.get(origin)??[]),{sessionId:origin,...block}]);
-			void tick().then(()=>textareaEl?.focus());
-		},identity);
-		if (opened && origin===sessionId) {
-			knowledgeInvites.delete(origin);
-			knowledgeChoice=undefined;
-			if (command && input.trim()===command) input='';
+	async function forgetLocations() {
+		if (savingLocations || switching || !sessionId || !retained) return;
+		const id = sessionId;
+		savingLocations = true;
+		try {
+			const session = await plugin.persistence.sessions.get(id);
+			if (!session || switching || id !== sessionId) return;
+			// 关键路径: 避免在运行或压缩期间用旧会话覆盖刚写入的消息。
+			if (registry.hasActiveRun(id) || registry.hasCompacting(id)) {
+				new Notice(tNow('discovery.busy'));
+				return;
+			}
+			await plugin.persistence.sessions.upsert({...session, atlasLocations: undefined, updatedAt: Date.now()});
+			if (id === sessionId) retained = undefined;
+			await refreshSessionIndex();
+		} catch {
+			new Notice(tNow('knowledge.failed'));
+		} finally {
+			savingLocations = false;
 		}
 	}
+
+	async function openLocation(index:number) {
+		const id=sessionId,saved=retained;
+		if (!saved) return;
+		try {
+			const pos=await plugin.knowledgeLaunch.location(id,saved,index);
+			if (id!==sessionId || saved!==retained || switching) return;
+			if (!pos) {new Notice(tNow('knowledge.expired'));return;}
+			await plugin.vault.revealDiscovery(pos.path,pos.line);
+		} catch {new Notice(tNow('knowledge.expired'));}
+	}
+
+	const activeCitations = $derived(citationDrafts.get(sessionId) ?? []);
 
 	async function remainingReferences(id: string, refs: KnowledgeCitation[]): Promise<KnowledgeCitation[]> {
 		const retained: KnowledgeCitation[] = [];
@@ -445,7 +478,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	const navEnabled = $derived($settingsStore.chatNavRailEnabled !== false);
 	const rawAnchors = $derived(
 		extractUserAnchors(
-			messages.filter((m) => !!m.id) as Array<{
+			displayMessages.filter((m) => !!m.id) as Array<{
 				id: string;
 				role: string;
 				segments: Message['segments'];
@@ -540,7 +573,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	// 消息变高 / 开关变更后重算轨度量(与贴底写入共用同一合帧器)
 	$effect(() => {
-		void messages;
+		void displayMessages;
 		void navEnabled;
 		const el = messagesEl;
 		if (!el) return;
@@ -549,6 +582,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	/** 芯片 / 正文 `[n]` 共用打开入口 — 函数体内读 plugin,避免模板闭包捕获初值 */
 	function handleOpenPath(path: string): void {
+		if (plugin.reportLinks?.open(sessionId, path)) return;
 		void openChatNote(plugin.app, path);
 	}
 
@@ -645,8 +679,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	function syncChipTitles(s: { title?: string; shortTitle?: string } | null): void {
 		const empty = emptyTitle();
 		if (!s) {
-			sessionShortTitle = empty;
-			sessionFullTitle = empty;
+			// 修复: 纯分析会话没有落盘标题，保留空值让会话按钮同步显示临时标题。
+			sessionShortTitle = '';
+			sessionFullTitle = '';
 			return;
 		}
 		const pair = normalizeTitlePair(
@@ -671,10 +706,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	const bgQueuedCount = $derived(
 		[...registryRunStates].reduce((n, [id, s]) => (id !== sessionId ? n + s.queueCount : n), 0),
 	);
+	const chipFallback = $derived($t('chat.session.emptyTitle'));
 	const chipTitle = $derived(
 		bgActiveCount > 0
-			? `${sessionFullTitle || emptyTitle()}${$t('chat.session.bgTitleSuffix', { n: bgActiveCount, m: bgQueuedCount })}`
-			: sessionFullTitle || emptyTitle(),
+			? `${sessionFullTitle || chipFallback}${$t('chat.session.bgTitleSuffix', { n: bgActiveCount, m: bgQueuedCount })}`
+			: sessionFullTitle || chipFallback,
 	);
 
 	function resetComposerForNewSession(): void {
@@ -716,7 +752,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			sessionDirty = false;
 			return;
 		}
-		if (!sessionHasContent(s.messages)) {
+		if (!sessionHasContent(s.messages,s.atlasLocations)) {
 			await plugin.persistence.sessions.delete(sessionId);
 			await plugin.attachments.removeSession(sessionId);
 			sessionDirty = false;
@@ -735,6 +771,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			return;
 		}
 		sessionId = s.id;
+		retained=s.atlasLocations;
 		syncCurrentRunUi();
 		syncChipTitles(s);
 		messages = await hydrateSessionMessages(s.messages, plugin.attachments, sessionId, {
@@ -761,6 +798,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	/** 新开空白场:只占本地 sessionId,正文不落盘直到首条消息(ContextManager.load 同语义)。 */
 	async function startBlankSession(id = `session-${Date.now()}`): Promise<void> {
 		sessionId = id;
+		retained=undefined;
 		syncCurrentRunUi();
 		syncChipTitles(null);
 		messages = [];
@@ -776,11 +814,11 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		const lastId = await plugin.persistence.getLastSessionId();
 		if (lastId) {
 			const s = await plugin.persistence.sessions.get(lastId);
-			if (s && sessionHasContent(s.messages)) {
+			if (s && sessionHasContent(s.messages,s.atlasLocations)) {
 				await loadSessionIntoUi(s.id);
 				return;
 			}
-			if (s && !sessionHasContent(s.messages)) {
+			if (s && !sessionHasContent(s.messages,s.atlasLocations)) {
 				await plugin.persistence.sessions.delete(s.id);
 					await plugin.attachments.removeSession(s.id);
 			}
@@ -843,9 +881,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		if (switching) return;
 		// 已是空白场:关菜单即可,避免「点了没反应」
 		const cur = sessionId ? await plugin.persistence.sessions.get(sessionId) : null;
-		const uiEmpty = messages.length === 0;
-		const diskEmpty = !cur || !sessionHasContent(cur.messages);
-		if (uiEmpty && diskEmpty) {
+		const diskEmpty = !cur || !sessionHasContent(cur.messages,cur.atlasLocations);
+		if (emptySession && diskEmpty) {
 			sessionMenuOpen = false;
 			return;
 		}
@@ -855,7 +892,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			const curId = sessionId;
 			const existing = curId ? await plugin.persistence.sessions.get(curId) : null;
 			if (existing) {
-				if (sessionHasContent(existing.messages)) {
+				if (sessionHasContent(existing.messages,existing.atlasLocations)) {
 					await plugin.persistence.sessions.upsert(existing);
 					await plugin.persistence.setLastSessionId(existing.id);
 				} else {
@@ -882,7 +919,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				clearToolSessionGrants();
 				resetComposerForNewSession();
 				const s = await plugin.persistence.sessions.get(id);
-				if (!s && registry.pendingSession(id)) {
+				if (!s && (registry.pendingSession(id) || citationDrafts.has(id))) {
 					await startBlankSession(id);
 					restoreSessionDraft(id);
 					return;
@@ -892,6 +929,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					return;
 				}
 				sessionId = s.id;
+				retained=s.atlasLocations;
 				syncCurrentRunUi();
 				syncChipTitles(s);
 				messages = await hydrateSessionMessages(s.messages, plugin.attachments, sessionId, {
@@ -963,7 +1001,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	 */
 	async function retitleSessionFromMenu(id: string): Promise<void> {
 		const s = await plugin.persistence.sessions.get(id);
-		if (!s || !sessionHasContent(s.messages)) {
+		if (!s || !sessionHasContent(s.messages,s.atlasLocations)) {
 			new Notice(tNow('chat.session.retitleEmpty'), 4000);
 			return;
 		}
@@ -981,7 +1019,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			const pair = await generateSessionTitles(plugin.llm, seed, signal);
 			if (signal.aborted) return;
 			const cur = await plugin.persistence.sessions.get(id);
-			if (!cur || !sessionHasContent(cur.messages)) return;
+			if (!cur || !sessionHasContent(cur.messages,cur.atlasLocations)) return;
 			const normalized = normalizeTitlePair(pair, empty);
 			cur.title = normalized.title;
 			cur.shortTitle = normalized.shortTitle;
@@ -1017,6 +1055,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	async function deleteSessionFromMenu(id: string): Promise<void> {
 		if (switching || isRunning) return;
 		await plugin.persistence.sessions.delete(id);
+		citationDrafts.delete(id);
 		await plugin.attachments.removeSession(id);
 		if (id === sessionId) {
 			await createNewSession();
@@ -1624,7 +1663,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		/** 队列派发时透传的附件（队首条目自带）；缺省时回退读当前待发送附件（前景发送原逻辑）。 */
 		queuedAttachments?: QueuedMessage['attachments'];
 		queuedCitations?: KnowledgeCitation[];
-		asChat?: boolean;
 		/** pump/队首派发时指定目标会话；前景发送不传（默认走当前 sessionId，行为不变）。 */
 		targetSessionId?: string;
 		/** 派发认领票据（队首条目 id）；守卫通过后凭此移除队首，期间被停止/清空则无声结束。 */
@@ -1860,18 +1898,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		const dispatched = opts?.targetSessionId !== undefined;
 		const citations=dispatched ? opts?.queuedCitations : opts?.text ? undefined : citationDrafts.get(targetSessionId);
 		const draft=(opts?.text ?? input).trim();
-		// 明确的本地命令不经过聊天门控、入队、会话压缩或模型调用。
-		const command=knowledgeCommand(draft,!!get(attachmentStore).length || !!citations?.length);
-		const localCommand=command && !opts?.asChat && !dispatched;
-		const useLocal=localCommand && await plugin.knowledgeLaunch.matches();
-		if (localCommand && (sessionId!==targetSessionId || input.trim()!==draft)) return;
-		if (useLocal) {
-			if (command==='open') await openLocalReview(undefined,draft);
-			else knowledgeChoice={id:targetSessionId,text:input};
-			return;
-		}
-		const userText=opts?.asChat ? draft.replace(/^\S+\s*/,'') : draft;
-		const text=userText || (citations?.length || opts?.asChat ? tNow('knowledge.refOnly') : '');
+		const text = draft || (citations?.length ? tNow('knowledge.refOnly') : '');
 		if (citations?.length) {
 			const valid=await plugin.knowledgeLaunch.validDraft(targetSessionId,citations);
 			if (!dispatched && (targetSessionId!==sessionId || input.trim()!==draft || citations!==citationDrafts.get(targetSessionId))) return;
@@ -1884,7 +1911,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			return;
 		}
 
-		if (!opts?.bypassSlashGoal && !citations?.length && !opts?.asChat) {
+		if (!opts?.bypassSlashGoal && !citations?.length) {
 			const slashGoal = parseSlashGoalInput(text);
 			if (slashGoal) {
 				// 关键路径:带参数的 /goal 已脱离菜单,必须在发模型前拦下;先对话确认再落盘
@@ -2052,7 +2079,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		}
 		if (!dispatched && (targetSessionId !== sessionId || isRunning)) return;
 
-		const leadingSkill = opts?.asChat || citations?.length ? null : matchLeadingSkill(text, slashSkills.map((skill) => skill.name));
+		const leadingSkill = citations?.length ? null : matchLeadingSkill(text, slashSkills.map((skill) => skill.name));
 		let modelMessage = opts?.llmText;
 		if (leadingSkill) {
 			const skill = plugin.skillRegistry.get(leadingSkill.name);
@@ -2097,7 +2124,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 关键路径:后台派发不碰当前视图的气泡 — 用游离 assistant 占位承接事件对象；
 		// 切回时重放会把 live.am 重定向到新 tail，而非此占位。
 		const isBackgroundSend = dispatched && targetSessionId !== sessionId;
-		const wasEmpty = !isBackgroundSend && messages.length === 0;
+		const wasEmpty = !isBackgroundSend && emptySession;
 		const userBubbleId = newMessageId();
 		if (!isBackgroundSend) {
 			messages.push({
@@ -2209,11 +2236,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 						referencesDispatched = true;
 						return citations.map(c=>c.markdown).join('\n\n');
 					} : undefined,
-					onKnowledgeReady: (id,identity)=>{
-						if (id===targetSessionId && registry.isRunTokenCurrent(id,runId) && !ac.signal.aborted) {
-							knowledgeInvites.set(id,identity);
-						}
-					},
 					onRetryWait: (state) => {
 						if (targetSessionId === sessionId && abortController === ac) handleRetryWait(state);
 					},
@@ -2507,9 +2529,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	}
 </script>
 
-<div class="ratel-chat" class:is-empty-session={messages.length === 0} class:has-empty-motion={messages.length === 0 && chatMotionOn} bind:this={chatRoot}>
+<div class="ratel-chat" class:is-empty-session={emptySession} class:has-empty-motion={emptySession && chatMotionOn} bind:this={chatRoot}>
 	<div class="ratel-stage">
-	{#if messages.length === 0 && chatMotionOn}
+	{#if emptySession && chatMotionOn}
 		<div class="ratel-empty-aurora" aria-hidden="true">
 			<OrbBackdrop color1="#e8c49a" color2="#c9956c" color3="#3a322c" backgroundColor="#000000" />
 		</div>
@@ -2517,7 +2539,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	<!-- Header — 词标 + 副标同行(原型 brand baseline) + 历史菜单 + 静默 model chip -->
 	<div class="ratel-header">
 		<div class="ratel-header-left">
-			{#if messages.length > 0}
+			{#if !emptySession}
 			<div class="ratel-header-brand">
 				<EchoText
 					text={`${$t('chat.header.title')}.`}
@@ -2539,7 +2561,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		<!-- 对齐原型 .header-actions:chip + model + 菜单同层定位(编辑标题在菜单行内) -->
 		<div class="ratel-header-right">
 			<!-- 新对话:会话 chip 左侧;空态本身就是新会话,隐藏避免冗余 -->
-			{#if messages.length > 0}
+			{#if !emptySession}
 				<button
 					type="button"
 					class="ratel-header-new-chat"
@@ -2571,7 +2593,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					class:has-bg={bgActiveCount > 0}
 					title={chipTitle}
 					aria-label={$t('chat.session.ariaChip', {
-						short: sessionShortTitle || emptyTitle(),
+						short: sessionShortTitle || chipFallback,
 					})}
 					aria-expanded={sessionMenuOpen}
 					aria-busy={sessionLoading}
@@ -2587,7 +2609,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				>
 					<span class="ratel-session-chip-label">
 						<TitleDissolve
-							text={sessionShortTitle || emptyTitle()}
+							text={sessionShortTitle || chipFallback}
 							playToken={titleMotionToken}
 							motionOn={chatMotionOn}
 						/>
@@ -2670,8 +2692,20 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					onRatioReset={resetMascotRatio}
 				/>
 			{/if}
+			{#snippet savedLocations()}
+				{#if retained && Array.isArray(retained.refs) && retained.refs.length}
+					<details>
+						<summary>{$t('discovery.kept')} · {retained.refs.length}</summary>
+						{#each retained.refs as _,i (i)}
+							<button type="button" onclick={()=>void openLocation(i)}>{$t('discovery.location',{n:i+1})}</button>
+						{/each}
+						<button type="button" onclick={()=>void forgetLocations()}>{$t('discovery.forget')}</button>
+					</details>
+				{/if}
+			{/snippet}
 			<MessageList
-				{messages}
+				discovery={locationTurn ? { id: locationTurn.reply.id, body: savedLocations } : undefined}
+				messages={displayMessages}
 				{sessionId}
 				{isRunning}
 				{retryWait}
@@ -2684,7 +2718,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				highlightId={navHighlightId}
 				citeSearchFallback={lastCiteSearchResults}
 				skillNames={slashSkills.map((skill) => skill.name)}
-				installedSkillNames={slashSkills.filter((skill) => skill.origin !== 'builtin').map((skill) => skill.name)}
 				jumpRequest={navJumpRequest}
 			/>
 			{#if railVisible}
@@ -2725,29 +2758,16 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			onCompact={handleCompact}
 			onFeedback={openFeedback}
 			onGoal={openGoalManage}
-			onKnowledge={() => void openLocalReview()}
 			onMemory={openMemory}
 			onMcp={openMcp}
 			onSkill={openSkill}
 			onSponsor={openSponsor}
 		/>
 		<div class="ratel-input">
-			{#if knowledgeChoice?.id===sessionId && knowledgeChoice.text===input}
-				<div class="ratel-knowledge-handoff">
-					<span>{$t('knowledge.choose')}</span>
-					<button type="button" onclick={()=>void openLocalReview()}>{$t('knowledge.openLocal')}</button>
-					<button type="button" onclick={()=>{knowledgeChoice=undefined;void sendMessage({asChat:true});}}>{$t('knowledge.asChat')}</button>
-				</div>
-			{:else if knowledgeInvites.has(sessionId)}
-				<div class="ratel-knowledge-handoff">
-					<button type="button" onclick={()=>void openLocalReview(knowledgeInvites.get(sessionId))}>{$t('knowledge.openLocal')}</button>
-					<button type="button" onclick={()=>knowledgeInvites.delete(sessionId)}>{$t('common.cancel')}</button>
-				</div>
-			{/if}
 			{#if activeCitations.length}
-				<div class="ratel-knowledge-handoff">
+				<div class="ratel-citation-draft">
 					<span>{$t('knowledge.attached')} · {activeCitations.length}</span>
-					<button type="button" onclick={()=>citationDrafts.delete(sessionId)}>{$t('knowledge.removeRef')}</button>
+					<button type="button" onclick={()=>{citationDrafts.delete(sessionId);refreshQueueUi();}}>{$t('knowledge.removeRef')}</button>
 				</div>
 			{/if}
 			<!-- 附件预览条 -->
@@ -2839,7 +2859,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 				<div
 					class="ratel-input-shell"
-					class:ratel-input-shell--disabled={isRunning || isCompacting || !gate.canSend}
+					class:ratel-input-shell--disabled={isRunning || isCompacting}
 					class:ratel-input-shell--goal={goalChrome.beam}
 					class:ratel-input-shell--goal-paused={goalStrip.kind === 'paused'}
 					class:ratel-beam={chatMotionOn && goalChrome.beam}
@@ -2857,9 +2877,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 							{#each inputHighlightSpans as span}
 								{#if span.kind === 'command' || span.kind === 'skill'}
 									<span class="ratel-slash-token" class:ratel-slash-token--skill={span.kind === 'skill'}>{span.text}</span>
-									{#if span.kind === 'skill' && slashSkills.some((skill) => skill.origin !== 'builtin' && `/${skill.name}` === span.text)}
-										<span class="ratel-skill-installed">{$t('chat.slashMenu.origin.installed')}</span>
-									{/if}
 								{:else}{span.text}{/if}
 							{/each}{#if input.endsWith('\n')}<span>{'\u200b'}</span>{/if}
 						</div>
@@ -2875,7 +2892,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 							onscroll={syncInputHighlightScroll}
 							onfocus={refreshKeyState}
 							placeholder={$t('chat.input.placeholder')}
-							disabled={isRunning || isCompacting || !gate.canSend}
+							disabled={isRunning || isCompacting}
 							rows={1}
 						></textarea>
 					</div>
@@ -2931,7 +2948,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 </div>
 
 <style>
-	.ratel-knowledge-handoff {
+	.ratel-citation-draft {
 		display:flex;
 		gap:var(--size-4-2);
 		align-items:center;
@@ -3497,24 +3514,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	.ratel-slash-token--skill {
 		background: color-mix(in srgb, var(--color-purple, #7c5cbf) 18%, transparent);
-	}
-
-	.ratel-skill-installed {
-		/* 关键路径:脱离文字流,零宽零高 — 否则高亮层比 textarea 宽出标签宽度,
-		   幽灵文字与光标错位(光标叠在字上)。标签视觉上浮在 token 之后,不影响对齐。 */
-		position: absolute;
-		width: 0;
-		height: 0;
-		overflow: visible;
-		white-space: nowrap;
-		font-size: 10px;
-		line-height: 1;
-		padding: 2px 5px;
-		border-radius: 3px;
-		color: var(--color-purple, #7c5cbf);
-		background: color-mix(in srgb, var(--color-purple, #7c5cbf) 16%, transparent);
-		pointer-events: none;
-		transform: translate(4px, -1px);
 	}
 
 	.ratel-input-shell textarea {

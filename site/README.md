@@ -1,6 +1,6 @@
 # Ratel 官网
 
-五个栏目由静态 HTML 组成。官网独立构建，插件打包、加载和发版均不依赖本站。默认路径是 `/obsidian-ratel/`。正式上线前，本机的复制链接只能供本机访问。
+五个栏目由静态 HTML 组成。官网独立构建。插件运行不依赖本站。默认路径是 `/obsidian-ratel/`。正式上线前，本机的复制链接只能供本机访问。
 
 ## 开发与验证
 
@@ -16,11 +16,14 @@ npm --prefix site run preview
 
 ## 内容来源
 
-- `views/home.html`、`views/layout.mjs` 和 `assets/` 维护首页、共用导航和本地资源。首页的三个应用场景可展开，四个其他栏目均是可直达的页面。演示只切换页面内的内容。搜索不发送查询，明暗选择保存在浏览器。
-- `build.mjs` 固定手册对应的发布版本与提交。中英文手册、场景开发专题和更新日志取自该提交。更新版本时核对标签、旧章节锚点与 `markdown/render.mjs` 中的勘误。历史聊天原型只保留说明和源码链接，页面不加载原型中的第三方资源。
-- `docs/skill-index.json` 随仓库独立更新，发布时原样复制。商店展示与插件安装校验分离。发布前仍需通过仓库原有的 Skill index 检查。随插件提供的技能在 `store/render.mjs` 按发行版单列，变更时先核实插件内的实际加载来源。
-- `reference/api/manifest.json` 只列出已经核对的版本。每个版本保留独立目录，网页和给 AI 的链接共用该目录的 `authoring.md`。公开 API 是静态资料，不能远程读取或操作笔记库。插件更新而工具参考尚未核对时，保留上一份参考及其原版本标识。
-- 更新工具参考时先核实发布提交、清单和工具行为，再更新 `reference/verify.mjs` 的审核范围、对应版本目录和 `llms.txt`。如已安装仓库根目录开发依赖，可执行 `node site/reference/replay.mjs`，用 1.7.0 的实际代码和内存数据核验两项只读工具及最小技能。该命令不操作真实笔记库。维护者可用 `--export` 更新两项工具的参数与分项，提交前检查差异。历史快照勘误需记录原因。
+- `views/home.html`、`views/layout.mjs` 和 `assets/` 维护首页、共用导航和本地资源。首页的三个应用场景可展开，四个其他栏目均是可直达的页面。首页安装入口使用 Obsidian 社区商店中 Ratel 的固定地址。复盘演示进入视野后每 8 秒切换场景，点击场景或查看原文后暂停。系统开启减少动态效果时默认暂停。搜索不发送查询，明暗选择保存在浏览器。
+- 使用指南来自当前工作树 `docs/user-guide.md`、`docs/user-guide.en.md` 和 `docs/contributing/scene-skill.md`。更新时核对中英内容与旧章节锚点。历史聊天原型入口只保留说明和源码链接。
+- 更新日志直接取根目录 `CHANGELOG.md`。修改后运行 `npm --prefix site run check` 并核对 `changelog/`。官网只在更新日志里展示产品版本号。未发布条目单列，已发布条目按版本号排列，正文同时显示发布日期。早期记录默认折叠，可用版本号、日期、正文和旧锚点定位。
+- 商店保留随插件提供的 Ratel Config。其余官方技能由 `store/downloads.mjs` 按文件白名单读取 `official-skills/` 和项目许可，生成 `skills/downloads/` 下供手动安装的 ZIP。插件内商店的公开清单 `docs/skill-index.json` 独立维护，构建时原样复制。同名技能上架后，仅在官方渠道、包名匹配、无脚本且仍在维护时保留 ZIP，详情页同时说明两种安装方式。
+- 开发者中心只有一份目录。构建时把 `reference/vector-section.md` 合入 `developers/` 和分享给 AI 的 `api/authoring.md`。旧的 `developers/vector/` 直达同页「向量分析」章节。详细调用示例和参数保留在 `api/vector/authoring.md`、`api/vector/tools.json`。内部按 `reference/api/manifest.json` 定位各版本资料，机器清单保留版本字段。网站提供静态参考，无法远程操作笔记库。
+- 开发者中心的「从编写到上架」流程图和分享给 AI 的 Markdown 共用同一份有序列表。发布规则调整时，同步核对[发包指南](../docs/contributing/publish-skill.md)、[收录表单](../.github/ISSUE_TEMPLATE/skill-submission.yml)、[索引 PR 检查项](../.github/pull_request_template.md)和打包示例测试。
+- 稳定版保留工具分项、回放样例和验证记录，入口见版本清单。安装仓库根目录依赖后，执行 `node site/reference/replay.mjs` 用指定标签的发布代码和内存数据核对读写边界与技能加载。`--export` 只更新稳定版参数与分项，提交前检查差异。
+- 向量专题只发布指南、工具表和清单。在对应的插件工作副本里执行 `node site/reference/replay.mjs --preview`，另行核对七项向量工具的参数和示例技能。站点独立构建时不加载插件源码。更新参考时同步核对 `reference/verify.mjs` 的允许范围和 `llms.txt`。
 
 ## GitHub Pages
 

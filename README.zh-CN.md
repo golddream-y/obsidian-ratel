@@ -6,15 +6,35 @@
 [![Obsidian](https://img.shields.io/badge/Obsidian-1.13.1%2B-7c3aed?style=flat-square)](https://obsidian.md)
 [![仅桌面](https://img.shields.io/badge/平台-桌面-0ea5e9?style=flat-square)](https://obsidian.md)
 
-**在 Obsidian 里，找回笔记、完成整理、配好工作环境。**
+**面向 AI 时代的知识沉淀、消费与生产**
 
-Ratel 是能读取笔记并执行操作的 AI 助手。你可以让它从积累的笔记中查找资料、梳理思路并写成文档，也可以让它安装并配置一套日记工作方式。它记住你的目录和偏好，回答附带可打开的来源，操作遵循你设置的权限。
+一个人的知识积累，如何持续提升他解决问题的能力？
 
-你的笔记仍是原来的 Markdown 文件。对话模型可以选 DeepSeek、Ollama 或 OpenAI 兼容端点；索引默认在本机生成，按笔记保存进度；中断后可以继续，已完成的笔记可先用于搜索。
+Ratel 是 Obsidian 里的 AI 助手。它能从整个知识库里找到反复出现的问题，帮你查证过去试过的办法，再把有用的经验带进下一份方案。你可以点开原文核对判断，也可以把自己的判断方法写成 Skill，让 AI 下次照着做。
+
+笔记仍是原来的 Markdown 文件。Ratel 默认在本机建立索引，你可以选择 DeepSeek、Ollama 或 OpenAI 兼容的聊天模型，控制 AI 能读取和修改哪些笔记。
 
 [开始使用](docs/user-guide.md#1-安装并完成第一次提问) · [使用手册](docs/user-guide.md) · [更新日志](CHANGELOG.md)
 
 需要 **Obsidian 1.13.1+**，**仅桌面端**。
+
+## 从不同项目里找出反复用到的经验
+
+> 哪些交付问题在不同项目里反复出现？我们试过什么办法，什么时候没奏效？
+
+安装[知识挖掘技能](https://golddream-y.github.io/obsidian-ratel/skills/knowledge-mining/)，在聊天里发送 `/knowledge-mining`。Ratel 复用已有索引统计主要领域和近期变化，模型沿线索选读原文、查找反例。打开 HTML 报告可以核对数据和出处。
+
+使用远端聊天模型时，统计结果、获准的关键词和原文片段会发给服务商。[范围和权限](docs/user-guide.md#查看全库的领域分布和重要关系)
+
+## 把判断方法写成 Skill
+
+假设三份复盘都建议「下次要测断网恢复」。如果三份都沿用同一份模板，这句话出现了三次，也不能证明有人做过一次测试。
+
+你可以把核对方法交给 AI。
+
+> 每次评审时，先从历次复盘里找相似的故障。再查验收记录，分开列出提过的建议、做过的测试和实际结果。缺少验证的，写成这次能执行的测试用例，附上原始记录。
+
+把这段话和[开发指南](https://golddream-y.github.io/obsidian-ratel/api/authoring.md)一起发给 AI，就可以起草自己的 `SKILL.md`。你来定评审标准，模型按你的授权搜索复盘、沿反链核对验收记录，确认后把测试用例写入评审清单。想让团队沿用这套方法，在库里验证后分享技能文件夹即可。
 
 ## 把一套工作方式装好、配好
 
@@ -22,7 +42,7 @@ Ratel 是能读取笔记并执行操作的 AI 助手。你可以让它从积累�
 
 日记工作流常常需要多个插件配合：模板负责创建笔记，时间轴展示当天安排，月度台账记录目标进展。目录和设置没对齐，装完插件也用不起来。
 
-Ratel 内置日记场景：安装 Templater、Dataview 和 Day Planner，写入日记与月度模板，配置核心日记目录，并记住这些位置。执行前，场景技能会说明要改什么、询问目录约定；已有模板不会直接覆盖。
+Ratel 只内置配置助手。请从[官方技能商店](https://golddream-y.github.io/obsidian-ratel/skills/)按需下载「搭建日记环境」和「日记与月度复盘」。前者可安装 Templater、Dataview 和 Day Planner，配置日记目录与模板。执行前会说明改动并询问目录约定，已有模板不会直接覆盖。
 
 配好以后，可以继续说：
 
@@ -32,7 +52,7 @@ Ratel 内置日记场景：安装 Templater、Dataview 和 Day Planner，写入�
 
 [日记安装与使用步骤](docs/user-guide.md#3-安装和维护插件环境)
 
-这套做法可以写成一个 **Skill**：哪些插件、哪些设置、哪些模板，以及后续怎样工作。分享技能文件夹，其他人就能在自己的库里运行它。[编写场景技能](docs/contributing/scene-skill.md)
+这套做法可以写成一个 **Skill**：哪些插件、哪些设置、哪些模板，以及后续怎样工作。分享技能文件夹，其他人就能在自己的库里运行它。[开发者中心](https://golddream-y.github.io/obsidian-ratel/developers/) · [编写场景技能](docs/contributing/scene-skill.md) · [发包与申请收录](docs/contributing/publish-skill.md)
 
 ## 从积累的笔记中找到答案，整理成可用文档
 
@@ -56,7 +76,7 @@ Ratel 内置日记场景：安装 Templater、Dataview 和 Day Planner，写入�
 
 ## 开始使用
 
-1. 在 Obsidian **设置 → 社区插件 → 浏览**中搜索 **Ratel**，安装并启用。
+1. 在 Obsidian **设置 → 社区插件 → 浏览**中搜索 [**Ratel**](https://community.obsidian.md/plugins/ratel-vault)，安装并启用。
    Ratel 的主文件约 9.2 MiB。Obsidian Sync Standard 的单文件上限是 5 MB，`main.js` 不会通过 Sync 同步；请通过社区商店、BRAT 或手动复制安装与更新。
 2. 在 **设置 → Ratel → 对话模型**在“已保存的配置”中打开当前配置，选择提供商和模型。远端模型的 API Key 直接在该配置的模型设置界面填写，系统会自动同步到 Obsidian 钥匙串加密保存；本地 Ollama 通常无需密钥。
 3. 等待首次索引完成，点击侧栏 🦡 打开聊天，问：**“找出库里关于某个主题的笔记，列出来源。”**

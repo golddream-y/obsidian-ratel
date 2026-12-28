@@ -10,6 +10,9 @@ import { readFile } from 'node:fs/promises';
 import { expect, it } from 'vitest';
 import { EmbeddingOnnx } from '../../src/adapters/embedding-onnx';
 import { KnowledgeEngine } from '../../src/core/knowledge-mining';
+import { selectReviewLinks } from '../../src/core/knowledge-selection';
+import { signalLookup } from '../../src/core/knowledge-signals';
+import { signalQuestions } from '../../src/core/knowledge-signal-prompt';
 import { relatedToSource } from '../../src/core/knowledge-neighbors';
 import { createTokenCounter } from '../../src/core/token-counter';
 import { sha256 } from '../../src/utils/hash';
@@ -47,38 +50,79 @@ const notes = [
 	['X', '门店收银', '收银机的备件已补齐。'],
 ] as const;
 
-it.skipIf(process.env.RATEL_ONNX !== '1' || !existsSync(model) || !existsSync(vocab))(
+const offline=it.skipIf(process.env.RATEL_ONNX !== '1' || !existsSync(model) || !existsSync(vocab));
+
+async function loadFixture() {
+	const [modelBytes, wasmBytes, vocabContent] = await Promise.all([
+		readFile(model), readFile(wasm), readFile(vocab, 'utf8'),
+	]);
+	const { count } = createTokenCounter(vocabContent);
+	const documents = await Promise.all(notes.map(async ([id, title, text]) => {
+		const markdown = '## ' + title + '\n' + text;
+		const chunks = chunkMarkdown(markdown, { maxTokens: 320, overlapTokens: 100, count });
+		expect(chunks, id).toHaveLength(1);
+		const source = { path: id + '-' + title + '.md', inputHash: await sha256(markdown), revision: 1, chunkCount: chunks.length };
+		return { id, source, chunk: chunks[0]! };
+	}));
+	const embedding = new EmbeddingOnnx({
+		vocabContent, modelBuffer: new Uint8Array(modelBytes).buffer, wasmBinary: new Uint8Array(wasmBytes).buffer,
+	}, 512, 16);
+	await embedding.init();
+	const vectors = await embedding.embed(documents.map(({ chunk }) => chunk.embedText));
+	const engine = new KnowledgeEngine();
+	engine.prepare(embedding.modelId, documents.map(({ source }) => source), embedding.dimensions);
+	engine.add(documents.map(({ source, chunk }, i) => ({
+		path: source.path, chunkIndex: chunk.index, startOffset: chunk.startOffset,
+		headingPath: chunk.headingPath, vector: Float32Array.from(vectors[i]!),
+	})));
+	return {engine,documents,vectors};
+}
+
+let loaded:ReturnType<typeof loadFixture>|undefined;
+
+offline('延伸追查 - 排除首轮八篇后从阅读笔记出发 - 找到面试练习并经故事试读找到产品试用',async()=>{
+	const {engine,documents,vectors}=await (loaded??=loadFixture());
+	const seed=documents.find(doc=>doc.id==='Q')!;
+	const exclude=documents.filter(doc=>'GFIEQUXB'.includes(doc.id)).map(doc=>doc.source.path);
+	const hits=await engine.trace({path:seed.source.path,offset:seed.chunk.startOffset,exclude,kind:'transfer'});
+	expect(hits.slice(0,3).map(hit=>hit.path[0])).toEqual(['S','R','T']);
+	expect(hits[2]!.via).toBe(hits[0]!.path);
+	expect(hits.some(hit=>exclude.includes(hit.path))).toBe(false);
+	const byPath=new Map(documents.map(({source},i)=>[source.path,Array.from(vectors[i]!)]));
+	for (const hit of hits) {
+		const a=byPath.get(hit.via??seed.source.path)!, b=byPath.get(hit.path)!;
+		const cosine=a.reduce((sum,v,i)=>sum+v*b[i]!,0)/(Math.hypot(...a)*Math.hypot(...b));
+		expect(hit.similarity).toBeCloseTo(cosine,4);
+	}
+},120_000);
+
+offline(
 	'跨主题候选 - 以产品上线复盘为起点 - 前八项包含门店筹备纪要',
 	async () => {
-		const [modelBytes, wasmBytes, vocabContent] = await Promise.all([
-			readFile(model), readFile(wasm), readFile(vocab, 'utf8'),
-		]);
-		const { count } = createTokenCounter(vocabContent);
-		const documents = await Promise.all(notes.map(async ([id, title, text]) => {
-			const markdown = '## ' + title + '\n' + text;
-			const chunks = chunkMarkdown(markdown, { maxTokens: 320, overlapTokens: 100, count });
-			expect(chunks, id).toHaveLength(1);
-			const source = { path: id + '-' + title + '.md', inputHash: await sha256(markdown), revision: 1, chunkCount: chunks.length };
-			return { id, source, chunk: chunks[0]! };
-		}));
-		const embedding = new EmbeddingOnnx({
-			vocabContent, modelBuffer: new Uint8Array(modelBytes).buffer, wasmBinary: new Uint8Array(wasmBytes).buffer,
-		}, 512, 16);
-		await embedding.init();
-		const vectors = await embedding.embed(documents.map(({ chunk }) => chunk.embedText));
-		const engine = new KnowledgeEngine();
-		engine.prepare(embedding.modelId, documents.map(({ source }) => source), embedding.dimensions);
-		engine.add(documents.map(({ source, chunk }, i) => ({
-			path: source.path, chunkIndex: chunk.index, startOffset: chunk.startOffset,
-			headingPath: chunk.headingPath, vector: Float32Array.from(vectors[i]!),
-		})));
-		const { files, links } = await engine.discover();
+		const {engine,documents,vectors}=await (loaded??=loadFixture());
+		const result = await engine.discover();
+		const { files, links } = result;
 		expect(files).toHaveLength(24);
 		const anchor = documents.find(doc => doc.id === 'A')!.source.path;
 		const target = documents.find(doc => doc.id === 'E')!.source.path;
 		// 与面板一样先按起点合并双向候选，再取首批，不依赖精确名次或方向。
 		const first = relatedToSource(links.map(link => ({ link })), anchor).slice(0, 8);
 		expect(first.map(({ link }) => [link.a, link.b].sort())).toContainEqual([anchor, target].sort());
+		// 直接用模型输出复算余弦相似度，确保送审特征来自命中的两块，而非候选排序分。
+		const byPath = new Map(documents.map(({source}, i) => [source.path, vectors[i]!]));
+		const lookup = signalLookup(result, () => 1, 2);
+		const selected = selectReviewLinks(result, 4);
+		expect(selected.length).toBeGreaterThan(1);
+		for (const link of selected) {
+			const pair = lookup(link)!;
+			const a = Array.from(byPath.get(link.a)!), b = Array.from(byPath.get(link.b)!);
+			const cosine = a.reduce((sum, v, i) => sum + v * b[i]!, 0) / (Math.hypot(...a) * Math.hypot(...b));
+			expect(pair.similarity).toBeCloseTo(cosine, 4);
+			expect(pair.population).toBe(24);
+			const prompt = signalQuestions('核实原文。', [pair]);
+			expect(prompt).toContain(JSON.stringify([1, 2, pair.similarity, pair.overlap]));
+			expect(prompt).not.toContain('.md');
+		}
 	},
 	120_000,
 );

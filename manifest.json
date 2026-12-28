@@ -1,9 +1,9 @@
 {
 	"id": "ratel-vault",
 	"name": "Ratel",
-	"version": "1.7.0",
+	"version": "2.0.0",
 	"minAppVersion": "1.13.1",
-	"description": "Make your vault simpler to use. Set up a scene in chat, remember how you work, and keep cited search and goals. DeepSeek or Ollama. Local embeddings, no telemetry.",
+	"description": "Find patterns across your notes, check the sources, and use past work in your next draft. Turn your methods into reusable AI skills. Local indexing, no telemetry.",
 	"author": "golddream-y",
 	"authorUrl": "https://github.com/golddream-y",
 	"isDesktopOnly": true,

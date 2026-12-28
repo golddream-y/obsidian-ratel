@@ -34,8 +34,9 @@ function assertRelativeSubPath(p: string): void {
  *
  * @param registry - SkillRegistry 实例
  * @param definition - LLM 侧 schema
+ * @param vaultRoot - 库内技能使用相对目录，仅在读取参考资料时解析到当前库
  */
-export function createReadSkillReferenceTool(registry: SkillRegistry, definition: ToolDefinition): Tool {
+export function createReadSkillReferenceTool(registry: SkillRegistry, definition: ToolDefinition, vaultRoot?: () => string): Tool {
 	return {
 		definition,
 		readOnly: true,
@@ -53,7 +54,19 @@ export function createReadSkillReferenceTool(registry: SkillRegistry, definition
 			}
 			assertRelativeSubPath(args.path);
 
-			const refsRoot = path.join(skill.dir, 'references');
+			// 库内端口使用相对路径。禁用进程工作目录回退，并在解析符号链接后再次核对范围。
+			let dir = skill.dir;
+			if (skill.source === 'vault') {
+				const root = vaultRoot?.();
+				if (!root || !path.isAbsolute(root) || dir !== '.ratel/skills/' + skill.manifest.name) {
+					throw new Error(tNow('skill.ref.invalidPath', { path: args.path }));
+				}
+				dir = path.join(fs.realpathSync(root), dir);
+				if (!fs.existsSync(dir) || fs.realpathSync(dir) !== dir) {
+					throw new Error(tNow('skill.ref.invalidPath', { path: args.path }));
+				}
+			}
+			const refsRoot = path.join(dir, 'references');
 			const abs = path.resolve(refsRoot, args.path);
 			// 关键路径:resolve 后仍必须落在 references/ 内(双保险,防 'a/../../b' 类拼凑)
 			if (abs !== refsRoot && !abs.startsWith(refsRoot + path.sep)) {
@@ -61,10 +74,10 @@ export function createReadSkillReferenceTool(registry: SkillRegistry, definition
 			}
 			// 修复:文件不存在时 realpathSync 抛 ENOENT(英文系统错误,绕过 i18n),先判存在再解析
 			if (!fs.existsSync(abs)) throw new Error(tNow('skill.ref.notFound', { path: args.path }));
-			// 关键路径:realpath 防符号链接逃逸 — 解析后真实路径必须仍指向 skill 目录内
+			// 关键路径:realpath 防符号链接逃逸 — 解析后只允许访问当前技能的真实 references 子目录
 			const realAbs = fs.realpathSync(abs);
-			const realRoot = fs.realpathSync(skill.dir);
-			if (!realAbs.startsWith(realRoot + path.sep)) {
+			const realRoot = path.join(fs.realpathSync(dir), 'references');
+			if (fs.realpathSync(refsRoot) !== realRoot || !realAbs.startsWith(realRoot + path.sep)) {
 				throw new Error(tNow('skill.ref.invalidPath', { path: args.path }));
 			}
 			const stat = fs.statSync(realAbs);

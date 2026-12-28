@@ -8,10 +8,6 @@
 import { gunzipSync } from 'node:zlib';
 import { parseSkillFrontmatter } from '../skill-frontmatter';
 import {
-	KNOWLEDGE_MANIFEST_BYTES, KNOWLEDGE_QUESTIONS_PATH, KNOWLEDGE_SKILL_NAME,
-	isKnowledgePackage, knowledgeQuestions, parseSkillAnalysis,
-} from '../analysis-manifest';
-import {
 	SKILL_NAME_PATTERN,
 	isExactSemver,
 	compareSemver,
@@ -373,17 +369,6 @@ export function validateSkillPackage(extracted: ExtractedSkillPackage, entry: Sk
 	const pkgRaw = extracted.files.get('package.json');
 	if (!pkgRaw) throw new SkillPackageError('packageJson', 'missing');
 	validatePackageJson(pkgRaw, entry);
-	if (isKnowledgePackage(entry)) {
-		if (skillRaw.byteLength > KNOWLEDGE_MANIFEST_BYTES) throw new SkillPackageError('size', 'SKILL.md');
-		if (skillName !== KNOWLEDGE_SKILL_NAME || !parseSkillAnalysis(data.analysis)) {
-			throw new SkillPackageError('frontmatter', 'analysis');
-		}
-		if (hasScripts) throw new SkillPackageError('hasScripts', 'analysis');
-		if (entry.peers?.length) throw new SkillPackageError('packageJson', 'peers');
-		if (!knowledgeQuestions(extracted.files.get(KNOWLEDGE_QUESTIONS_PATH))) {
-			throw new SkillPackageError('frontmatter', KNOWLEDGE_QUESTIONS_PATH);
-		}
-	}
 }
 
 /** 校验 package.json 分发字段与禁止项(spec §3.2)。 */
@@ -394,10 +379,8 @@ function validatePackageJson(raw: Uint8Array, entry: SkillIndexEntry): void {
 	} catch {
 		throw new SkillPackageError('packageJson', 'json');
 	}
-	if (typeof pkg.name !== 'string' || pkg.name.length === 0) {
-		throw new SkillPackageError('packageJson', 'name');
-	}
-	if (isKnowledgePackage(entry) && pkg.name !== entry.package) {
+	// 关键路径:同名技能可能由不同渠道分发，除技能名外还要核对索引指定的 npm 包名。
+	if (typeof pkg.name !== 'string' || !pkg.name || pkg.name !== entry.package) {
 		throw new SkillPackageError('packageJson', 'name');
 	}
 	if (pkg.version !== entry.version) throw new SkillPackageError('packageJson', 'version');
@@ -449,9 +432,6 @@ function validatePackageJson(raw: Uint8Array, entry: SkillIndexEntry): void {
 	if (scripts !== undefined) {
 		if (!scripts || typeof scripts !== 'object' || Array.isArray(scripts)) {
 			throw new SkillPackageError('packageJson', 'scripts');
-		}
-		if (isKnowledgePackage(entry) && Object.keys(scripts).length) {
-			throw new SkillPackageError('installScript', 'scripts');
 		}
 		const lifecycle = ['preinstall', 'install', 'postinstall', 'prepare', 'prepack', 'postpack'];
 		for (const key of lifecycle) {

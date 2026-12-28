@@ -1,6 +1,6 @@
 <section class="hero">
 <div class="copy">
-<div class="eyebrow"><svg aria-hidden="true"><use href="#icon-gem"/></svg> Obsidian 桌面插件<span></span><a href="https://github.com/golddream-y/obsidian-ratel/releases/tag/{{version}}">v{{version}}</a></div>
+<div class="eyebrow"><svg aria-hidden="true"><use href="#icon-gem"/></svg> Obsidian 桌面插件<span></span><a href="https://community.obsidian.md/plugins/ratel-vault">在 Obsidian 安装</a></div>
 <h1>面向 <i>AI</i> 时代的<br><strong>知识沉淀、消费与生产</strong></h1>
 <p class="lead">让 AI 用好你在 Obsidian 中积累的知识，<span>帮你做出更有依据的判断，找到解决问题的新思路。</span></p>
 <div class="buttons"><a href="{{base}}user-guide.html" class="btn primary">开始使用 <svg aria-hidden="true"><use href="#icon-arr"/></svg></a><a href="#examples" class="btn secondary"><svg aria-hidden="true"><use href="#icon-play"/></svg> 查看应用场景</a></div>
@@ -9,15 +9,15 @@
 </section>
 <section class="reasons" id="examples" aria-label="用 Ratel 做什么">
 <article>
-<div class="cap"><svg aria-hidden="true"><use href="#icon-constellation"/></svg> 知识挖掘 <small>规划中</small></div>
+<div class="cap"><svg aria-hidden="true"><use href="#icon-constellation"/></svg> 知识挖掘</div>
 <h3>发现你自己都不知道的积累</h3>
-<p>一次产品上线，一次门店开业。两份复盘没写过双链，却藏着同一条经验。Ratel 将帮你找出这样的联系，摆出原文供你判断。</p>
+<p>一次产品上线，一次门店开业。两份复盘没写过双链，却藏着同一条经验。知识挖掘技能会找出这样的联系，列出原文供你判断。</p>
 <a class="see" href="#discover">看看两份复盘的共同点 <svg aria-hidden="true"><use href="#icon-arr"/></svg></a>
 </article>
 <article>
 <div class="cap"><svg aria-hidden="true"><use href="#icon-sliders"/></svg> 插件与模板配置</div>
 <h3>用好 Obsidian，少折腾插件</h3>
-<p>做月度复盘，要先学会三个插件吗？告诉 Ratel 日记放在哪儿。你确认后，它就能装好所需插件，配好模板、时间轴和月度台账。</p>
+<p>从技能商店下载日记安装技能，告诉 Ratel 你把日记放在哪儿。确认后，它会装好所需插件，配好模板和时间轴。</p>
 <a class="see" href="#diary">看日记怎么汇入月度台账 <svg aria-hidden="true"><use href="#icon-arr"/></svg></a>
 </article>
 <article>
@@ -29,13 +29,14 @@
 </section>
 <section class="tour" id="review" aria-label="从一次复盘到下一份方案">
 <div class="row"><h2 class="demo-title"><svg aria-hidden="true"><use href="#icon-spark"/></svg> 从一次复盘到下一份方案</h2>
-<div class="tabs" role="group" aria-label="切换场景"><button class="tab" aria-pressed="true"><svg aria-hidden="true"><use href="#icon-books"/></svg> 提炼经验</button><button class="tab" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-search"/></svg> 核对依据</button><button class="tab" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-write"/></svg> 起草方案</button></div></div>
+<div class="tabs" role="group" aria-label="切换场景"><button class="tab" aria-pressed="true"><svg aria-hidden="true"><use href="#icon-books"/></svg> 提炼经验</button><button class="tab" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-search"/></svg> 核对依据</button><button class="tab" aria-pressed="false"><svg aria-hidden="true"><use href="#icon-write"/></svg> 起草方案</button>
+<button type="button" class="rotation" aria-label="暂停自动切换"><svg aria-hidden="true"><use href="#icon-pause"/></svg></button></div></div>
 <div class="app">
-<div class="desktopbar"><div class="lights"><b></b><b></b><b></b></div><div class="filenav">我的笔记 <svg aria-hidden="true"><use href="#icon-chev"/></svg><span id="folder"></span><svg aria-hidden="true"><use href="#icon-chev"/></svg><span id="filename"></span></div></div>
-<div class="workspace"><aside class="explorer"><div class="folders"><svg aria-hidden="true"><use href="#icon-folder"/></svg> <span></span></div><div id="files"></div></aside>
-<article id="note" class="note" aria-live="polite"></article>
+<div class="desktopbar"><div class="lights"><b></b><b></b><b></b></div><div class="filenav">我的笔记 <svg aria-hidden="true"><use href="#icon-chev"/></svg>产品设计<svg aria-hidden="true"><use href="#icon-chev"/></svg><span id="filename"></span></div></div>
+<div class="slides" id="note" aria-live="off"><div class="workspace"><aside class="explorer"><div class="folders"><svg aria-hidden="true"><use href="#icon-folder"/></svg> <span>产品设计</span></div><div class="files"></div></aside>
+<article class="note"></article>
 <div class="chat"><div class="flex chatname"><svg aria-hidden="true"><use href="#icon-buddy"/></svg> Ratel</div><div class="question"></div><div class="answers"></div><div class="sources"></div><p class="hint">点击引用，查看原文。</p><button class="backdraft" hidden><svg aria-hidden="true"><use href="#icon-doc"/></svg> <span></span><svg aria-hidden="true"><use href="#icon-arr"/></svg></button></div>
-</div></div>
+</div></div></div>
 </section>
 <section class="control" aria-label="模型与数据"><details>
 <summary><svg aria-hidden="true"><use href="#icon-lock"/></svg><span>笔记、模型与数据</span><small>Markdown 笔记　·　模型自选　·　本地索引</small><svg aria-hidden="true"><use href="#icon-chev"/></svg></summary>
@@ -44,19 +45,20 @@
 <div><h3>选择合适的模型</h3><p>用本地 Ollama，或接入 DeepSeek、OpenAI 兼容服务。对话、嵌入和重排可以分别配置。</p></div>
 <div><h3>了解数据去向</h3><p>索引默认在本机生成，无遥测。首次使用需下载模型和运行资源。选择远端服务时，会向相应端点发送任务所需的内容。</p></div>
 </div></details></section>
-<section class="dev"><div><h2>把常用的做法写成 Skill</h2><p>把每次复盘都要问的问题和清单格式写进 Skill。可以自己写，也可以把开发指南链接发给 AI。</p></div><a class="textlink" href="{{base}}developers/{{api}}/">进入开发者中心 <svg aria-hidden="true"><use href="#icon-arr"/></svg></a></section>
+<section class="dev"><div><h2>把常用的做法写成 Skill</h2><p>从查阅历史记录、核对依据到写入方案，用一份 Skill 说明你的工作方法。可以自己写，也可以把开发指南链接发给 AI。验证后就能分享给其他人。</p></div><a class="textlink" href="{{base}}developers/">进入开发者中心 <svg aria-hidden="true"><use href="#icon-arr"/></svg></a></section>
 <dialog id="dialog" aria-labelledby="dialogtitle"><button aria-label="关闭" class="close"><svg aria-hidden="true"><use href="#icon-close"/></svg></button><div id="inside"></div></dialog>
 <template id="discover-page">
-<small>知识挖掘　/　规划中</small><h2 id="dialogtitle">开店和上线，有什么相同之处？</h2>
+<small>知识挖掘</small><h2 id="dialogtitle">开店和上线，有什么相同之处？</h2>
 <div class="quote"><b>产品上线复盘</b><p>以前排完期才发现没有回滚预案。这次我提议，先确认出了问题怎么退回旧版本，再定上线日期。</p></div>
 <div class="quote"><b>门店筹备纪要</b><p>上家店因证照没办齐推迟开业。新店开业前，运营团队决定把证照核验放在公布日期之前。</p></div>
 <h3>两次都改了决策顺序</h3>
 <p>两个团队都把关键条件的核验提前到了承诺日期之前。下次排期时，可以先问一句，哪些条件缺一个就得改期？</p>
 <p>两份记录只支持做法相似。谁促成了门店的调整、延期有没有减少，还得另找证据。</p>
+<a class="textlink" href="{{base}}skills/">到技能商店查看知识挖掘 <svg aria-hidden="true"><use href="#icon-arr"/></svg></a>
 </template>
 <template id="diary-page">
 <small>日记与月度复盘</small><h2 id="dialogtitle">日记写一遍，月底少抄一遍</h2>
-<p>已有日记和月度台账？告诉 Ratel 它们放在哪里，就能从现有记录开始。</p>
+<p>从<a href="{{base}}skills/">技能商店</a>下载日常台账技能。告诉 Ratel 日记和月度台账放在哪里，就能从现有记录开始。</p>
 <div class="quote"><b>6 月 12 日 · 今天的任务记录</b><p>09:00 – 10:30　完成两场新用户访谈，整理访谈纪要。</p></div>
 <div class="sync-step">你说「同步今天的台账」<svg aria-hidden="true"><use href="#icon-arr"/></svg> 确认修改</div>
 <div class="quote result"><b>六月目标 · 完成新用户调研</b><p>6 月 12 日　完成两场访谈，纪要已整理。<br>目标状态　进行中</p></div>
@@ -70,5 +72,5 @@
 <div class="quote"><b>访谈分析 · 方法节选</b><ol><li>摘出受访者的原话，注明出处。</li><li>分开记录用户的实际行为和研究员的解释。</li><li>找出反例，列出还需要追问的问题。</li></ol></div>
 <h3>用在你的访谈里</h3>
 <p>受访者说「我一直点返回，想从首页重新进来」。这句话能支持“他反复点了返回”。至于“按钮太难找”，还只是推测。</p><p>下次可以追问「当时你想回到首页找什么？」</p>
-<a class="textlink" href="{{base}}developers/{{api}}/">查看 Skill 开发指南 <svg aria-hidden="true"><use href="#icon-arr"/></svg></a>
+<a class="textlink" href="{{base}}developers/">查看 Skill 开发指南 <svg aria-hidden="true"><use href="#icon-arr"/></svg></a>
 </template>

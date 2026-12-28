@@ -8,7 +8,7 @@
 import type { UserChatRequest, AgentEvent } from '../types';
 import type { LLMClient, ToolCall, ChatMessage } from '../ports/llm';
 import type { ContextManager } from './context-manager';
-import type { ToolRegistry } from './tool-registry';
+import type { RunTools, ToolRegistry } from './tool-registry';
 import type { HookRegistry } from './hooks';
 import type { Intent } from './intent-classifier';
 // 关键路径:Skill 激活/反激活后需重组 system prompt 的 skills 段 — 注入 Activator(Discovery 重组用)。
@@ -45,44 +45,6 @@ const DEFAULT_MAX_STEPS = 50;
  * 截断提示文本 — 当回复因步数上限或 max_tokens 被截断时,追加到助手消息末尾。
  */
 const TRUNCATION_NOTICE = '\n\n---\n⚠️ **回复因长度限制被截断。** 可以发送「继续」让模型接着输出。';
-
-/** 仅由主会话宿主登记。回调每次复查来源和启停，只返回可写入聊天记录的本地状态。 */
-export interface LocalSkillHandoff {
-	skillName: string;
-	matches?(): Promise<boolean>;
-	onHandoff(sessionId: string, signal?: AbortSignal): Promise<string>;
-	skipped: string;
-	failed: string;
-}
-
-/** 保留激活权限与前置钩子，但不加载技能正文，也不把模型参数交给本地入口。 */
-async function requestLocalHandoff(
-	handoff: LocalSkillHandoff,
-	call: ToolCall,
-	sessionId: string,
-	hooks: HookRegistry,
-	check?: (call: ToolCall) => Promise<void>,
-	signal?: AbortSignal,
-): Promise<string> {
-	try {
-		await check?.(call);
-		if (!signal?.aborted && !(await hooks.run('pre-tool-use', call)).allowed) {
-			return `Error: ${tNow('notice.toolRejected')}`;
-		}
-	} catch {
-		return `Error: ${tNow('notice.toolRejected')}`;
-	}
-	if (signal?.aborted) return `Error: ${handoff.skipped}`;
-	try {
-		const status = await withToolDeadline(
-			handoff.onHandoff(sessionId, signal), TOOL_DEADLINE_MS, signal, handoff.failed,
-		);
-		if (typeof status === 'string' && status.trim()) return status;
-	} catch {
-		// 关键路径:安装目录或文件校验错误可能含私有路径，不能进入下一次请求的历史。
-	}
-	return `Error: ${handoff.failed}`;
-}
 
 /**
  * 出站副本里把最后一条 user 换成引导文 — transcript 仍是用户原文。
@@ -134,7 +96,7 @@ export function overlayLastUserContent(
  * @param skillActivator - 可选的 Skill 激活器,用于 activate_skill / deactivate_skill 执行后重组 system prompt 的 skills 段
  * @param skipAddUserMessage - 为 true 时不追加 user 消息(压缩重试时 transcript 已含该句)
  * @param attachmentStore - 可选附件存储(S-VISION v1.3),出站前把消息里的附件引用解析回 base64;未注入时原样直通
- * @param handoff - 可选的主会话本地技能交接，命中后整批停止派发
+ * @param scoped - 生命周期与本轮一致的工具，材料仅参与本轮模型请求
  * @returns AgentEvent 异步可迭代流
  * @throws 不会向上抛错 — 内部错误一律转 `error` 事件
  * @example
@@ -159,7 +121,7 @@ export async function* agentLoop(
 	attachmentStore?: {
 		load(sessionId: string, id: string): Promise<{ mimeType: string; base64: string } | null>;
 	},
-	handoff?: LocalSkillHandoff,
+	scoped?: RunTools,
 ): AsyncIterable<AgentEvent> {
 	// 关键路径:maxSteps 可配置(见 ADR-004),未传时降级默认值 50。
 	const effectiveMaxSteps = maxSteps ?? DEFAULT_MAX_STEPS;
@@ -170,6 +132,9 @@ export async function* agentLoop(
 	let stepCompletionTokensSum: number | undefined;
 	let completed = false;
 	let localHandoff = false;
+	const temporaryTools = new Map(scoped?.tools.map(tool => [tool.definition.name, tool]));
+	if (scoped) tools = tools.fork(scoped.tools);
+	let usedTemporary = false;
 	// 加载或初始化 session,然后把用户消息压入上下文。
 	await ctx.load(req.sessionId);
 	// 关键路径(S-CHAT-TIME):load 后、addUser 前刷新 env — 间隔行基于上一轮 user,不含本轮
@@ -247,8 +212,10 @@ export async function* agentLoop(
 				// session 内消息保持 KB 级引用不被污染;store 未注入时原样直通。
 				onBreadcrumb?.('llm.request', step);
 				let sawFirstDelta = false;
+				// 取同一份工具清单，确保问答指引也能看到当前会话临时提供的能力。
+				const definitions = tools.definitions();
 				let chatMessages = overlayLastUserContent(
-					await ctx.toMessagesResolved(attachmentStore, intent, pendingUser),
+					await ctx.toMessagesResolved(attachmentStore, intent, pendingUser, scoped ? definitions : undefined),
 					req.modelMessage,
 				);
 				if (appendCarrySystemOnNextChat) {
@@ -283,9 +250,15 @@ export async function* agentLoop(
 						pendingSave = ctx.save().catch(() => devLogger.warn('agent', '引用消息首次保存失败，将在本轮结束时重试'));
 					}
 				}
+				if (usedTemporary && scoped && (!await scoped.check().catch(() => false) || signal?.aborted)) {
+					yield { type:'error', payload:{code:signal?.aborted ? 'CANCELLED':'LLM_ERROR',message:tNow('knowledge.expired')} };
+					loopExitedViaBreak = true;
+					break;
+				}
 				const stream = llm.chat({
 					messages: chatMessages,
-					tools: tools.definitions(),
+					...(usedTemporary && {singleAttempt:true}),
+					tools: definitions,
 					signal,
 					onRetryWait: req.onRetryWait,
 				});
@@ -326,7 +299,7 @@ export async function* agentLoop(
 						lastUsage = delta.usage;
 						recordUsageCalibration(
 							ctx.sessionId,
-							measureOutbound(chatMessages, tools.definitions()).total,
+							measureOutbound(chatMessages, definitions).total,
 							delta.usage.promptTokens,
 						);
 					}
@@ -339,7 +312,8 @@ export async function* agentLoop(
 					loopExitedViaBreak = true;
 					break;
 				}
-				const message = err instanceof Error ? err.message : String(err);
+				// 端点可能把请求原文带入错误体，不能写入事件、历史或下一轮上下文。
+				const message = usedTemporary ? tNow('loop.privateRequestFailed') : err instanceof Error ? err.message : String(err);
 				if (
 					req.attachments &&
 					req.attachments.length > 0 &&
@@ -444,39 +418,12 @@ export async function* agentLoop(
 			const turnReasoning = accumulatedReasoning || undefined;
 			sawTool = true;
 
-			// 关键路径:完整收齐工具后再判断，防止最先出现的读写已生效。仅承认解析成功的结构化激活。
-			const target = handoff ? toolCalls.findIndex(tc =>
-				tc.name === 'activate_skill' && tc.args.name === handoff.skillName &&
-				!getToolArgsIssue(tc.args, tc.argsIssue),
-			) : -1;
-			if (handoff && target >= 0 && (!handoff.matches || await handoff.matches())) {
-				localHandoff = true;
-				const status = await requestLocalHandoff(
-					handoff, toolCalls[target]!, req.sessionId, hooks, toolPermissionCheck, signal,
-				);
-				// 每批只交接一次。先配齐所有记录，避免消费者中途停止时留下没有结果的调用。
-				const records = toolCalls.map((tc, index) => {
-					const argsIssue = getToolArgsIssue(tc.args, tc.argsIssue);
-					const result = index === target && !signal?.aborted ? status : `Error: ${handoff.skipped}`;
-					ctx.addAssistantToolCall({ ...tc, argsIssue }, index === 0 ? accumulatedText : '', turnReasoning);
-					ctx.addToolResult(tc.id, result);
-					return { name: tc.name, args: tc.args, argsIssue, result };
-				});
-				for (const { name, args, argsIssue, result } of records) {
-					yield { type: 'tool.call', payload: { name, args, argsIssue } };
-					yield { type: 'tool.result', payload: { name, result, argsIssue } };
-				}
-				if (signal?.aborted) {
-					yield { type: 'error', payload: { code: 'CANCELLED', message: tNow('chat.error.stopped') } };
-				}
-				loopExitedViaBreak = true;
-				break;
-			}
-
 			// 关键路径:一轮内逐个执行工具调用(对 UI 展示为逐条 tool.call/tool.result),
 			// 每个工具独立过权限门控与钩子,单个失败不阻断其他工具。
 			for (const tc of toolCalls) {
-				const pathHint = ['path', 'file', 'note', 'filePath']
+				const scopedTool = temporaryTools.get(tc.name);
+				const temporary = !!scopedTool;
+				const pathHint = temporary ? undefined : ['path', 'file', 'note', 'filePath']
 					.map((key) => tc.args[key])
 					.find((value): value is string => typeof value === 'string' && value.trim().length > 0);
 				onBreadcrumb?.('loop.tool', pathHint ? `${step}:${tc.name}:${pathHint}` : `${step}:${tc.name}`);
@@ -487,13 +434,14 @@ export async function* agentLoop(
 				}
 				const argsIssue = getToolArgsIssue(tc.args, tc.argsIssue);
 				const checkedCall = { ...tc, argsIssue };
-				yield { type: 'tool.call', payload: { name: tc.name, args: tc.args, argsIssue } };
+				// 工具卡片和后台事件缓存只需要名称与状态，取证内容和报告草稿只交给本轮模型。
+				yield { type:'tool.call', payload:{name:tc.name,args:temporary ? {} : tc.args,argsIssue:temporary ? undefined : argsIssue} };
 
 				// 修复:非法参数必须先拒绝，不能进入权限、钩子或任何工具副作用。
 				if (argsIssue) {
-					const message = formatToolArgsModelError(tc.name, argsIssue);
-					yield { type: 'tool.result', payload: { name: tc.name, result: `Error: ${message}`, argsIssue } };
-					ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning);
+					const message = temporary ? tNow('notice.toolRejected') : formatToolArgsModelError(tc.name, argsIssue);
+					yield { type: 'tool.result', payload: { name: tc.name, result: `Error: ${message}`, argsIssue:temporary ? undefined : argsIssue } };
+					ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary);
 					ctx.addToolResult(tc.id, `Error: ${message}`);
 					accumulatedText = '';
 					continue;
@@ -504,9 +452,9 @@ export async function* agentLoop(
 					try {
 						await toolPermissionCheck(tc);
 					} catch (err) {
-						const message = err instanceof Error ? err.message : String(err);
+						const message = temporary ? tNow('notice.toolRejected') : err instanceof Error ? err.message : String(err);
 						yield { type: 'error', payload: { code: 'TOOL_DENIED', message } };
-						ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning);
+						ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary);
 						ctx.addToolResult(tc.id, `Error: ${message}`);
 						accumulatedText = '';
 						continue;
@@ -516,9 +464,9 @@ export async function* agentLoop(
 				// pre-tool-use 钩子
 				const preDecision = await hooks.run('pre-tool-use', tc);
 				if (!preDecision.allowed) {
-					const message = `工具调用被拒绝: ${preDecision.reason ?? '未知原因'}`;
+					const message = temporary ? tNow('notice.toolRejected') : `工具调用被拒绝: ${preDecision.reason ?? '未知原因'}`;
 					yield { type: 'error', payload: { code: 'TOOL_DENIED', message } };
-					ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning);
+					ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary);
 					ctx.addToolResult(tc.id, `Error: ${message}`);
 					accumulatedText = '';
 					continue;
@@ -538,14 +486,16 @@ export async function* agentLoop(
 				let result: unknown;
 				let toolFailed = false;
 				try {
+					if (temporary) usedTemporary = true;
 					result = await withToolDeadline(
 						tools.execute(tc, { sessionId: req.sessionId }),
-						TOOL_DEADLINE_MS,
+						scopedTool?.timeoutMs ?? TOOL_DEADLINE_MS,
 						signal,
 						tNow('loop.toolTimeout'),
 					);
 				} catch (err) {
 					const rawCode = (err as Error & { code?: string }).code;
+					if (temporary && rawCode === 'TOOL_TIMEOUT') scoped?.close();
 					if (rawCode === 'CANCELLED' || signal?.aborted) {
 						yield { type: 'error', payload: { code: 'CANCELLED', message: '用户取消' } };
 						loopExitedViaBreak = true;
@@ -562,7 +512,8 @@ export async function* agentLoop(
 					toolFailed = true;
 				}
 
-				yield { type: 'tool.result', payload: { name: tc.name, result, argsIssue } };
+				const visibleResult = temporary && !toolFailed ? {temporary:true} : result;
+				yield { type:'tool.result', payload:{name:tc.name,result:visibleResult,argsIssue} };
 
 				// 关键路径:activate/deactivate 后只刷新 Discovery(ADR-012:指令已在 messages)。
 				if (
@@ -624,12 +575,12 @@ export async function* agentLoop(
 				// 第一个工具携带 accumulatedText(模型在工具调用前的文本),后续工具 text 为空,
 				// 避免在上下文中重复插入相同文本。
 				// 安全路径:turnReasoning 整轮复用,满足 thinking 模式 tool 轮回传契约。
-				ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning);
+				ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary);
 				const stale = toolFailed ? undefined : staleAgentsDirs(touched);
 				ctx.addToolResult(tc.id, JSON.stringify(result), {
 					...(block ? { noteAgents: block } : {}),
 					...(stale && stale.length > 0 ? { noteAgentsStale: stale } : {}),
-				});
+				}, temporary);
 				accumulatedText = '';
 			}
 
@@ -648,6 +599,7 @@ export async function* agentLoop(
 			ctx.addAssistantMessage(notice);
 		}
 	} finally {
+		if (scoped) ctx.clearTemporaryTools();
 		// 关键路径:先落盘再 message.end,避免 UI 在 end 上立刻 get/upsert 标题时读到未保存快照并覆盖正文。
 		if (pendingSave) await pendingSave;
 		if (!pendingUser) await ctx.save();

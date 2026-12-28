@@ -5,6 +5,7 @@
  * @depends ports/llm
  */
 
+import type { AtlasLocations } from '../../../ports/persistence';
 import type { ChatMessage } from '../../../ports/llm';
 
 /**
@@ -14,9 +15,11 @@ import type { ChatMessage } from '../../../ports/llm';
  * 用于 `/new`：有内容则归档，无内容则删除空场。
  *
  * @param messages - 持久化层 ChatMessage 列表
+ * @param locations - 用户主动保留的知识来源位置
  * @returns 是否视为有内容
  */
-export function sessionHasContent(messages: ChatMessage[]): boolean {
+export function sessionHasContent(messages: ChatMessage[],locations?: AtlasLocations): boolean {
+	if (Array.isArray(locations?.refs) && locations.refs.length) return true;
 	for (const m of messages) {
 		if (m.role === 'user' && m.content.trim().length > 0) return true;
 		if (m.role === 'assistant') {

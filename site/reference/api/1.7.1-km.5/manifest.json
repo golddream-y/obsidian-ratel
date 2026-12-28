@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "ratel-vault",
+  "pluginVersion": "1.7.1-km.5",
+  "channel": "preview",
+  "remoteExecution": false,
+  "catalog": "tools.json",
+  "guide": "authoring.md"
+}

@@ -111,6 +111,26 @@ export interface ContextManagerDeps {
  *   const messages = ctx.toMessages();
  */
 export class ContextManager {
+	// 只在构造本轮模型请求时还原工具参数和结果。异步保存、UI 和后续轮次只拿到占位记录。
+	private readonly temporaryTools = new Map<ChatMessage, ChatMessage>();
+
+	/** 结束本轮后丢弃取证材料，复用 ContextManager 也不会重发。 */
+	clearTemporaryTools(): void { this.temporaryTools.clear(); }
+
+	private appendToolMessage(msg: ChatMessage, temporary: boolean): void {
+		const session = this.requireSession();
+		const full = stampCreatedAt(msg);
+		let saved = full;
+		if (temporary) {
+			saved = msg.role === 'tool'
+				? {role:'tool', content:'{"temporary":true}', toolCallId:msg.toolCallId, createdAt:full.createdAt}
+				: {role:'assistant', content:msg.content, toolCallId:msg.toolCallId, toolName:msg.toolName, toolArgs:{}, createdAt:full.createdAt};
+			this.temporaryTools.set(saved,full);
+		}
+		session.messages.push(saved);
+		session.updatedAt = Date.now();
+	}
+
 	private session: Session | null = null;
 	/**
 	 * 当前 session 的检索结果消息,保存在 session.messages 之外,
@@ -239,8 +259,7 @@ export class ContextManager {
 	 * @param text - 与 tool call 同时产生的 assistant 文本(可为空)。
 	 * @param reasoning - 可选思考过程;含 tool_calls 时 DeepSeek thinking 模式要求后续必回传。
 	 */
-	addAssistantToolCall(toolCall: ToolCall, text: string, reasoning?: string): void {
-		const session = this.requireSession();
+	addAssistantToolCall(toolCall: ToolCall, text: string, reasoning?: string, temporary = false): void {
 		const msg: ChatMessage = {
 			role: 'assistant',
 			content: text,
@@ -250,8 +269,7 @@ export class ContextManager {
 			toolArgsIssue: toolCall.argsIssue,
 		};
 		if (reasoning) msg.reasoning = reasoning;
-		session.messages.push(stampCreatedAt(msg));
-		session.updatedAt = Date.now();
+		this.appendToolMessage(msg, temporary);
 	}
 
 	/**
@@ -267,8 +285,8 @@ export class ContextManager {
 			noteAgents?: { dirs: string[]; text: string };
 			noteAgentsStale?: string[];
 		},
+		temporary = false,
 	): void {
-		const session = this.requireSession();
 		const msg: ChatMessage = {
 			role: 'tool',
 			content: result,
@@ -280,8 +298,7 @@ export class ContextManager {
 		if (extra?.noteAgentsStale && extra.noteAgentsStale.length > 0) {
 			msg.noteAgentsStale = extra.noteAgentsStale;
 		}
-		session.messages.push(stampCreatedAt(msg));
-		session.updatedAt = Date.now();
+		this.appendToolMessage(msg, temporary);
 	}
 
 	/**
@@ -587,9 +604,8 @@ export class ContextManager {
 	 * @param intent - 意图分类结果,默认 'direct'(向后兼容)
 	 * @returns 消息数组,首条为 system 角色
 	 */
-	toMessages(intent: Intent = 'direct', pendingUser?: ChatMessage): ChatMessage[] {
+	toMessages(intent: Intent = 'direct', pendingUser?: ChatMessage, tools = this.deps.getTools()): ChatMessage[] {
 		const overrides = this.deps.getOverrides();
-		const tools = this.deps.getTools();
 		const systemPrompt = composeAgentSystem(
 			intent,
 			{ intent, tools, hostAccessEnabled: this.deps.isHostAccessEnabled?.() },
@@ -620,7 +636,8 @@ export class ContextManager {
 	private buildHistoryView(pendingUser?: ChatMessage): ChatMessage[] {
 		const history = this.session?.messages ?? [];
 		const markers = this.session?.compactMarkers;
-		const { head, tail } = projectView(history, markers);
+		const current = this.temporaryTools.size ? history.map(m => this.temporaryTools.get(m) ?? m) : history;
+		const { head, tail } = projectView(current, markers);
 		// 引用草稿尚未通过最后一次授权校验，只参与本轮出站副本的裁剪。
 		const prunedTail = this.pruneToolContents(pendingUser ? [...tail, pendingUser] : tail);
 		const trimmedTail = this.trimHistory(prunedTail);
@@ -662,8 +679,9 @@ export class ContextManager {
 		store: { load(sessionId: string, id: string): Promise<StoredAttachment | null> } | undefined,
 		intent: Intent = 'direct',
 		pendingUser?: ChatMessage,
+		tools?: ToolDefinition[],
 	): Promise<ChatMessage[]> {
-		const msgs = this.toMessages(intent, pendingUser);
+		const msgs = this.toMessages(intent, pendingUser, tools);
 		if (!store) return msgs;
 		return Promise.all(
 			msgs.map(async (m) => {

@@ -720,6 +720,19 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(findButton('看已安装')).toBeTruthy();
 	});
 
+	it('在线清单为空 - 商店仍可找到官网下载入口 - 不自动安装', () => {
+		const plugin = makePlugin([]);
+		const modal = openModal(plugin);
+		(modal as unknown as { indexResult: unknown }).indexResult = { index: { skills: [] }, source:'network' };
+		(modal as unknown as { switchTab: (tab: string) => void }).switchTab('store');
+		const body=ui.modals[ui.modals.length-1]!.contentEl;
+		const links=findAllByClass(body,'ratel-official-skills-link');
+		expect(links).toHaveLength(1);
+		expect(links[0]?.attrs['href']).toBe('https://golddream-y.github.io/obsidian-ratel/skills/');
+		expect(collectText(body).join('')).toContain('知识挖掘');
+		expect(plugin.skillInstaller.install).not.toHaveBeenCalled();
+	});
+
 	it('索引 404 - 商店标未发布 - 与网络不可达区分', async () => {
 		ui.buttons.length = 0;
 		const plugin = makePlugin([]);

@@ -700,6 +700,7 @@ graph LR
 | ADR-018 生态出站 | `docs/adr/2026-09-18-ecosystem-outbound.md` | 官方清单 + GitHub release;第三条网;商店保守开关 |
 | ADR-020 收笔护栏 | `docs/adr/2026-09-27-turn-completion-guard.md` | 正文过短而思考更长时再请求一次;85% 压缩不动 |
 | ADR-021 检索链路决策 | `docs/adr/2026-10-26-retrieval-pipeline.md` | 关键词退出召回链路;分块按 token;精排双来源 |
+| ADR-025 Skill 与工具 | [Skill 通过普通对话调用通用工具](../adr/2026-12-28-skill-tools-and-conversation.md) | 方法由 Skill 定义，通用能力由插件提供 |
 | 产品总纲 | `docs/prd/overview.md` | 产品定位与分册入口 |
 | S-PLUGIN-PROFILE | `docs/superpowers/archive/S-PLUGIN-PROFILE/2026-09-10-plugin-profile-design.md` | 插件配置档案需求;正文 [host/plugin-profile.md](host/plugin-profile.md) |
 | S-ECOSYSTEM | `docs/superpowers/archive/S-ECOSYSTEM/2026-08-20-ecosystem-management-design.md` | 对话装卸执行层;正文 [host/ecosystem.md](host/ecosystem.md) |

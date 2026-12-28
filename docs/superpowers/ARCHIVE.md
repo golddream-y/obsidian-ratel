@@ -11,14 +11,14 @@
 
 > **统计口径**:「条」= 下方按月索引表的**数据行数**(同一 spec 多次归档按多行计);「目录」= `archive/` 下的目录个数。两者分别统计,不相加。
 
-**按月归档记录数**(共 100 条,90 个目录)
+**按月归档记录数**(共 105 条,95 个目录)
 
 ```mermaid
 xychart-beta
     title "按月归档记录数"
     x-axis ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]
     y-axis "记录数" 0 --> 25
-    bar [17, 23, 25, 19, 12, 1, 4]
+    bar [17, 23, 25, 19, 12, 1, 8]
 ```
 
 **归档形态分布**
@@ -27,9 +27,9 @@ xychart-beta
 
 ```mermaid
 pie showData title 归档形态分布
-    "完成归档" : 88
+    "完成归档" : 91
     "Abandoned(未实施/中途废弃)" : 3
-    "Superseded(被取代)" : 9
+    "Superseded(被取代)" : 11
 ```
 
 ---
@@ -42,6 +42,10 @@ pie showData title 归档形态分布
 | S-CHAT-PROFILE-DELETE | [archive/S-CHAT-PROFILE-DELETE/](archive/S-CHAT-PROFILE-DELETE/) | 12-23 | 对话配置删除：列表行「⋯」菜单 + 详情页危险区、确认弹窗、删当前套自动切相邻、密钥序号高水位；同步修复详情页返回/空白页/窗口覆盖/模型价格。随 1.7.0 发布（`7674dfa`，tag `1.7.0`） |
 | S-THINKING-DEFAULT | [archive/S-THINKING-DEFAULT/](archive/S-THINKING-DEFAULT/) | 12-23 | thinking 默认策略：主循环默认 enabled、辅助短任务 disabled、已知不支持端点省略、未知端点 400 去掉字段重试一次并按 `apiBase/model` 记住；不加设置项。随 1.7.0 发布（`7674dfa`，tag `1.7.0`） |
 | S-SKILL-STORE | [archive/S-SKILL-STORE/](archive/S-SKILL-STORE/) | 12-23 | 技能分发 V1：技能商店、安装/更新/卸载/回滚、索引固定版本与 sha512 校验、不跑 npm 安装脚本、托管清单与修复清单；索引暂为空（后续上架）。随 1.7.0 发布（`7674dfa`，tag `1.7.0`） |
+| S-KM-04 | [archive/S-KM-04/](archive/S-KM-04/) | 12-29 | Superseded。独立面板和逐条纠正流程由[对话方案](archive/S-KM-04-AUTO/)取代。 |
+| S-KM-04-SKILL | [archive/S-KM-04-SKILL/](archive/S-KM-04-SKILL/) | 12-29 | Superseded。保留独立分发，专用授权与单组预算由[通用工具](archive/S-KM-04-AUTO/)取代。 |
+| S-KM-04-AUTO | [archive/S-KM-04-AUTO/](archive/S-KM-04-AUTO/) | 12-29 | 对话工具与知识挖掘首版已完成本地回归，待发布。 |
+| S-WEB-01 | [archive/S-WEB-01/](archive/S-WEB-01/) | 12-29 | 五栏目官网、版本历史和技能下载已本地验收，尚未部署。 |
 
 ## 2026-11
 

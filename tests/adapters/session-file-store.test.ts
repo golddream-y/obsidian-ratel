@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { getConfigDirName,setConfigDir } from '../../src/utils/path-safety';
 import { SessionFileStore } from '../../src/adapters/session-file-store';
 import { ContextManager } from '../../src/core/context-manager';
 import type { Persistence, Session } from '../../src/ports/persistence';
@@ -31,6 +32,24 @@ describe('SessionFileStore', () => {
 		await store.upsert(session);
 		const got = await store.get('session-1');
 		expect(got?.messages[0]?.content).toBe('hi');
+	});
+
+	it('本地出处 - 新实例只恢复有效位置，普通消息仍为空',async({onTestFinished})=>{
+		const previous=getConfigDirName();
+		setConfigDir('test-config');
+		onTestFinished(()=>setConfigDir(previous));
+		const info={identity:'sha256:'+'e'.repeat(64),refs:[{path:'a.md',version:'f'.repeat(64),line:0}]};
+		const base={id:'atlas',title:'t',createdAt:1,updatedAt:2,messages:[]};
+		const store=new SessionFileStore(dir);
+		await store.upsert({...base,atlasLocations:info});
+		const fresh=new SessionFileStore(dir);
+		expect(await fresh.get('atlas')).toMatchObject({messages:[],atlasLocations:info});
+		for (const path of ['../a.md','/a.md','test-config/file.md']) {
+			await store.upsert({...base,atlasLocations:{...info,refs:[{...info.refs[0]!,path}]}});
+			expect((await fresh.get('atlas'))?.atlasLocations).toBeUndefined();
+		}
+		await store.upsert(base);
+		expect((await fresh.get('atlas'))?.atlasLocations).toBeUndefined();
 	});
 
 	it('upsert/get - 含 shortTitle - 往返保留短标题', async () => {

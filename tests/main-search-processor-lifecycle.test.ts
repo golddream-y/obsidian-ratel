@@ -37,8 +37,7 @@ const apiEmbedding: EmbeddingPort = {
 function barePlugin(autoIndex: boolean): any {
 	// 关键路径:跳过 Obsidian 构造器,补齐本次生命周期读取的实例状态。
 	const plugin = Object.create(RatelVaultPlugin.prototype) as any;
-	plugin.settings = { embedProvider: 'api', autoIndex, lastSeenRelease: '1.2.0' };
-	plugin.manifest = { version: '1.2.0' };
+	plugin.settings = { embedProvider: 'api', autoIndex };
 	plugin.indexUnavailable = null;
 	plugin.indexDirUsable = true;
 	plugin.embedding = apiEmbedding;

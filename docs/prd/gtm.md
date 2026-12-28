@@ -45,7 +45,7 @@
 - 英文标题草案为 “Capture, apply, and create knowledge with AI”。
 - 英文说明可写 “In Obsidian, use Ratel to turn scattered notes into lessons, check the original sources, and draft your next proposal with AI.”
 
-首屏保留开始使用和查看应用场景两个入口。首页场景可以展开查看。使用指南、技能商店、开发者中心和更新日志各有独立地址。开发者中心按版本提供可直接发给 AI 的指南链接。详见[官网设计](../superpowers/specs/2026-12-27-ratel-site.md)。品牌口号另行确定。
+首屏保留开始使用和查看应用场景两个入口。首页场景可以展开查看。使用指南、技能商店、开发者中心和更新日志各有独立地址。开发者中心按任务列出工具，提供可以直接发给 AI 的固定指南链接和商店收录流程。详见[官网设计](../superpowers/archive/S-WEB-01/specs/2026-12-27-ratel-site.md)。品牌口号另行确定。
 
 ### README 信息架构
 

@@ -19,14 +19,14 @@ const { parseSkillFrontmatter } = await jiti.import('../src/skills/skill-frontma
 const { isExactSemver } = await jiti.import('../src/skills/store/skill-index.ts');
 const { extractAndValidateSkillPackage } = await jiti.import('../src/skills/store/skill-package.ts');
 
-// 日记仍随插件交付。并存期只从内置目录取原件，禁止复制出第二套正文和模板。
+// 站点下载与 npm 打包使用同一套官方技能原件。
 const PACKAGES = [
 	{
-		name: 'install-diary-plugins', version: '1.0.0-beta.1', root: 'src/skills/builtin',
+		name: 'install-diary-plugins', version: '1.0.0',
 		refs: ['daily-note-template.md', 'month-note-template.md'],
 	},
-	{ name: 'diary-month-ledger', version: '1.0.0-beta.1', root: 'src/skills/builtin', refs: [] },
-	{ name: 'knowledge-mining', version: '1.0.0-beta.1', root: 'official-skills', refs: ['analysis.md'] },
+	{ name: 'diary-month-ledger', version: '1.0.0', refs: [] },
+	{ name: 'knowledge-mining', version: '1.0.0', refs: ['analysis.md'] },
 ];
 
 const { values, positionals } = parseArgs({
@@ -40,8 +40,8 @@ if (!values.out || !minAppVersion || !isExactSemver(minAppVersion)) {
 const selected = PACKAGES.filter(item => !positionals.length || item.name === positionals[0]);
 if (positionals.length > 1 || selected.length === 0) throw new Error('请指定一个已登记的官方技能名，或留空打包全部。');
 
-async function pack({ name, version, root, refs }, temp) {
-	const source = path.join(ROOT, root, name);
+async function pack({ name, version, refs }, temp) {
+	const source = path.join(ROOT, 'official-skills', name);
 	const cwd = path.join(temp, name);
 	const skill = await readFile(path.join(source, 'SKILL.md'));
 	if (skill.byteLength > 8192) throw new Error(`${name} 的 SKILL.md 超过 8192 字节`);
@@ -73,7 +73,7 @@ async function pack({ name, version, root, refs }, temp) {
 		{ cwd, encoding: 'utf8' });
 	const [{ filename, integrity }] = JSON.parse(output);
 	const tarball = path.join(cwd, filename);
-	// 官方渠道与包名共同决定是否必须校验分析声明及对照问题。
+	// 用商店安装时的校验规则核对包名、技能名、版本和脚本标记。
 	const { files } = extractAndValidateSkillPackage(await readFile(tarball), {
 		name, version, package: pkg.name, minAppVersion, hasScripts: false,
 		channel: 'official', status: 'active', description: pkg.description, integrity,

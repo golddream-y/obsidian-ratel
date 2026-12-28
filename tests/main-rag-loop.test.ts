@@ -15,6 +15,7 @@ vi.mock('obsidian', () => ({
 	Plugin: class {
 		loadData = vi.fn().mockResolvedValue({});
 		saveData = vi.fn().mockResolvedValue(undefined);
+		register = vi.fn();
 		registerEvent = vi.fn().mockReturnValue(() => {});
 		registerView = vi.fn();
 		addRibbonIcon = vi.fn();

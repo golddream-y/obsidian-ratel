@@ -6,7 +6,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { BorrowedIndexBlock } from '../adapters/vector-vectra';
+import type { AnalysisShard, ReadAnalysisBlock } from '../adapters/vector-analysis-shard';
 import type { ShardedVectorStore } from '../adapters/vector-vectra-sharded';
 import type { IndexFileJournal } from '../core/index-file-journal';
 import type { FileCommit } from '../core/index-persistence-types';
@@ -30,7 +30,7 @@ interface Cursor {
 	shard: number;
 	file: number;
 	chunk: number;
-	blocks?: ReadonlyMap<string, readonly BorrowedIndexBlock[]>;
+	blocks?: AnalysisShard;
 	reading: boolean;
 }
 
@@ -45,20 +45,9 @@ function isSelection(sources: unknown): sources is AnalysisSource[] {
 		Number.isSafeInteger(item.revision) && Number.isSafeInteger(item.chunkCount));
 }
 
-/** 每个获准文件先核对完整序列，再开始发送其首块，杜绝中断后半套旧块通过。 */
-function validateSequence(record: FileCommit, blocks: readonly BorrowedIndexBlock[]): void {
-	if (record.chunkCount !== blocks.length) throw new Error('analysis-incomplete');
-	for (const [i, block] of blocks.entries()) {
-		const meta = block.metadata;
-		if (meta['path'] !== record.path || meta['chunkIndex'] !== i ||
-			meta['commitId'] !== record.commitId || meta['revision'] !== record.revision ||
-			block.id !== record.path + '#chunk-' + String(i)) throw new Error('analysis-inconsistent');
-	}
-}
-
 /**
  * 同一索引会话至多保留一份游标，页间释放读门，让聊天搜索和提交正常穿插。
- * 仅保存当前分片的条目引用，写入开始前由会话使相关引用失效。
+ * 仅保存当前分片的条目引用或字节位置，写入开始前由会话使相关引用失效。
  */
 export class IndexAnalysisReader {
 	private active?: Cursor;
@@ -87,7 +76,7 @@ export class IndexAnalysisReader {
 		return candidates.filter(item => usable.has(item.id)).map(item => item.record);
 	}
 
-	/** 保留原始路径顺序，不向宿主暴露超限、缺失分片的来源或内部提交标识。 */
+	/** 保留原始路径顺序，不向宿主暴露缺失分片的来源或内部提交标识。 */
 	async list(): Promise<AnalysisSource[]> {
 		return (await this.available()).map(({ path, inputHash, revision, chunkCount }) =>
 			({ path, inputHash, revision, chunkCount }));
@@ -166,18 +155,19 @@ export class IndexAnalysisReader {
 		const shard = cursor.shards[cursor.shard];
 		if (!shard) return { ...page, done: true };
 		if (!cursor.blocks) {
-			cursor.blocks = await this.store.borrowAnalysisShard(shard.id, shard.records.map(record => record.path));
+			cursor.blocks = await this.store.borrowAnalysisShard(shard.id, shard.records, () => this.active === cursor);
 			if (this.active !== cursor) throw new Error('analysis-closed');
-			for (const record of shard.records) validateSequence(record, cursor.blocks.get(record.path) ?? []);
 		}
+		return cursor.blocks.withPage(read => this.collectPage(cursor, shard, page, read));
+	}
 
+	private async collectPage(cursor: Cursor, shard: ShardSelection, page: AnalysisPage, read: ReadAnalysisBlock): Promise<AnalysisPage> {
 		let bytes = FRAME_OVERHEAD + estimatePayloadBytes(page);
 		for (; cursor.file < shard.records.length; cursor.file++) {
 			const record = shard.records[cursor.file]!;
-			const blocks = cursor.blocks.get(record.path)!;
-			for (; cursor.chunk < blocks.length; cursor.chunk++) {
+			for (; cursor.chunk < record.chunkCount; cursor.chunk++) {
 				if (page.rows.length === ANALYSIS_PAGE_ROWS) return page;
-				const block = blocks[cursor.chunk]!;
+				const block = await read(record, cursor.chunk);
 				const startOffset = block.metadata['startOffset'];
 				const headingPath = block.metadata['headingPath'];
 				if (typeof startOffset !== 'number' || !Number.isSafeInteger(startOffset) || startOffset < 0 ||

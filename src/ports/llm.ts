@@ -65,6 +65,8 @@ export type LlmRetryWait =
  * 聊天请求:消息历史 + (可选)工具定义 + (可选)生成参数。
  */
 export interface ChatRequest {
+	/** 临时材料在通过授权检查后只允许发送一次，禁止传输重试和协议回退。 */
+	singleAttempt?: boolean;
 	messages: ChatMessage[];
 	tools?: ToolDefinition[];
 	maxSteps?: number;

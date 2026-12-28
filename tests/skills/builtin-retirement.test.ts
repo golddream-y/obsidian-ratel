@@ -4,7 +4,7 @@
  * @module tests/skills/builtin-retirement
  */
 
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { readdir, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import matter from 'gray-matter';
@@ -19,7 +19,7 @@ import {
 
 const REPO_ROOT = process.cwd();
 const SNAPSHOT_DIR = path.join(REPO_ROOT, 'src/skills/builtin-retired');
-const BUILTIN_DIR = path.join(REPO_ROOT, 'src/skills/builtin');
+const OFFICIAL_DIR = path.join(REPO_ROOT, 'official-skills');
 
 let dir: string;
 
@@ -66,11 +66,11 @@ describe('退役清单快照一致性', () => {
 		}
 	});
 
-	it('当前内置源 - 与快照正文一致 - 防止快照漂移', async () => {
+	it('内置目录 - 日记技能独立下载 - 仅保留配置助手', async () => {
+		const entries = await readdir('src/skills/builtin', { withFileTypes: true });
+		expect(entries.filter(e => e.isDirectory()).map(e => e.name)).toEqual(['ratel-config']);
 		for (const item of BUILTIN_SKILL_RETIRED) {
-			const current = await readFile(path.join(BUILTIN_DIR, item.name, 'SKILL.md'), 'utf-8');
-			const snapshot = await readFile(path.join(SNAPSHOT_DIR, `${item.name}.SKILL.md`), 'utf-8');
-			expect(hashNormalizedBody(current), item.name).toBe(hashNormalizedBody(snapshot));
+			expect(await readFile(path.join(OFFICIAL_DIR, item.name, 'SKILL.md'), 'utf8')).toContain('name: ' + item.name);
 		}
 	});
 
@@ -84,11 +84,11 @@ describe('退役清单快照一致性', () => {
 
 	it('迁移后正文 - instructions 不超过 8 KiB - 模板落在 references', async () => {
 		for (const name of ['install-diary-plugins', 'diary-month-ledger']) {
-			const raw = await readFile(path.join(BUILTIN_DIR, name, 'SKILL.md'), 'utf-8');
+			const raw = await readFile(path.join(OFFICIAL_DIR, name, 'SKILL.md'), 'utf-8');
 			expect(Buffer.byteLength(matter(raw).content, 'utf-8'), name).toBeLessThanOrEqual(8192);
 		}
 		for (const rel of ['references/daily-note-template.md', 'references/month-note-template.md']) {
-			const bytes = await readFile(path.join(BUILTIN_DIR, 'install-diary-plugins', rel));
+			const bytes = await readFile(path.join(OFFICIAL_DIR, 'install-diary-plugins', rel));
 			expect(bytes.byteLength).toBeGreaterThan(0);
 		}
 	});
@@ -96,6 +96,25 @@ describe('退役清单快照一致性', () => {
 
 describe('退役清理', () => {
 	const item = BUILTIN_SKILL_RETIRED.find((entry) => entry.name === 'diary-month-ledger')!;
+
+	it('旧副本中有用户新建的空目录 - 整体保留', async () => {
+		const skillsDir = await makeSkillsDir();
+		const target = await writeSnapshotSkill(skillsDir, item.name);
+		await mkdir(path.join(target, 'drafts'));
+		const result = await cleanupRetiredBuiltinSkills({ skillsDir, currentBuiltinNames: [], retired: [item] });
+		expect(result.removed).toEqual([]);
+		expect(await readdir(target)).toContain('drafts');
+	});
+
+	it('技能根目录指向其他位置 - 不清理链接目标', async () => {
+		const skillsDir = await makeSkillsDir();
+		const outside = path.join(dir, 'outside');
+		const target = await writeSnapshotSkill(outside, item.name);
+		await symlink(outside, skillsDir, 'junction');
+		const result = await cleanupRetiredBuiltinSkills({ skillsDir, currentBuiltinNames: [], retired: [item] });
+		expect(result.removed).toEqual([]);
+		expect(await readdir(target)).toContain('SKILL.md');
+	});
 
 	it('未改动的退役目录 - 删除', async () => {
 		const skillsDir = await makeSkillsDir();
@@ -119,6 +138,16 @@ describe('退役清理', () => {
 		});
 		expect(result.removed).toEqual([]);
 		expect(result.retained[0]).toMatchObject({ name: item.name, reason: 'modified' });
+	});
+
+	it('旧技能文件头声明脚本 - 拒绝解析 - 保留旧目录', async () => {
+		const skillsDir = await makeSkillsDir();
+		const raw = '---js\n{}\n---\n旧副本';
+		expect(() => normalizeSkillBody(raw)).toThrow('技能文件头不支持 JavaScript');
+		const folder = await writeSnapshotSkill(skillsDir, item.name, raw);
+		const result = await cleanupRetiredBuiltinSkills({ skillsDir, currentBuiltinNames: [], retired: [item] });
+		expect(result.retained[0]?.reason).toBe('modified');
+		expect(await readFile(path.join(folder, 'SKILL.md'), 'utf8')).toBe(raw);
 	});
 
 	it('用户改写 SKILL.md - 保留', async () => {

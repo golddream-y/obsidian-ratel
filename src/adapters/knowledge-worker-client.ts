@@ -4,7 +4,7 @@
  * @module adapters/knowledge-worker-client
  */
 import { KNOWLEDGE_WORKER_CODE } from '@ratel/knowledge-worker-code';
-import type { MiningRow, MiningResult, MiningSource } from '../core/knowledge-mining';
+import type { MiningRow, MiningResult, MiningSource, TraceHit, TraceRequest } from '../core/knowledge-mining';
 import type { AnalysisWorker } from '../core/knowledge-session';
 import type { AnalysisRequest } from '../worker/knowledge-worker';
 
@@ -21,9 +21,11 @@ export class KnowledgeWorkerClient implements AnalysisWorker {
 	constructor(private readonly create:()=>Worker=createWorker) {}
 
 	/** 核对复用范围，返回确实缺少的向量来源。 */
-	prepare(identity:string,sources:MiningSource[],dimensions:number):Promise<MiningSource[]> {
-		return this.request({method:'prepare',identity,sources,dimensions});
+	prepare(identity:string,sources:MiningSource[],dimensions:number,census?:boolean):Promise<MiningSource[]> {
+		return this.request({method:'prepare',identity,sources,dimensions,...(census && {census})});
 	}
+	/** 第一轮样本只用于拟合，随后每批 add 都走全量归属统计。 */
+	fitCensus():Promise<void> {return this.request({method:'fitCensus'});}
 	/** 仅转移当前页专用的临时缓冲，等待接收后再继续。 */
 	add(rows:MiningRow[]):Promise<void> {
 		return this.request({method:'add',rows},Array.from(new Set(rows.map(r=>r.vector.buffer as ArrayBuffer))));
@@ -34,6 +36,8 @@ export class KnowledgeWorkerClient implements AnalysisWorker {
 	restore(page:string):Promise<string[]> {return this.request({method:'restore',page});}
 	/** 返回按来源去重后的主题和匹配线索。 */
 	discover():Promise<MiningResult> {return this.request({method:'discover'});}
+	/** 沿用当前线程的代表块追查，仅返回候选位置和相似度。 */
+	trace(request:TraceRequest):Promise<TraceHit[]> {return this.request({method:'trace',request});}
 	/** 及时释放缓存与挂起请求。 */
 	dispose():void {
 		this.stop?.();

@@ -14,10 +14,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { FileStorage } from 'vectra';
 import { shardCountForBlocks, shardDirectoryName, shardIdForPath } from '../core/index-shard-routing';
+import type { FileCommit } from '../core/index-persistence-types';
+import type { AnalysisShard } from './vector-analysis-shard';
 import { AtomicIndexStorage } from './atomic-index-storage';
 import {
 	VectraStore,
-	type BorrowedIndexBlock,
 	type FileReplacement,
 	type PreparedBlock,
 } from './vector-vectra';
@@ -151,10 +152,10 @@ export class ShardedVectorStore {
 	}
 
 	/** 只借用已装配的单一分片，分析不会在读取时创建新的索引文件。 */
-	async borrowAnalysisShard(shardId: number, paths: readonly string[]): Promise<ReadonlyMap<string, readonly BorrowedIndexBlock[]>> {
+	async borrowAnalysisShard(shardId: number, records: readonly FileCommit[], active: () => boolean): Promise<AnalysisShard> {
 		const store = this.stores.get(shardId);
-		if (!store || paths.some(filePath => this.shardIdOf(filePath) !== shardId)) throw new Error('analysis-shard-invalid');
-		return store.borrowAnalysisBlocks(paths);
+		if (!store || records.some(record => this.shardIdOf(record.path) !== shardId)) throw new Error('analysis-shard-invalid');
+		return store.openAnalysisBlocks(records, active);
 	}
 
 	/** 批量枚举 — 按片分组,每片只做一次全量枚举。 */

@@ -25,6 +25,7 @@ declare module '@ratel/index-runtime-worker-code' {
 
 /** 构建期开关:T0 索引线程实验入口,仅在 RATEL_INDEX_EXPERIMENT=1 时注册。 */
 declare const __RATEL_INDEX_EXPERIMENT__: boolean;
+declare const __RATEL_SKILL_HOME__: '.ratel' | '.ratel-preview';
 
 
 declare module '@ratel/gpu-embedding-worker-code' {

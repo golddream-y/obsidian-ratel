@@ -3,7 +3,7 @@
   "pluginId": "ratel-vault",
   "pluginVersion": "1.7.0",
   "sourceCommit": "7674dfa6227af12523151b77c2004659aa05e649",
-  "scope": "查证项目决定所需的只读工具。未收录的工具尚未提供开发参考。",
+  "scope": "本文件收录查证示例用到的搜索和读取工具。其他常用工具见同版本 authoring.md 的「按任务选工具」。",
   "tools": [
     {
       "schemaVersion": 1,

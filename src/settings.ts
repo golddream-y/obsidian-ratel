@@ -16,7 +16,7 @@ import {
 import type RatelVaultPlugin from './main';
 // 关键路径:声明式 settings 每次渲染重新调用 tNow,无需 store 订阅
 import { tNow, type LangPreference, type StringKey } from './i18n';
-import type { ToolPermission, ToolPermissionLevel } from './core/tool-permissions';
+import { VECTOR_TOOL_NAMES, type ToolPermission, type ToolPermissionLevel } from './core/tool-permissions';
 // 关键路径(S-RETRIEVAL-QUALITY §4.4):开关 + 来源 → 实际生效来源,设置页与 /model 弹窗共用同一口径。
 import { resolveRerankMode, type EffectiveRerank } from './core/rerank-mode';
 import { hasChatApiKey, hasRerankApiKey } from './secrets/ratel-secrets';
@@ -231,8 +231,6 @@ export interface RatelVaultSettings {
 	 * 是否允许把社区插件写入当前库(ADR-018 R2)。false = 商店保守包 R3,只打开官方页。
 	 */
 	ecosystemWriteEnabled: boolean;
-	/** 已看过更新说明的插件版本。与 manifest.version 不同时再打开一次 */
-	lastSeenRelease: string;
 }
 
 /**
@@ -389,7 +387,6 @@ export const DEFAULT_SETTINGS: RatelVaultSettings = {
 	mcpServers: [],
 	mcpApprovedSpawns: [],
 	ecosystemWriteEnabled: true,
-	lastSeenRelease: '',
 };
 
 /** 内置工具默认「允许」的代数。旧库没有该字段时做一次升级。 */
@@ -1080,8 +1077,8 @@ export class RatelVaultSettingTab extends PluginSettingTab {
 			const toolName = key.slice('toolPermissions.'.length);
 			const stored = this.plugin.settings.toolPermissions[toolName];
 			if (stored != null) return stored;
-			// 关键路径:动态 MCP 工具未写入 settings 时默认 ask,与 spec 一致
-			if (toolName.startsWith('mcp__')) return 'ask';
+			// 动态工具缺省时与 resolveToolPermission 一致，不把本轮工具放入旧版默认放行迁移表。
+			if (toolName.startsWith('mcp__') || VECTOR_TOOL_NAMES.some(name => name === toolName)) return 'ask';
 			return stored;
 		}
 		if (key.startsWith('promptOverrides.')) {

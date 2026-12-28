@@ -96,7 +96,7 @@ export function wrapLlmChatRetry(inner: LLMClient): LLMClient {
 					} catch (err) {
 						lastErr = err;
 						const aborted = !!req.signal?.aborted;
-						if (!isRetryableLlmFailure(err, { yielded, aborted })) {
+						if (req.singleAttempt || !isRetryableLlmFailure(err, { yielded, aborted })) {
 							clearWait();
 							throw err;
 						}

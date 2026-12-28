@@ -22,6 +22,27 @@ const approved = {
 };
 const toc = json('api/manifest.json');
 const publicFiles = ['manifest.json'];
+const preview = '1.7.1-km.5';
+const previewTools = ['vector_overview', 'vector_relations', 'vector_evolution', 'vector_cluster',
+	'vector_neighbors', 'read_evidence', 'render_report'];
+assert.deepEqual(toc.previews, [{ pluginVersion: preview, manifest: preview + '/manifest.json' }]);
+
+// 只要求首次使用所需的内容。版本核验、分项和回放数据留在清单里，不强制读者逐条浏览。
+function checkGuide(version, tools) {
+	const base = 'api/' + version + '/';
+	const guide = text(base + 'authoring.md');
+	const publicBase = site + (version === preview ? 'api/vector/' : 'api/');
+	assert.ok(text('llms.txt').includes(publicBase + 'authoring.md'));
+	assert.ok(guide.includes(publicBase + 'tools.json'));
+	assert.ok(!guide.includes(version));
+	assert.equal(guide.match(/^```markdown$/gm)?.length, 1);
+	assert.ok(guide.includes('.ratel/skills/') && guide.includes('SKILL.md'));
+	// 参数必须与同一行的工具匹配。允许为了窄屏阅读在 JSON 里加空格。
+	const rows = [...guide.matchAll(/^\| `(\w+)` \| `(.+?)` \|/gm)];
+	assert.deepEqual(Object.fromEntries(rows.map(([, name, args]) => [name, JSON.parse(args)])),
+		Object.fromEntries(tools.map((tool) => [tool.name, tool.example])), '调用与指南不符');
+	return guide;
+}
 
 assert.deepEqual(toc.versions.map((v) => v.pluginVersion).sort(), Object.keys(approved).sort());
 assert.ok(Object.hasOwn(approved, toc.latestStable));
@@ -63,21 +84,12 @@ for (const { pluginVersion, manifest } of toc.versions) {
 	for (const path of ['manifest.json', ref.guide, ref.catalog, ref.examples, ref.verification]) {
 		publicFiles.push(pluginVersion + '/' + path);
 	}
-	const guide = text(base + ref.guide);
-	assert.ok(text('llms.txt').includes(site + base + ref.guide));
-	assert.ok(guide.includes(id.sourceCommit) && guide.includes(pluginVersion));
-	assert.deepEqual(
-		[...guide.matchAll(/^## (.*)$/gm)].map((m) => m[1]),
-		['快速开始', 'Skill 开发规范', 'API Reference', '示例与模板', '测试与调试', '发布到技能商店'],
-	);
-	for (const path of ['manifest.json', ref.catalog, ref.examples, ref.verification]) {
-		assert.ok(guide.includes(site + base + path), '指南缺少版本内链接 ' + path);
-	}
+	const guide = checkGuide(pluginVersion, tools);
+	assert.ok(!previewTools.some((name) => guide.includes(name)), '稳定版混入了测试版工具');
 	for (const tool of tools) {
 		const file = 'tools/' + tool.name + '.json';
 		publicFiles.push(pluginVersion + '/' + file);
 		assert.deepEqual(json(base + file), tool);
-		assert.ok(guide.includes(site + base + file));
 		assert.equal(tool.verification, site + base + ref.verification);
 		assert.equal(tool.readOnly, true);
 		const { properties, required } = tool.parameters;
@@ -90,14 +102,29 @@ for (const { pluginVersion, manifest } of toc.versions) {
 				assert.ok(Object.hasOwn(properties, key), '未声明的参数 ' + key);
 				assert.equal(typeof value, properties[key].type);
 			}
-			assert.ok(guide.includes(JSON.stringify(args)), '调用与指南不符');
 		}
 	}
 	assert.ok(examples.steps.every((step) => snapshot.tools.includes(step.name)));
 	assert.ok(guide.includes(examples.expectedAnswer));
-	assert.ok(Object.values(examples.notes).every((note) => guide.includes(note)));
+	for (const [path, note] of Object.entries(examples.notes)) assert.ok(guide.includes(path) && guide.includes(note));
 	console.log('开发指南、工具和示例校验通过', pluginVersion);
 }
+
+// 测试版仅公开经核对的向量工具，不以稳定版提交或发布标签为依据。
+const meta = { ...identity, pluginVersion: preview, channel: 'preview', remoteExecution: false };
+const manifest = json('api/' + preview + '/manifest.json');
+assert.deepEqual(manifest, { ...meta, catalog: 'tools.json', guide: 'authoring.md' });
+const { tools, ...header } = json('api/' + preview + '/' + manifest.catalog);
+assert.deepEqual(header, meta);
+assert.deepEqual(tools.map((tool) => tool.name).sort(), [...previewTools].sort());
+const previewGuide = checkGuide(preview, tools);
+assert.match(previewGuide, /向量/);
+for (const { parameters, example, readOnly } of tools) {
+	assert.equal(readOnly, true);
+	for (const key of parameters.required ?? []) assert.ok(Object.hasOwn(example, key));
+	for (const key of Object.keys(example)) assert.ok(Object.hasOwn(parameters.properties, key));
+}
+for (const name of ['manifest.json', manifest.guide, manifest.catalog]) publicFiles.push(preview + '/' + name);
 
 // 发布前复核整个目录，防止把额外的导出内容或未审核工具一并复制到网站。
 const api = fileURLToPath(new URL('api/', import.meta.url));

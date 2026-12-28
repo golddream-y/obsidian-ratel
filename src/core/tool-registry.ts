@@ -34,6 +34,15 @@ export interface Tool {
 	 * 执行入口仍保留，由工具自己在关闸时失败。
 	 */
 	listed?: () => boolean;
+	/** 本轮工具由宿主指定的等待上限，不从模型参数或 Skill 读取。 */
+	timeoutMs?: number;
+}
+
+// 本轮专用实例不注册到全局，保证两个对话的临时编号、授权和材料相互隔离。
+export interface RunTools {
+	tools: Tool[];
+	check(): Promise<boolean>;
+	close(): void;
 }
 
 /**
@@ -47,6 +56,14 @@ export interface Tool {
  */
 export class ToolRegistry {
 	private tools = new Map<string, Tool>();
+
+	/** 共用已有工具的实现，额外工具只对本轮可见。 */
+	fork(extra: readonly Tool[]): ToolRegistry {
+		const copy = new ToolRegistry();
+		copy.tools = new Map(this.tools);
+		for (const tool of extra) copy.register(tool);
+		return copy;
+	}
 
 	/**
 	 * 注册一个工具,同名工具覆盖。

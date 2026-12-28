@@ -6,15 +6,35 @@
 [![Obsidian](https://img.shields.io/badge/Obsidian-1.13.1%2B-7c3aed?style=flat-square)](https://obsidian.md)
 [![Desktop only](https://img.shields.io/badge/platform-desktop-0ea5e9?style=flat-square)](https://obsidian.md)
 
-**Find your notes, finish the work, and set up your Obsidian workflow.**
+**Building, using, and creating knowledge with AI**
 
-Ratel is an AI assistant that can read notes and take action inside Obsidian. Ask it to find information across your notes, develop ideas, and turn scattered material into a document, or install and configure a daily-note workflow. It remembers your folders and preferences, answers with sources you can open, and follows your tool permissions.
+How can what you’ve learned over the years help you solve the next problem?
 
-Your notes remain ordinary Markdown files. Choose DeepSeek, Ollama, or an OpenAI-compatible chat endpoint. The search index is generated locally by default. Indexing saves progress note by note, so it can resume after an interruption; completed notes are available for search while the rest are being indexed.
+Ratel is an AI assistant for Obsidian. It helps you spot recurring problems across your vault, check what worked in earlier projects, and use those lessons in your next plan. Follow citations to the original notes or turn your own review method into a skill you can use again.
+
+Your notes stay in Markdown. Ratel builds the index locally by default. Choose DeepSeek, Ollama, or an OpenAI-compatible chat endpoint and control which notes your assistant can read or change.
 
 [Get started](docs/user-guide.en.md#1-install-and-complete-your-first-query) · [User guide](docs/user-guide.en.md) · [Changelog](CHANGELOG.md)
 
 Requires **Obsidian 1.13.1+**. **Desktop only.**
+
+## Find lessons that carry across projects
+
+> Which delivery problems kept coming up across projects? What did we try, and when did it fail?
+
+Install the [knowledge mining skill](https://golddream-y.github.io/obsidian-ratel/skills/knowledge-mining/) and send `/knowledge-mining` in chat. Ratel uses your existing index to identify major topics and recent changes. Your model follows those leads, reads selected passages, and checks for counterexamples. Open the HTML report to verify the figures and sources.
+
+If you use a remote chat model, its provider receives statistics and any keywords and excerpts you allow. [Scope and permissions](docs/user-guide.en.md#explore-topics-and-connections-across-the-vault)
+
+## Turn your review method into a skill
+
+Three project reviews might all say “test recovery after a network outage next time.” If they share a template, those three mentions tell you little about whether anyone ran the test.
+
+Give your AI assistant the [developer guide](https://golddream-y.github.io/obsidian-ratel/api/authoring.md) and describe your review method.
+
+> Look for similar failures in past reviews. Check the acceptance records and separate recommendations, tests performed, and actual results. Turn unverified recommendations into test cases for this release. Cite the original records.
+
+Your assistant can draft a `SKILL.md` file from that description. You set the review criteria. With your permission, the model can search past reviews, follow backlinks to acceptance records, and add test cases to your checklist after you confirm them. Test the skill in your vault, then share its folder with your team.
 
 ## Set up a workflow you can actually use
 
@@ -22,7 +42,7 @@ Requires **Obsidian 1.13.1+**. **Desktop only.**
 
 A daily-note workflow often needs several plugins to work together: templates create notes, a timeline displays today's plan, and a monthly ledger tracks goals. Installing the plugins still leaves folders and settings to align.
 
-Ratel's built-in diary skill installs Templater, Dataview, and Day Planner, writes daily and monthly templates, configures the core daily-note folder, and remembers those locations. The skill explains the changes and asks about your folder convention before proceeding. Existing templates are not overwritten automatically.
+Only Ratel Config is built in. Download the diary setup and monthly review skills you need from the [official skill store](https://golddream-y.github.io/obsidian-ratel/skills/). The setup skill installs Templater, Dataview, and Day Planner, writes daily and monthly templates, and configures the core daily-note folder. The skill explains the changes and asks about your folder convention before proceeding. Existing templates are not overwritten automatically.
 
 Once configured, you can ask:
 
@@ -32,7 +52,7 @@ Once configured, you can ask:
 
 [Set up and use the diary workflow](docs/user-guide.en.md#3-install-and-maintain-your-plugin-setup)
 
-You can package a working setup as a **skill**: plugins, settings, templates, and instructions for ongoing use. Share the skill folder so others can run it in their own vault. [Write a scene skill](docs/contributing/scene-skill.md)
+You can package a working setup as a **skill**: plugins, settings, templates, and instructions for ongoing use. Share the skill folder so others can run it in their own vault. [Developer center](https://golddream-y.github.io/obsidian-ratel/developers/) · [Write a scene skill](docs/contributing/scene-skill.md) · [Publish and submit a skill](docs/contributing/publish-skill.md)
 
 ## Turn accumulated notes into answers and useful documents
 
@@ -58,7 +78,7 @@ For work that takes several rounds, use `/goal` to agree on completion criteria.
 
 ## Get started
 
-1. In Obsidian, open **Settings → Community plugins → Browse**, search for **Ratel**, install, and enable it.
+1. In Obsidian, open **Settings → Community plugins → Browse**, search for [**Ratel**](https://community.obsidian.md/plugins/ratel-vault), install, and enable it.
    Ratel's main plugin file is about 9.2 MiB. Obsidian Sync Standard limits a single file to 5 MB, so `main.js` is not synced; install or update through the community catalog, BRAT, or a manual copy instead.
 2. In **Settings → Ratel → Chat model**, open the current row under Saved setups and select a provider and model. Enter the remote model's API key in that setup's model settings. It is automatically synced to Obsidian Keychain for encrypted storage; local Ollama usually needs no key.
 3. Wait for the first index, open chat with the 🦡 ribbon icon, and ask: **“Find notes about a topic in this vault and list the sources.”**

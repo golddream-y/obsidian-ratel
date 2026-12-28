@@ -19,6 +19,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { get } from 'svelte/store';
 import RatelVaultPlugin from '../../src/main';
+import * as threadAssembly from '../../src/core/index-thread-assembly';
+import { IndexRuntimeIdentityGuard } from '../../src/core/index-runtime-identity-guard';
 import { IndexGenerations, deriveGenerationId } from '../../src/core/index-generations';
 import { PersistentIndexBackend, IndexDirectoryNotOwnedError } from '../../src/core/persistent-index-backend';
 import { IndexManifest, resolveIndexManifestPath } from '../../src/core/index-manifest';
@@ -233,6 +235,54 @@ describe('宿主装配 — 代际目录解析', () => {
 
 	beforeEach(() => { pluginDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ratel-t7a-')); });
 	afterEach(async () => { await cleanupTempDir(pluginDir); });
+
+	it('线程索引 - 首次提交及切换配置后 - 无需重启即可从本轮核验来源挖掘知识',async()=>{
+		// 真实的装配、写锁和控制文件，只替代索引线程的提交应答。
+		const original=threadAssembly.assembleIndexThreadRuntime;
+		const spy=vi.spyOn(threadAssembly,'assembleIndexThreadRuntime').mockImplementation(deps=>original({
+			...deps,createClient:()=>({
+				start:async()=>{}, close:async()=>{}, deleteFile:async()=>({removed:0}),
+				recover:async()=>({pending:0,decisions:0,failures:0}),
+				indexFile:async()=>({chunkCount:1}),
+			}),
+		}));
+		try {
+			let prior:string|null=null;
+			for (const size of [320,400]) {
+				const plugin=pluginAt(pluginDir,{indexThreadMode:true,embedProvider:'local',embedLocalModel:'Xenova/bge-small-zh-v1.5'});
+				plugin.settings.chunkSize=size;
+				plugin.embedding.dimensions=512;
+				plugin.vaultBase=pluginDir;
+				plugin.vault=vaultOf(new Map([['note.md','笔记内容。']]));
+				plugin.indexIdentityGuard=new IndexRuntimeIdentityGuard();
+				await plugin.setupIndexRuntime(pluginDir);
+				try {
+					expect(plugin.indexThreadClient).toBeDefined();
+					plugin.assembleIndexObjects();
+					expect(plugin.activeGenerationId).toBe(prior);
+					expect(plugin.resolvedGenerationId).not.toBe(prior);
+					expect(plugin.knowledgeRuntime()).toBeUndefined();
+					await plugin.indexController.indexManager.onLayoutReady();
+					expect(plugin.indexThreadCoordinator.counters().committed).toBe(1);
+					// 模拟 Ready 后马上启动的技能。不能靠轮询或再次启动弥补指针尚未同步。
+					await plugin.pendingIndexActivation;
+					const disk=await plugin.indexGenerations.readControl();
+					expect(disk.activeGenerationId).toBe(plugin.resolvedGenerationId);
+					expect(plugin.activeGenerationId).toBe(disk.activeGenerationId);
+					const runtime=plugin.knowledgeRuntime();
+					expect(runtime?.ready).toBe(true);
+					expect(runtime.verified('note.md')).toBe(true);
+					expect(runtime.verified('other.md')).toBe(false);
+					prior=plugin.activeGenerationId;
+				} finally {
+					plugin.generationActivationUnsub?.();
+					plugin.indexThreadCoordinator?.destroy();
+					await plugin.indexOwnerLease?.release();
+					plugin.releaseIndexIdentity?.();
+				}
+			}
+		} finally {spy.mockRestore();}
+	});
 
 	it('启动装配 - 无活动代际 - 注入目录是 generations/<generationId>,根保留 control 与 owner 锁', async () => {
 		const plugin = pluginAt(pluginDir);

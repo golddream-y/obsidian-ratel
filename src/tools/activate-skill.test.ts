@@ -34,6 +34,16 @@ describe('activate_skill 工具', () => {
 		registry.reload([makeSkill('reviewer')], []);
 	});
 
+	it('会话交错激活 - 只写入各自上下文',async()=>{
+		const writes:string[]=[];
+		const tool=createActivateSkillTool(registry,fakeDef,id=>({
+			hasInSession:()=>false,
+			appendToSession:name=>{writes.push(id+' '+name);},
+		}));
+		await Promise.all(['b','a'].map(sessionId=>tool.execute({name:'reviewer'},{sessionId})));
+		expect(writes).toEqual(['b reviewer','a reviewer']);
+	});
+
 	it('激活成功 - 返回 activated 并写入 session hooks', async () => {
 		const injected: string[] = [];
 		const tool = createActivateSkillTool(registry, fakeDef, {

@@ -1,6 +1,6 @@
 /**
  * @file tests/skills/analysis-manifest.test.ts
- * @description 验证分析声明的加载降级和官方包约束。
+ * @description 验证旧版分析声明的加载兼容性及各渠道共用的包校验。
  * @module tests/skills/analysis-manifest
  */
 
@@ -28,12 +28,15 @@ function load(value: unknown) {
 	}]).loadAll();
 }
 
-describe('分析声明', () => {
-	it('加载 - 仅含已支持字段 - 保存声明供宿主检查', async () => {
-		const { skills, warnings } = await load(analysis);
-		expect(skills[0]?.manifest.analysis).toEqual(analysis);
-		expect(warnings).toHaveLength(0);
-	});
+describe('旧版分析声明', () => {
+	it.each([analysis, { version: 2, selection: 'whole-vault', view: 'atlas' }])(
+		'加载 - 历史版本 $version - 保留原始声明和技能正文', async value => {
+			const { skills, warnings } = await load(value);
+			expect(skills[0]?.manifest.analysis).toEqual(value);
+			expect(skills[0]?.instructions).toBe('用法');
+			expect(warnings).toHaveLength(0);
+		},
+	);
 
 	it.each([
 		{ version: 2 }, { selection: 'all' }, { view: 'other' }, { path: 'other.md' }, { tools: [] },
@@ -45,13 +48,12 @@ describe('分析声明', () => {
 	});
 });
 
-function filesFor(pkgName = entry.package) {
+function filesFor(pkgName = entry.package, scripts?: Record<string, string>) {
 	return new Map([
-		['SKILL.md', Buffer.from(manifest(analysis))],
-		['references/analysis.md', Buffer.from('共同点？')],
+		['SKILL.md', Buffer.from(`---\nname: ${entry.name}\ndescription: 对照\n---\n用法`)],
 		['package.json', Buffer.from(JSON.stringify({
 			name: pkgName, version: entry.version, description: '对照', license: 'MIT', repository: 'repo',
-			files: ['SKILL.md', 'references'], ratel: { skill: entry.name, minAppVersion: entry.minAppVersion },
+			files: ['SKILL.md'], scripts, ratel: { skill: entry.name, minAppVersion: entry.minAppVersion },
 		}))],
 	]);
 }
@@ -69,53 +71,36 @@ describe('官方知识挖掘包', () => {
 		expect(() => validateSkillPackage({ files }, entry)).toThrow();
 	});
 
-	it('校验 - package.json 附含普通脚本 - 官方分析包拒绝', () => {
+	it('安装 - 历史包带旧声明和方法 - 仍可安装', () => {
 		const files = filesFor();
-		const pkg = JSON.parse(files.get('package.json')!.toString());
-		files.set('package.json', Buffer.from(JSON.stringify({ ...pkg, scripts: { test: 'test' } })));
-		expect(() => validateSkillPackage({ files }, entry)).toThrow();
-	});
-
-	it('校验 - 清单和实际包名不一致 - 拒绝', () => {
-		expect(() => validateSkillPackage({ files: filesFor('other') }, entry)).toThrow();
-	});
-
-	it('校验 - 声明附带额外字段或缺失 - 拒绝', () => {
-		for (const data of [null, { ...analysis, endpoint: 'other' }]) {
-			const files = filesFor();
-			files.set('SKILL.md', Buffer.from(manifest(data)));
-			expect(() => validateSkillPackage({ files }, entry)).toThrow();
-		}
-	});
-
-	it('校验 - 声明脚本或配套技能 - 拒绝', () => {
-		const files = filesFor();
-		expect(() => validateSkillPackage({ files }, { ...entry, peers: ['diary'] })).toThrow();
-		files.set('scripts/run.js', Buffer.from(''));
-		expect(() => validateSkillPackage({ files }, { ...entry, hasScripts: true })).toThrow();
-	});
-
-	it('校验 - 对照问题为空或缺失 - 拒绝', () => {
-		const files = filesFor();
-		files.delete('references/analysis.md');
-		expect(() => validateSkillPackage({ files }, entry)).toThrow();
-		files.set('references/analysis.md', Buffer.from('   '));
-		expect(() => validateSkillPackage({ files }, entry)).toThrow();
-	});
-
-	it('校验 - 整份 SKILL.md 超过 8192 字节 - 拒绝', () => {
-		const files = filesFor();
-		const header = manifest(analysis);
-		files.set('SKILL.md', Buffer.from(header + 'x'.repeat(8192 - Buffer.byteLength(header))));
+		files.set('SKILL.md', Buffer.from(manifest(analysis)));
+		files.set('references/analysis.md', Buffer.from('共同点？'));
 		expect(() => validateSkillPackage({ files }, entry)).not.toThrow();
-		files.set('SKILL.md', Buffer.from(header + '字'.repeat(3000)));
-		expect(() => validateSkillPackage({ files }, entry)).toThrow();
-	});
-
-	it('校验 - 同名第三方普通技能 - 无需分析声明和对照问题', () => {
-		const files = filesFor('other');
-		files.set('SKILL.md', Buffer.from(manifest(null)));
-		files.delete('references/analysis.md');
-		expect(() => validateSkillPackage({ files }, { ...entry, channel: 'recommended', package: 'other' })).not.toThrow();
 	});
 });
+
+describe.each([entry, { ...entry, channel: 'recommended' as const, package: 'other' }])(
+	'知识挖掘技能包 $channel', item => {
+		it('安装 - 只有普通技能说明 - 无需专用声明和特定参考文件', () => {
+			expect(() => validateSkillPackage({ files: filesFor(item.package) }, item)).not.toThrow();
+		});
+
+		it('校验 - 清单和实际包名不一致 - 拒绝', () => {
+			expect(() => validateSkillPackage({ files: filesFor('mismatch') }, item)).toThrow('packageJson: name');
+		});
+
+		it('校验 - 安装钩子与普通 npm 命令 - 仅拒绝安装钩子', () => {
+			const files = filesFor(item.package, { postinstall: 'test' });
+			expect(() => validateSkillPackage({ files }, item)).toThrow('installScript: postinstall');
+			const ordinary = filesFor(item.package, { test: 'test' });
+			expect(() => validateSkillPackage({ files: ordinary }, item)).not.toThrow();
+		});
+
+		it('校验 - 包内含技能脚本 - 必须与索引的脚本标记一致', () => {
+			const files = filesFor(item.package);
+			files.set('scripts/run.js', Buffer.from('export {}'));
+			expect(() => validateSkillPackage({ files }, item)).toThrow('hasScripts');
+			expect(() => validateSkillPackage({ files }, { ...item, hasScripts: true })).not.toThrow();
+		});
+	},
+);

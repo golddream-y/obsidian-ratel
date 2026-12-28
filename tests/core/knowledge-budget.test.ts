@@ -91,3 +91,39 @@ it('结算 - 实耗超出预计 - 记录实耗并暂停后续请求', () => {
 	expect(budget.preview(4000, 1200, exact)).toMatchObject({reason: 'overrun', used: '0.044005'});
 	expect(budget.reserve(4000, 1200)).toBeUndefined();
 });
+
+it('自主探索 - 预留独立输入上限和最后综合 - 按两次请求的金额与累计输入拦截', () => {
+	const budget = new KnowledgeBudget('explore');
+	const hold = {input:8192, output:1200};
+	expect(budget.reserve(8193, 1200)).toBeUndefined();
+	expect(budget.preview(8192, 3200).allowed).toBe(true);
+	expect(budget.reserve(8192, 3201)).toBeUndefined();
+	expect(budget.reserve(8192, 1200, {...prices, cap:'0.129919'}, hold)).toBeUndefined();
+	budget.reserve(8192, 1200, {...prices, cap:'0.129920'}, hold)!.settle();
+	for (let i=1; i<3; i++) budget.reserve(8192, 1200, prices, hold)!.settle();
+	expect(budget.reserve(1, 256, prices, hold)).toBeUndefined();
+	budget.reserve(8192, 1200, prices)!.settle();
+	expect(budget.preview(1, 256, prices)).toMatchObject({reason:'exhausted', requests:4, input:32768, unknown:4});
+});
+
+it('自主探索 - 未返回用量或返回很少 - 保留最后一次的输出和请求次数', () => {
+	const hold = {input:300, output:1200};
+	const missing = new KnowledgeBudget('explore');
+	for (let i=0; i<5; i++) missing.reserve(300, 1200, {}, hold)!.settle();
+	expect(missing.reserve(300, 1200, {}, hold)).toBeUndefined();
+	missing.reserve(300, 800, {}, hold)!.settle();
+	missing.reserve(300, 1200)!.settle();
+	expect(missing.preview(1, 256)).toMatchObject({output:8000, unknown:7, reason:'exhausted'});
+
+	const known = new KnowledgeBudget('explore');
+	for (let i=0; i<7; i++) known.reserve(300, 1200, {}, hold)!.settle({promptTokens:1, completionTokens:1});
+	expect(known.reserve(300, 1200, {}, hold)).toBeUndefined();
+	known.reserve(300, 1200)!.settle();
+	expect(known.preview(1, 256)).toMatchObject({output:1207, requests:8, reason:'exhausted'});
+});
+
+it('自主探索 - 仅部分实耗可用且超过预留 - 暂停派发并保留缺项预留', () => {
+	const budget = new KnowledgeBudget('explore');
+	budget.reserve(1000, 1200)!.settle({promptTokens:1100, completionTokens:0});
+	expect(budget.preview(1, 256)).toMatchObject({input:1100, output:1200, unknown:1, reason:'overrun'});
+});

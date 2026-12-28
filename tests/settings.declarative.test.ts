@@ -10,6 +10,7 @@ import { RatelVaultSettingTab, DEFAULT_SETTINGS } from '../src/settings';
 import { setLang, tNow } from '../src/i18n';
 import type RatelVaultPlugin from '../src/main';
 import type { RatelVaultSettings } from '../src/settings';
+import { createVectorTools } from '../src/core/vector-tools';
 
 // 关键路径:mock 最小 Plugin,只需 settings + saveSettings + rebuildLLM/rebuildEmbeddingAdapter/syncToolDefinitions
 function makeMockPlugin(settings: RatelVaultSettings): RatelVaultPlugin {
@@ -35,6 +36,28 @@ describe('RatelVaultSettingTab 嵌套 key 读取与声明式定义', () => {
 	it('getControlValue - 嵌套 toolPermissions key - 返回嵌套对象的值', () => {
 		plugin.settings.toolPermissions.search_vault = 'deny';
 		expect(tab.getControlValue('toolPermissions.search_vault')).toBe('deny');
+	});
+
+	it('工具权限 - 无已存配置 - 会话工具沿用执行时的默认询问', () => {
+		expect(tab.getControlValue('toolPermissions.vector_overview')).toBe('ask');
+		plugin.settings.toolPermissions.vector_overview = 'deny';
+		expect(tab.getControlValue('toolPermissions.vector_overview')).toBe('deny');
+	});
+
+	it('工具权限 - 七项向量工具 - 在原权限页逐项提供允许、询问和拒绝', () => {
+		const page = findPageWithControlKey(tab.getSettingDefinitions(), 'toolPermissions.search_vault');
+		const run = createVectorTools(vi.fn(), vi.fn());
+		expect(run.tools).toHaveLength(7);
+		for (const { definition: { name } } of run.tools) {
+			const key = `toolPermissions.${name}`;
+			const rows = page?.items?.filter(item => item.control?.key === key);
+			expect(rows, name).toHaveLength(1);
+			expect(rows![0]).toMatchObject({
+				name: expect.stringMatching(/\p{Script=Han}/u), desc: name,
+				control: { type: 'dropdown', key, options: { allow: '允许', ask: '询问', deny: '拒绝' } },
+			});
+		}
+		run.close();
 	});
 
 	it('getControlValue - 嵌套 promptOverrides key - 返回嵌套对象的值', () => {

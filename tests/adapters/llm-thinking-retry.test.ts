@@ -82,9 +82,12 @@ describe('未知端点 400 回退', () => {
 		vi.restoreAllMocks();
 	});
 
-	it.each([400,0])('独立单次核验 - 接口失败 %i - 拒绝再次发送或改用 requestUrl', async (code) => {
+	it.each([
+		{code:400,perRequest:true}, {code:0,perRequest:true},
+		{code:400,perRequest:false}, {code:0,perRequest:false},
+	])('单次核验 - 请求级 $perRequest 接口失败 $code - 不重发或降级', async ({code,perRequest}) => {
 		const adapter = new OpenAICompatLLM({
-			apiBase: 'https://llm-gateway.example/v1', apiKey: '', model: 'custom-model', singleAttempt: true,
+			apiBase: 'https://llm-gateway.example/v1', apiKey: '', model: 'custom-model', singleAttempt: !perRequest,
 		});
 		const request = vi.fn(async () => {
 			if (!code) throw new Error('断开');
@@ -92,7 +95,7 @@ describe('未知端点 400 回退', () => {
 		});
 		const fallback = vi.fn();
 		Object.assign(adapter,{requestStream:request, chatViaRequestUrl:fallback});
-		await expect(collect(adapter.chat({messages:[{role:'user',content:'hi'}]}))).rejects.toThrow();
+		await expect(collect(adapter.chat({messages:[{role:'user',content:'hi'}],singleAttempt:perRequest}))).rejects.toThrow();
 		expect(request).toHaveBeenCalledOnce();
 		expect(fallback).not.toHaveBeenCalled();
 	});

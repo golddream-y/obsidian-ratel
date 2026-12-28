@@ -5,6 +5,7 @@
  */
 import { expect,it,vi } from 'vitest';
 import { analyzeEvidence,analyzeProposals,requestSize,type Excerpt } from '../../src/core/knowledge-evidence';
+import { parseProposals } from '../../src/core/knowledge-proposals';
 import type { ChatRequest } from '../../src/ports/llm';
 
 const part=(text:string,path:string):Excerpt=>({text,path,line:0,offset:0});
@@ -151,4 +152,22 @@ it('接收响应 - 断流、截断、过滤与工具调用 - 即使已有完整 
 			yield {text:JSON.stringify(example),finishReason};
 		}},parts,signal,8000)).rejects.toThrow();
 	}
+});
+
+it('关系依据 - 给相同动作换编号后同时用作支持和反例 - 拒绝矛盾提议',()=>{
+	const source=['甲已核验。','乙已核验。'].map((text,i)=>({text,path:String(i),offset:0,line:0}));
+	const facts=[0,1,0].map((n,id)=>({id:String(id),source:n+1,quote:source[n]!.text,mode:'记录',action:'核验'}));
+	expect(()=>parseProposals({facts,unknowns:[],relations:[
+		{kind:'analogy',claim:'两者均已核验',difference:'',support:['0','1'],against:['2']},
+	]},source)).toThrow();
+});
+
+it('模型判断 - 附带下次应用建议 - 保留为单独字段且要求为文本',()=>{
+	const parts=['甲核验。','乙核验。'].map((text,i)=>({text,path:String(i),offset:0,line:0}));
+	const facts=parts.map((p,i)=>({id:String(i),source:i+1,quote:p.text,mode:'记录',action:'核验'}));
+	const build=(application:unknown)=>parseProposals({facts,unknowns:[],relations:[
+		{kind:'analogy',claim:'都核验',difference:'阶段不同',support:['0','1'],against:[],application},
+	]},parts);
+	expect(build('开会时先核验').relations[0]?.application).toBe('开会时先核验');
+	expect(()=>build(['不能直接执行'])).toThrow();
 });

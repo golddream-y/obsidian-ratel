@@ -5,12 +5,22 @@ on:
     paths:
       - 'site/**'
       - 'docs/skill-index.json'
+      - 'CHANGELOG.md'
+      - 'docs/user-guide*.md'
+      - 'docs/contributing/scene-skill.md'
+      - 'official-skills/**'
+      - 'LICENSE'
       - '.github/workflows/site.yml'
   push:
     branches: [main]
     paths:
       - 'site/**'
       - 'docs/skill-index.json'
+      - 'CHANGELOG.md'
+      - 'docs/user-guide*.md'
+      - 'docs/contributing/scene-skill.md'
+      - 'official-skills/**'
+      - 'LICENSE'
       - '.github/workflows/site.yml'
   workflow_dispatch:
 

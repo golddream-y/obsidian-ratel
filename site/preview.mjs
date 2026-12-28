@@ -14,6 +14,7 @@ const types = {
 	'.txt': 'text/plain',
 	'.svg': 'image/svg+xml',
 	'.webp': 'image/webp',
+	'.zip': 'application/zip',
 };
 const app = createServer(async (req, res) => {
 	try {
@@ -28,7 +29,7 @@ const app = createServer(async (req, res) => {
 		if (!path.startsWith(base) || !file.startsWith(resolve(root) + sep) || !type) throw Error();
 		const data = await readFile(file);
 		res.writeHead(200, {
-			'Content-Type': type + (type.startsWith('image/') ? '' : '; charset=utf-8'),
+			'Content-Type': type + (type.startsWith('text/') || type === 'application/json' ? '; charset=utf-8' : ''),
 			'Cache-Control': 'no-store',
 			'X-Content-Type-Options': 'nosniff',
 		});

@@ -40,4 +40,4 @@ KS 的认识澄清与确认沉淀、KC 的效力与阶段上下文、KP 的生�
 
 [知识发现与价值挖掘](capabilities/knowledge-mining.md)沿用[原功能清单](../requirements.md)的编号。用户可以从同一组材料发现知识联系，核对个人贡献、适用条件和业务结果，再决定哪些经验值得复用。[对应草稿](https://github.com/users/golddream-y/projects/1?pane=issue&itemId=357469102)单独实施，未纳入原故事批次。
 
-实时状态与关联以 [GitHub Project](https://github.com/users/golddream-y/projects/1) 为准。[KM-04 技术设计草案](../../superpowers/specs/2026-12-26-knowledge-mining-design.md)已进入[实施](../../superpowers/plans/2026-12-26-knowledge-mining.md)，尚无正式 Issue。
+实时状态与关联以 [GitHub Project](https://github.com/users/golddream-y/projects/1) 为准。[KM-04 技术设计草案](../../superpowers/archive/S-KM-04/2026-12-26-knowledge-mining-design.md)已进入[实施](../../superpowers/archive/S-KM-04/2026-12-26-knowledge-mining.md)，尚无正式 Issue。

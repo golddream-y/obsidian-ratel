@@ -1,5 +1,7 @@
 # 场景安装技能：二开手册
 
+普通 Skill 从[开发者中心](https://golddream-y.github.io/obsidian-ratel/developers/)开始。申请商店收录请按[发包与收录指南](https://github.com/golddream-y/obsidian-ratel/blob/main/docs/contributing/publish-skill.md)检查文件，库内的场景配置不能直接打进 npm 包。
+
 读者：给 Ratel 写「按一个 Obsidian 场景，一次装好并配好」技能的人。本文规定技能包怎么放、模型按什么协议执行、哪些宿主写盘是允许的。日记场景是对照实现，不是唯一场景。
 
 产品需求见 [prd/ecosystem.md](../architecture/host/ecosystem.md)。执行层边界见 [architecture/host/ecosystem.md](../architecture/host/ecosystem.md)。
@@ -116,9 +118,9 @@ Obsidian 按界面语言设置 `moment.locale`（简体中文对应 `zh-cn`）�
 
 | 文件 | 职责 |
 |---|---|
-| `src/skills/builtin/install-diary-plugins/SKILL.md` | 安装与宿主设置 |
-| `src/skills/builtin/diary-month-ledger/SKILL.md` | 晨间、收尾、月末 |
+| `official-skills/install-diary-plugins/SKILL.md` | 安装与宿主设置 |
+| `official-skills/diary-month-ledger/SKILL.md` | 晨间、收尾、月末 |
 | `src/adapters/diary-host.ts` | `apply_diary_host` 的写盘 |
 | `plugin-profiles/calendar-week-start.yaml` | 只改一个 `data.json` 叶子的档案示例，不是内置技能 |
 
-当前内置技能三份：`ratel-config`、`install-diary-plugins`、`diary-month-ledger`。
+Ratel 只内置 `ratel-config`。两个日记技能从[官网技能商店](https://golddream-y.github.io/obsidian-ratel/skills/)分别下载。

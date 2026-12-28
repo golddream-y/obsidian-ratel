@@ -22,6 +22,9 @@ jobs:
                   node-version: 24
                   cache: 'npm'
 
+            - name: Extract release notes
+              run: node scripts/release-changelog.mjs "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+
             - name: Build plugin
               run: |
                   # 安全路径:package-lock 在 macOS 生成时可能缺 Linux optional 依赖
@@ -83,7 +86,7 @@ jobs:
                   # 禁止手传本地 dist 覆盖 CI 产物 — 会破坏 attestation 与 digest 绑定。
                   gh release create "$tag" \
                     --title="$tag" \
-                    --notes-file CHANGELOG.md \
+                    --notes-file "$RUNNER_TEMP/release-notes.md" \
                     main.js \
                     manifest.json \
                     ${{ steps.styles.outputs.exists == 'true' && 'styles.css' || '' }}

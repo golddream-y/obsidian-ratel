@@ -153,3 +153,35 @@ await assert.rejects(search([]).execute({ query: '' }));
 await assert.rejects(reader.execute({}));
 await assert.rejects(reader.execute({ path: '无权读取.md' }), /拒绝读取/);
 console.log('1.7.0 工具定义、技能加载与正文注入、搜索及读取分支通过。正文字节数', Buffer.byteLength(injected));
+
+// 预览版没有发布标签，只在指定测试构建对应的工作副本中核对。此检查不启动索引或模型。
+if (process.argv.includes('--preview')) {
+	const { createJiti } = await import('jiti');
+	const jiti = createJiti(import.meta.url);
+	const { createVectorTools } = await jiti.import('../../src/core/vector-tools.ts');
+	const { SkillLoader } = await jiti.import('../../src/skills/skill-loader.ts');
+	const preview = (path) => readFileSync(new URL('api/1.7.1-km.5/' + path, import.meta.url), 'utf8');
+	const reference = JSON.parse(preview('tools.json'));
+	const neverOpen = () => assert.fail('核对工具定义时不应访问笔记或生成报告');
+	const run = createVectorTools(neverOpen, neverOpen);
+	try {
+		assert.deepEqual(
+			reference.tools.map(({ name, description, parameters, readOnly }) => ({ name, description, parameters, readOnly })),
+			run.tools.map(({ definition, readOnly }) => ({ ...definition, readOnly })),
+		);
+	} finally {
+		run.close();
+	}
+	const sample = preview('authoring.md').split('```markdown\n')[1].split('\n```')[0];
+	const loaded = await new SkillLoader([{
+		rootDir: '.ratel/skills',
+		source: 'vault',
+		listSkillFolders: async () => ['release-review'],
+		readSkillManifest: async () => sample,
+	}]).loadAll();
+	assert.deepEqual(loaded.warnings, []);
+	assert.equal(loaded.skills[0].manifest.name, 'release-review');
+	assert.equal(loaded.skills[0].manifest.activation, 'auto');
+	assert.ok(Buffer.byteLength(loaded.skills[0].instructions) <= 8192);
+	console.log('预览版向量工具参数与示例加载通过', reference.pluginVersion);
+}

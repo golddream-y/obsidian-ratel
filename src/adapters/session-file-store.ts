@@ -7,8 +7,24 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { Session, SessionIndexEntry } from '../ports/persistence';
+import { validateVaultPath, isIndexableMarkdownPath } from '../utils/path-safety';
+import type { AtlasLocations, Session, SessionIndexEntry } from '../ports/persistence';
 import { devLogger } from '../logging/dev-logger';
+
+// 来自本地或同步的会话文件同样视为外部输入，只恢复位置白名单，不恢复工具权限。
+function locations(saved?:AtlasLocations):AtlasLocations|undefined {
+	if (!saved || typeof saved.identity!=='string' || !/^sha256:[a-f0-9]{64}$/.test(saved.identity) ||
+		!Array.isArray(saved.refs) || !saved.refs.length || saved.refs.length>128) return;
+	const refs:AtlasLocations['refs']=[];
+	try {
+		for (const {path:note,version,line} of saved.refs) {
+			if (typeof note!=='string' || validateVaultPath(note)!==note || !isIndexableMarkdownPath(note) ||
+				typeof version!=='string' || !/^[a-f0-9]{64}$/.test(version) || !Number.isSafeInteger(line) || line<0) return;
+			refs.push({path:note,version,line});
+		}
+	} catch {return;}
+	return {identity:saved.identity,refs};
+}
 
 /** 默认最多保留的会话场数 */
 export const DEFAULT_MAX_SESSIONS = 30;
@@ -55,6 +71,7 @@ export class SessionFileStore {
 				// 修复:往返必须保留 shortTitle,否则 Header 已更新、编辑弹框 get 丢短标题/与芯片不一致
 				shortTitle: typeof parsed.shortTitle === 'string' ? parsed.shortTitle : undefined,
 				messages: Array.isArray(parsed.messages) ? parsed.messages : [],
+				atlasLocations:locations(parsed.atlasLocations),
 				compactMarkers: Array.isArray(parsed.compactMarkers) ? parsed.compactMarkers : undefined,
 				createdAt: typeof parsed.createdAt === 'number' ? parsed.createdAt : 0,
 				updatedAt: typeof parsed.updatedAt === 'number' ? parsed.updatedAt : 0,

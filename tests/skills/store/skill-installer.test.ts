@@ -226,7 +226,10 @@ describe('全新安装', () => {
 
 describe('更新、回滚与卸载', () => {
 	it('回滚 - 不同渠道和版本要求 - 还原独立的安装记录并保留本地修改痕迹', async () => {
-		const one = makeTarball({ files: [{ path: 'package/references/one.md', data: '原件' }] });
+		const one = makeTarball({
+			packageOverrides: { name: 'other' },
+			files: [{ path: 'package/references/one.md', data: '原件' }],
+		});
 		const installer = makeInstaller(makeRegistry(one.integrity, one.bytes));
 		const first = makeEntry(one.integrity, { channel: 'recommended', package: 'other' });
 		await installer.install(first, []);
@@ -469,8 +472,8 @@ describe('事务与信任回归', () => {
 	});
 
 	it('并发安装两个技能 - 同一安装器串行 - 两条清单记录都保留', async () => {
-		const one = makeTarball({ skillName: 'skill-one' });
-		const two = makeTarball({ skillName: 'skill-two' });
+		const one = makeTarball({ skillName: 'skill-one', packageOverrides: { name: '@acme/one' } });
+		const two = makeTarball({ skillName: 'skill-two', packageOverrides: { name: '@acme/two' } });
 		const entryOne = makeEntry(one.integrity, { name: 'skill-one', package: '@acme/one' });
 		const entryTwo = makeEntry(two.integrity, { name: 'skill-two', package: '@acme/two' });
 		const requestUrl: RequestUrlLike = async ({ url }) => {

@@ -28,8 +28,9 @@ import {
 } from 'vectra';
 import fs from 'fs';
 import { tNow } from '../i18n';
-import { assertSafeRecordPath, validateBlockSet } from '../core/index-persistence-types';
+import { assertSafeRecordPath, validateBlockSet, type FileCommit } from '../core/index-persistence-types';
 import type { AtomicWriteOutcome, AtomicWriteRecord } from './atomic-index-storage';
+import { ANALYSIS_SHARD_ITEM_LIMIT, borrowedShard, streamedShard, type AnalysisShard } from './vector-analysis-shard';
 import { createVectraTokenizer } from './vectra-tokenizer';
 
 // ==================== 公共契约 ====================
@@ -43,10 +44,8 @@ export interface BorrowedIndexBlock {
 
 // 性能:分析只打开一片，读取前给文件缓冲、UTF-16 字符串和解析后的向量预留空间。
 // 本地合成中文 512 维约 2000 块占 21 MiB，测得峰值增量约文件的三倍。
-// 24 MiB 是预检上限，不能保证任意形状的 JSON 解析占用；旧版 90 MiB 大片必须提前拒绝。
+// 24 MiB 仅是快速路径的整片读取上限，超过它时改用有界窗口。
 const ANALYSIS_SHARD_BYTE_LIMIT = 24 * 1024 * 1024;
-// 限制 listItems 浅拷贝与分组临时引用，按每项 64 字节预留 8 MiB。
-const ANALYSIS_SHARD_ITEM_LIMIT = 131_072;
 
 /**
  * 一个待写入的块 — 由推理阶段准备好,持久化阶段原样替换。
@@ -839,15 +838,30 @@ export class VectraStore implements VectorStore, FileReplaceStore {
 			.map((item) => this.toPreparedBlock(item));
 	}
 
-	/** 仅查看分片文件的物理属性。缺失、不可访问、超限或待恢复的分片不参与分析。 */
-	async canAnalyze(): Promise<boolean> {
-		if (this.needsReload || this.inWriteBatch) return false;
+	private async analysisStats(): Promise<fs.Stats | undefined> {
+		if (this.needsReload || this.inWriteBatch) return;
 		try {
 			const stats = await fs.promises.lstat(path.join(this.indexDir, INDEX_VECTRA_INDEX_FILENAME));
-			return stats.isFile() && stats.size > 0 && stats.size <= ANALYSIS_SHARD_BYTE_LIMIT;
+			return stats.isFile() && stats.size > 0 ? stats : undefined;
 		} catch {
-			return false;
+			return undefined;
 		}
+	}
+
+	/** 可访问的非空普通文件可参与分析，大分片不再因内存预算被误判为缺失。 */
+	async canAnalyze(): Promise<boolean> {
+		return !!await this.analysisStats();
+	}
+
+	/** 在读门内按文件大小选择有界扫描或整片借用，二者均先核验完整块序。 */
+	async openAnalysisBlocks(records: readonly FileCommit[], active: () => boolean): Promise<AnalysisShard> {
+		const stats = await this.analysisStats();
+		if (!stats) throw new Error('analysis-shard-invalid');
+		// 修复:过去超额分片在预检时被整片跳过，已完成的笔记在知识挖掘中显示为缺少索引。
+		if (stats.size > ANALYSIS_SHARD_BYTE_LIMIT) {
+			return streamedShard(path.join(this.indexDir, INDEX_VECTRA_INDEX_FILENAME), stats, records, active);
+		}
+		return borrowedShard(records, await this.borrowAnalysisBlocks(records.map(record => record.path)));
 	}
 
 	/**
@@ -859,7 +873,8 @@ export class VectraStore implements VectorStore, FileReplaceStore {
 		this.assertUsable('borrowAnalysisBlocks');
 		// 关键路径:LocalDocumentIndex 首次加载会补写 catalog 并长期缓存分片。
 		// 分析改用共享同一存储的临时 LocalIndex，只调用读取方法，不初始化或重写索引。
-		if (!await this.canAnalyze()) throw new Error('analysis-shard-limit');
+		const stats = await this.analysisStats();
+		if (!stats || stats.size > ANALYSIS_SHARD_BYTE_LIMIT) throw new Error('analysis-shard-limit');
 		const index = new LocalIndex(this.indexDir, INDEX_VECTRA_INDEX_FILENAME, this.storage);
 		if ((await index.getIndexStats()).items > ANALYSIS_SHARD_ITEM_LIMIT) throw new Error('analysis-shard-limit');
 		const groups = new Map<string, BorrowedIndexBlock[]>();

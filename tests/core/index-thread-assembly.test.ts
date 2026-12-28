@@ -168,8 +168,10 @@ describe('线程模式的代际提权（2026-11-05 事故回归）', () => {
 
 	const START = { root: '/tmp/index-root', generationId: 'gen-new', configFingerprint: 'c'.repeat(64), expectedDimension: DIMENSIONS };
 
-	function build(generations: ReturnType<typeof makeGenerations>, fingerprint: string) {
+	function build(generations: ReturnType<typeof makeGenerations>, fingerprint: string, paths = ['a.md', 'b.md', 'c.md']) {
 		const threadClient = makeThreadClient();
+		const activated = vi.fn();
+		const pending = vi.fn();
 		const pipeline = assembleIndexThreadPipeline({
 			indexRoot: '/tmp/index-root',
 			generationId: 'gen-new',
@@ -178,14 +180,16 @@ describe('线程模式的代际提权（2026-11-05 事故回归）', () => {
 			embedding: EMBEDDING,
 			// 关键路径:必须经协调器真正走一次写入,否则验不到「提交后才登记」。
 			vault: {
-				listMarkdownFiles: () => ['a.md', 'b.md', 'c.md'],
+				listMarkdownFiles: () => paths,
 				readFile: async (p: string) => `# ${p}`,
 			},
 			chunkOptions: { maxTokens: 400, overlapTokens: 50 },
 			createClient: () => threadClient,
 			generations: generations as never,
+			onGenerationPromoted: activated,
+			onActivationPending: pending,
 		});
-		return { threadClient, pipeline };
+		return { threadClient, pipeline, activated, pending };
 	}
 
 	it('尚无活动代际 - 首个写入成功后登记一次 - 后续写入不重复登记', async () => {
@@ -206,7 +210,7 @@ describe('线程模式的代际提权（2026-11-05 事故回归）', () => {
 		pipeline.coordinator.destroy();
 	});
 
-	it('登记失败 - 提交结果不受影响 - 下一次写入重试', async () => {
+	it('登记失败 - 提交结果不受影响 - 首次故障只补试一次', async () => {
 		const generations = makeGenerations(null);
 		generations.publishActiveGeneration.mockRejectedValueOnce(new Error('控制指针写入失败'));
 		const { pipeline } = build(generations, 'e'.repeat(64));
@@ -214,6 +218,31 @@ describe('线程模式的代际提权（2026-11-05 事故回归）', () => {
 		expect(counters.failures).toBe(0);
 		expect(generations.publishActiveGeneration).toHaveBeenCalledTimes(2);
 		pipeline.coordinator.destroy();
+	});
+
+	it('单笔提交 - 首次控制文件登记短暂失败 - 不等用户编辑即可恢复',async()=>{
+		const generations=makeGenerations(null);
+		generations.publishActiveGeneration.mockRejectedValueOnce(new Error('短暂失败'));
+		const {pipeline,activated,pending}=build(generations,'f'.repeat(64),['one.md']);
+		try {
+			await pipeline.coordinator.start();
+			expect(pending).toHaveBeenCalledOnce();
+			await pending.mock.calls[0]![0];
+			expect(generations.publishActiveGeneration).toHaveBeenCalledTimes(2);
+			expect(activated).toHaveBeenCalledExactlyOnceWith('gen-new');
+		} finally {pipeline.coordinator.destroy();}
+	});
+
+	it('单笔提交 - 持续登记失败 - 不假称可用也不循环重试',async()=>{
+		const generations=makeGenerations(null);
+		generations.publishActiveGeneration.mockRejectedValue(new Error('持续失败'));
+		const {pipeline,activated,pending}=build(generations,'a'.repeat(64),['one.md']);
+		try {
+			await pipeline.coordinator.start();
+			await pending.mock.calls[0]![0];
+			expect(generations.publishActiveGeneration).toHaveBeenCalledTimes(2);
+			expect(activated).not.toHaveBeenCalled();
+		} finally {pipeline.coordinator.destroy();}
 	});
 
 	void START;

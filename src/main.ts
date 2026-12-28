@@ -120,8 +120,7 @@ import {
 	extractToolPath,
 } from './core/tool-permissions';
 import { showToolConfirmModal } from './ui/components/confirm-modal';
-import { openReleaseNotesTab, ReleaseNotesView, VIEW_TYPE_RELEASE_NOTES } from './ui/release/release-notes-view';
-import { shouldShowReleaseNotes } from './ui/release/should-show-release-notes';
+import { DiscoveryReportView, VIEW_TYPE_DISCOVERY_REPORT } from './ui/knowledge/discovery-report-view';
 import { showReindexConfirm, showDropIndexConfirm } from './ui/confirm-modal';
 import { runIndexThreadExperiment } from './experiment/index-thread-probe';
 import { validateVaultPath, setConfigDir } from './utils/path-safety';
@@ -179,9 +178,9 @@ import { Indexer } from './subagents/indexer';
 import { ChatView, VIEW_TYPE_CHAT } from './ui/chat/ChatView';
 import { MemoryModal, shouldCreateMemoryModal } from './ui/memory-panel/MemoryModal';
 import { adaptStoreResponse } from './adapters/skill-request';
-import type { KnowledgeCitation } from './core/knowledge-launch';
-import { KnowledgeLaunch, type KnowledgeReady } from './ui/knowledge/launch';
-import { KnowledgeModal } from './ui/knowledge/KnowledgeModal';
+import { KnowledgeLaunch } from './ui/knowledge/launch';
+import { ReportLinks } from './ui/knowledge/report-links';
+import { chatVectorTools } from './ui/knowledge/vector-host';
 import { McpManageModal, shouldCreateMcpManageModal } from './ui/mcp/McpManageModal';
 import { SkillManageModal, shouldCreateSkillManageModal } from './ui/skills/SkillManageModal';
 import { requestMcpSpawnConfirmation } from './ui/mcp/mcp-spawn-confirm-modal';
@@ -356,6 +355,8 @@ export default class RatelVaultPlugin extends Plugin {
 	 * 清库守卫(`isActiveGeneration`)与状态展示据此继续把它当作正在使用的索引。
 	 */
 	private activeGenerationId: string | null = null;
+	/** 仅供读方等待首次发布或配置切换，不在索引提交链内等待。 */
+	pendingIndexActivation?: Promise<void>;
 	/** 本实例解析出的代际 ID(可能是 building/verifying,等待首个提交或本轮核对完成)。 */
 	private resolvedGenerationId: string | null = null;
 	/** 当前配置指纹 — 协调器核对与可见性门共用同一份。 */
@@ -405,7 +406,7 @@ export default class RatelVaultPlugin extends Plugin {
 	builtinRetirement: BuiltinRetirementResult = { removed: [], retained: [] };
 	private skillActivator!: SkillActivator;
 	/** ADR-012:当前 ask 的 ContextManager,供 activate/deactivate 工具写 transcript */
-	private currentAskCtx: ContextManager | null = null;
+	private readonly askContexts = new Map<string,ContextManager>();
 	modelManager!: ModelManager;
 	modelContextRegistry!: ModelContextRegistry;
 	/** S-MODEL-CATALOG: models.dev 名单缓存。打开对话模型页时才拉取 */
@@ -419,7 +420,7 @@ export default class RatelVaultPlugin extends Plugin {
 	indexManifest!: IndexManifest;
 	// 关键路径:W4 — Indexer subagent 实例,供 Librarian 等子代理调用。
 	indexer!: Indexer;
-	toolSessionGrants = new ToolPermissionSessionGrants();
+	toolSessionGrants = new Map<string,ToolPermissionSessionGrants>();
 	private ecosystemRegistry!: EcosystemRegistry;
 	/** 图片附件外置存储(S-VISION v1.3)— onload 装配,目录 <pluginDir>/attachments;会话删除时整目录清走 */
 	attachments!: AttachmentStore;
@@ -435,8 +436,8 @@ export default class RatelVaultPlugin extends Plugin {
 	private feedbackController?: FeedbackController;
 	/** 记忆管理 Modal 单例 — 已打开则忽略再次 open */
 	private memoryModal: MemoryModal | null = null;
-	private knowledgeModal: KnowledgeModal | null = null;
 	knowledgeLaunch!: KnowledgeLaunch;
+	reportLinks!: ReportLinks;
 	/** 目标管理 Modal 单例 — 已打开则忽略再次 open */
 	private goalManageModal: GoalManageModal | null = null;
 	/** MCP 管理 Modal 单例 — 已打开则忽略再次 open */
@@ -563,7 +564,8 @@ export default class RatelVaultPlugin extends Plugin {
 		// vault 源走 VaultPort,rootDir 必须是 vault 相对路径(如 `.ratel/skills`),
 		// 禁止 path.join(vaultBase, ...) 绝对路径 — Obsidian adapter.list 会再拼一次 vault 根,导致 ENOENT 双路径。
 		const builtinSkillsDir = path.join(pluginDir, 'skills');
-		const globalSkillsDir = path.join(os.homedir(), '.ratel', 'skills');
+		const skillHome = typeof __RATEL_SKILL_HOME__ === 'undefined' ? '.ratel' : __RATEL_SKILL_HOME__;
+		const globalSkillsDir = path.join(os.homedir(), skillHome, 'skills');
 		const vaultSkillsDir = '.ratel/skills';
 		const builtinPort = new SkillFsAdapter('builtin', builtinSkillsDir);
 		const globalPort = new SkillFsAdapter('global', globalSkillsDir);
@@ -571,12 +573,18 @@ export default class RatelVaultPlugin extends Plugin {
 		this.skillLoader = new SkillLoader([builtinPort, globalPort, vaultPort]);
 		this.skillRegistry = new SkillRegistry();
 		this.skillActivator = new SkillActivator(this.skillRegistry);
-		// 关键路径(S-SKILL-STORE):索引只经 requestUrl 出站,缓存落 pluginDir;安装只写 ~/.ratel/skills。
+		// 关键路径(S-SKILL-STORE):索引只经 requestUrl 出站,缓存落 pluginDir;安装只写当前构建的全局技能目录。
 		const storeRequestUrl: RequestUrlLike = async (options) => {
 			const response = await requestUrl({ url: options.url, method: options.method, throw: false });
 			return adaptStoreResponse(response);
 		};
 		this.knowledgeLaunch = new KnowledgeLaunch(this, this.vaultBase, APP_VERSION);
+		this.reportLinks = new ReportLinks(this.app);
+		const changed = (path: string, old?: string) => this.reportLinks.changed(path, old);
+		this.register(this.vault.onFileModify(changed));
+		this.register(this.vault.onFileDelete(changed));
+		this.register(this.vault.onFileRename(changed));
+		this.register(this.vault.onFileCreate(changed));
 		this.skillIndex = new SkillIndexClient({
 			requestUrl: storeRequestUrl,
 			cachePath: path.join(pluginDir, 'skill-index-cache.json'),
@@ -715,14 +723,13 @@ export default class RatelVaultPlugin extends Plugin {
 		this.tools.register(createRememberTool(this.memoryStore, toolDefMap.get('remember')!));
 		this.tools.register(createForgetMemoryTool(this.memoryStore, toolDefMap.get('forget_memory')!));
 		// 关键路径:P-SKILL / ADR-012 — skill 工具写入当前 ask 的 ContextManager(transcript)。
-		const skillSessionHooks = {
-			hasInSession: (name: string) => this.currentAskCtx?.hasSkillInstructions(name) ?? false,
-			appendToSession: (name: string, instructions: string) => {
-				this.currentAskCtx?.appendSkillInstructions(name, instructions);
-			},
-			supersedeInSession: (name: string) => {
-				this.currentAskCtx?.appendSkillSupersede(name);
-			},
+		const skillSessionHooks = (id: string) => {
+			const ctx = this.askContexts.get(id);
+			return ctx && {
+				hasInSession: (name: string) => ctx.hasSkillInstructions(name),
+				appendToSession: (name: string, instructions: string) => ctx.appendSkillInstructions(name, instructions),
+				supersedeInSession: (name: string) => ctx.appendSkillSupersede(name),
+			};
 		};
 		this.tools.register(
 			createActivateSkillTool(
@@ -766,7 +773,7 @@ export default class RatelVaultPlugin extends Plugin {
 			},
 		});
 		this.tools.register(
-			createReadSkillReferenceTool(this.skillRegistry, toolDefMap.get('read_skill_reference')!),
+			createReadSkillReferenceTool(this.skillRegistry, toolDefMap.get('read_skill_reference')!, () => this.vault.getRootDir()),
 		);
 		this.tools.register(
 			createRunSkillScriptTool(this.skillRegistry, toolDefMap.get('run_skill_script')!, {
@@ -1085,7 +1092,7 @@ export default class RatelVaultPlugin extends Plugin {
 
 		// ==================== 视图与命令 ====================
 		this.registerView(VIEW_TYPE_CHAT, (leaf) => new ChatView(leaf, this));
-		this.registerView(VIEW_TYPE_RELEASE_NOTES, (leaf) => new ReleaseNotesView(leaf, this));
+		this.registerView(VIEW_TYPE_DISCOVERY_REPORT, (leaf) => new DiscoveryReportView(leaf));
 
 		// 修复:旧版独立记忆 leaf 残留 — 合并到 Modal 后拆除
 		for (const leaf of this.app.workspace.getLeavesOfType('ratel-memory-panel')) {
@@ -1124,26 +1131,12 @@ export default class RatelVaultPlugin extends Plugin {
 			}),
 		);
 
-	this.addCommand({
-		id: 'discover-knowledge',
-		name: tNow('knowledge.title'),
-		callback: () => { void this.openKnowledge(); },
-	});
-
 	// 命令:Ask vault — 唤起聊天侧栏。
 	this.addCommand({
 		id: 'ask-vault',
 		name: tNow('cmd.askVault'),
 		callback: () => {
 			void this.activateChatView();
-		},
-	});
-
-	this.addCommand({
-		id: 'show-release-notes',
-		name: tNow('cmd.showReleaseNotes'),
-		callback: () => {
-			void openReleaseNotesTab(this, false);
 		},
 	});
 
@@ -1364,9 +1357,6 @@ export default class RatelVaultPlugin extends Plugin {
 	 * - ONNX 推理移入 EmbeddingWorkerProxy(Web Worker),主线程零 CPU 阻塞;proxy 注入 InlineWorker。
 	 */
 	async onLayoutReady(): Promise<void> {
-		if (shouldShowReleaseNotes(this.settings.lastSeenRelease, this.manifest.version)) {
-			void openReleaseNotesTab(this, true);
-		}
 		// 关键路径:进度回调 handle 在「模型下载 → 索引启动」之间共用 —— 下载阶段的 progress
 		// toast 必须由索引收口统一 hide/clear,否则成功路径会留下一个永不消失的进度条。
 		const indexProgressRef: {
@@ -1703,8 +1693,8 @@ export default class RatelVaultPlugin extends Plugin {
 		// 全部用可选链,避免卸载时二次 TypeError 掩盖根因。
 		this.feedbackController?.destroy();
 		// 关键路径:热重载/禁用时若记忆 Modal 仍开,close 走 onClose→unmount,onClosed 清单例引用。
+		this.reportLinks?.close();
 		this.knowledgeLaunch?.close();
-		this.knowledgeModal?.close();
 		this.memoryModal?.close();
 		this.mcpManageModal?.close();
 		this.skillManageModal?.close();
@@ -1806,6 +1796,7 @@ export default class RatelVaultPlugin extends Plugin {
 		delete legacy.rerankerProvider;
 		// S-SKILL-UX:enableSkills 总开关已废弃,主动清掉 data.json 残值。
 		delete legacy.enableSkills;
+		delete legacy.lastSeenRelease;
 		normalizeContextLengthSettings(this.settings, loaded);
 		// 关键路径:分块大小改按 token 计后,旧值可能超出可用上限,钳制并反推档位。
 		normalizeChunkSizeSettings(this.settings, loaded);
@@ -1825,7 +1816,10 @@ export default class RatelVaultPlugin extends Plugin {
 		// 契约:落盘前再规范化，避免 UI 把整行 shell 写回 data.json
 		this.settings.mcpServers = (this.settings.mcpServers ?? []).map(normalizeMcpServerConfig);
 		const existing = ((await this.loadData()) ?? {}) as Record<string, unknown>;
-		await this.saveData(mergePluginData(existing, { ...this.settings }));
+		const merged = mergePluginData(existing, { ...this.settings });
+		// 合并会带回磁盘上的旧版已读标记，随正常保存清除，避免启动时额外写盘。
+		delete merged.lastSeenRelease;
+		await this.saveData(merged);
 		// 关键路径:settings 变更后热替换工具 definition,让 LLM 立即看到新 description。
 		this.syncToolDefinitions();
 		publishSettingsSnapshot(this.settings);
@@ -1941,7 +1935,6 @@ export default class RatelVaultPlugin extends Plugin {
 			goalRound?: boolean;
 			modelMessage?: string;
 			preloadedContext?: ContextManager;
-			onKnowledgeReady?: KnowledgeReady;
 			resolveReferences?: () => Promise<string | undefined>;
 			onRetryWait?: (state: LlmRetryWait | null) => void;
 		},
@@ -2082,6 +2075,8 @@ export default class RatelVaultPlugin extends Plugin {
 			currentSessionId: sessionId,
 		});
 
+		const grants = this.toolSessionGrants.get(sessionId) ?? new ToolPermissionSessionGrants();
+		this.toolSessionGrants.set(sessionId, grants);
 		const toolPermissionCheck = (tc: ToolCall) =>
 			resolveToolPermission(
 				tc,
@@ -2089,13 +2084,14 @@ export default class RatelVaultPlugin extends Plugin {
 					toolPermissionLevel: this.settings.toolPermissionLevel,
 					toolPermissions: this.settings.toolPermissions,
 				},
-				this.toolSessionGrants,
+				grants,
 				(call) => showToolConfirmModal(this.app, call),
 				goalGrantCheck,
 			);
 
 		// 关键路径:绑定当前 ctx 供 activate_skill / deactivate_skill 写 transcript。
-		this.currentAskCtx = ctx;
+		this.askContexts.set(sessionId,ctx);
+		const scoped = chatVectorTools(this, this.vaultBase, sessionId, signal);
 		try {
 			let skipAdd = false;
 			for (let attempt = 0; attempt < 2; attempt++) {
@@ -2121,7 +2117,7 @@ export default class RatelVaultPlugin extends Plugin {
 					this.skillActivator,
 					skipAdd,
 					this.attachments, // S-VISION v1.3:出站前把附件引用解析回 base64(仅内存瞬态)
-					opts?.onKnowledgeReady ? this.knowledgeLaunch.handoff(opts.onKnowledgeReady) : undefined,
+					scoped,
 				)) {
 					if (
 						ev.type === 'error' &&
@@ -2185,10 +2181,11 @@ export default class RatelVaultPlugin extends Plugin {
 				skipAdd = true;
 			}
 		} finally {
+			scoped.close();
 			const failed = collectedEvents.some((e) => e.type === 'error');
 			if (failed) this.breadcrumbs?.mark('ask.error', sessionId);
 			this.breadcrumbs?.mark('ask.end', sessionId);
-			this.currentAskCtx = null;
+			if (this.askContexts.get(sessionId) === ctx) this.askContexts.delete(sessionId);
 			ctx.setNoteAgentsReader(undefined);
 			// 关键路径:消费方提前结束 for-await 或 agentLoop 抛错也要记账(C1)
 			await this.finalizeAskRound(sessionId, signal, opts, collectedEvents);
@@ -2216,32 +2213,20 @@ export default class RatelVaultPlugin extends Plugin {
 		);
 	}
 
-	/** 显式打开梳理入口，只在当前活动的本地向量空间上执行分析。 */
-	async openKnowledge(insert?: (block: Omit<KnowledgeCitation,'sessionId'>) => void, identity?:string): Promise<boolean> {
-		if (this.knowledgeModal) return false;
-		const entry=await this.knowledgeLaunch.resolve();
-		if (!entry.ok || (identity && identity!==entry.identity)) {
-			this.knowledgeLaunch.unavailable(entry.ok ? 'modified' : entry.reason);
-			return false;
-		}
-		if (this.knowledgeModal) return false;
-		const modal = new KnowledgeModal(this, this.vaultBase, entry, () => {
-			const identity = this.indexConfigIdentity;
-			if (!identity || this.indexUnavailable || !this.settings.autoIndex || !this.settings.indexThreadMode
-				|| this.settings.embedProvider !== 'local' || this.settings.embedLocalModel !== 'Xenova/bge-small-zh-v1.5'
-				|| this.embedding.dimensions !== 512 || !this.activeGenerationId
-				|| this.activeGenerationId !== this.resolvedGenerationId || !this.indexThreadClient
-				|| this.configIdentityOf(this.currentIndexConfig()) !== identity) return undefined;
-			return {
-				identity: this.activeGenerationId + '/' + this.indexConfigFingerprint + '/mean-1',
-				client: this.indexThreadClient,
-				ready: (this.indexThreadCoordinator?.counters().committed ?? 0) > 0,
-				verified: (path: string) => this.indexThreadCoordinator?.isSourceVerified(path) === true,
-			};
-		}, () => { if (this.knowledgeModal === modal) this.knowledgeModal = null; }, insert);
-		this.knowledgeModal = modal;
-		modal.open();
-		return true;
+	/** 只暴露可复用的本地索引快照。技能授权、会话和调用额度由单独的任务持有。 */
+	knowledgeRuntime() {
+		const identity = this.indexConfigIdentity;
+		if (!identity || this.indexUnavailable || !this.settings.autoIndex || !this.settings.indexThreadMode
+			|| this.settings.embedProvider !== 'local' || this.settings.embedLocalModel !== 'Xenova/bge-small-zh-v1.5'
+			|| this.embedding.dimensions !== 512 || !this.activeGenerationId
+			|| this.activeGenerationId !== this.resolvedGenerationId || !this.indexThreadClient
+			|| this.configIdentityOf(this.currentIndexConfig()) !== identity) return undefined;
+		return {
+			identity: this.activeGenerationId + '/' + this.indexConfigFingerprint + '/mean-1',
+			client: this.indexThreadClient,
+			ready: (this.indexThreadCoordinator?.counters().committed ?? 0) > 0,
+			verified: (path: string) => this.indexThreadCoordinator?.isSourceVerified(path) === true,
+		};
 	}
 
 	// ==================== 索引运行时装配(代际 / owner / 日志 / 协调器 / 看护)====================
@@ -2344,6 +2329,16 @@ export default class RatelVaultPlugin extends Plugin {
 			});
 			const generations = new IndexGenerations({ indexRoot: this.indexRoot, owner: lease });
 			const assembled = await assembleIndexThreadRuntime({
+				// 首次登记异步完成，不能让卸载或重装前的迟到回调改写当前索引身份。
+				onActivationPending: (pending) => {
+					if (this.indexGenerations === generations && this.indexOwnerLease === lease) this.pendingIndexActivation = pending;
+				},
+				onGenerationPromoted: (id) => {
+					if (!lease || this.indexOwnerLease !== lease || this.indexGenerations !== generations ||
+						this.resolvedGenerationId !== id || this.activeGenerationId !== null) return;
+					lease.assertWritable();
+					this.activeGenerationId = id;
+				},
 				indexRoot: this.indexRoot,
 				generations,
 				config,
@@ -2519,6 +2514,7 @@ export default class RatelVaultPlugin extends Plugin {
 			this.indexController = new IndexController(this.vault, this.indexBackend, this.vaultBase, {
 				coordinator: this.indexThreadCoordinator,
 			});
+			this.bindGenerationActivation(true);
 			this.indexer = new Indexer({ vault: this.vault, indexController: this.indexController });
 			return;
 		}
@@ -2563,17 +2559,7 @@ export default class RatelVaultPlugin extends Plugin {
 			coordinator: this.indexCoordinator,
 			readOnlyView: this.readOnlySearchView,
 		});
-		// 关键路径(T7 修复):只要本实例解析出的代际**还不是**控制指针上的活动代际,就必须安装
-		// 发布订阅 —— 它可能处于 building(隔离新建)或 verifying(切回旧配置的重新核对),
-		// 两者都要等本轮核对完成后走 `configured-switch` 才切指针。
-		// 不能用「内存里的 activeGenerationId 为 null」判定:配置变化时内存指针仍指向旧活动代际,
-		// 若据此不安装订阅,T6 §8.5 的原子切换在生产启动路径就永远不可达。
-		// 未 ready 前旧活动索引保持可用,绝不提前切换。重复装配先去订阅,否则会叠加。
-		this.generationActivationUnsub?.();
-		this.generationActivationUnsub = undefined;
-		if (this.resolvedGenerationId !== null && this.activeGenerationId !== this.resolvedGenerationId) {
-			this.watchGenerationActivation(this.resolvedGenerationId);
-		}
+		this.bindGenerationActivation();
 
 		// 关键路径:W4 — Indexer subagent,供其他子代理通过统一接口触发索引。
 		this.indexer = new Indexer({ vault: this.vault, indexController: this.indexController });
@@ -2877,6 +2863,23 @@ export default class RatelVaultPlugin extends Plugin {
 		return this.generationActivationPublisher;
 	}
 
+	/** 两种索引后端在装配控制器后都需要订阅配置切换。 */
+	private bindGenerationActivation(thread = false): void {
+		// 关键路径(T7 修复):只要本实例解析出的代际**还不是**控制指针上的活动代际,就必须安装
+		// 发布订阅 —— 它可能处于 building(隔离新建)或 verifying(切回旧配置的重新核对),
+		// 两者都要等本轮核对完成后走 `configured-switch` 才切指针。
+		// 不能用「内存里的 activeGenerationId 为 null」判定:配置变化时内存指针仍指向旧活动代际,
+		// 若据此不安装订阅,T6 §8.5 的原子切换在生产启动路径就永远不可达。
+		// 未 ready 前旧活动索引保持可用,绝不提前切换。重复装配先去订阅,否则会叠加。
+		this.generationActivationUnsub?.();
+		this.generationActivationUnsub = undefined;
+		// 新建库由线程首提交登记。不要让 Ready 回调同时发布一次。
+		if (thread && this.activeGenerationId === null) return;
+		if (this.resolvedGenerationId !== null && this.activeGenerationId !== this.resolvedGenerationId) {
+			this.watchGenerationActivation(this.resolvedGenerationId);
+		}
+	}
+
 	/**
 	 * 等待本轮核对完成后登记活动代际(`configured-switch`)。
 	 *
@@ -2891,7 +2894,7 @@ export default class RatelVaultPlugin extends Plugin {
 		const publisher = this.generationPublisher();
 		this.generationActivationUnsub = manager.status$.subscribe((status) => {
 			if (status.state !== 'Ready') return;
-			void publisher.publish(generationId);
+			this.pendingIndexActivation = publisher.publish(generationId);
 		});
 		// 关键路径:退订在 `onunload` 统一执行(与其它索引资源同一处收口),不依赖宿主 register。
 	}

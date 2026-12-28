@@ -1,35 +1,32 @@
 /** 仅将明确列出的页面和资源写入独立的 Pages 发布目录。 */
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layout, repo } from './views/layout.mjs';
 import { book } from './views/books.mjs';
 import { storePages } from './store/render.mjs';
+import { writeSkillDownloads } from './store/downloads.mjs';
 
 const here = fileURLToPath(new URL('.', import.meta.url));
 const out = resolve(here, 'dist');
 const source = (path) => readFileSync(resolve(here, path), 'utf8');
 const base = '/obsidian-ratel/';
-const version = '1.7.0';
-const commit = execFileSync('git', ['rev-parse', 'refs/tags/' + version + '^{commit}'], {
-	cwd: here,
-	encoding: 'utf8',
-}).trim();
-if (commit !== '7674dfa6227af12523151b77c2004659aa05e649') throw new Error('发布标签指向的提交已变更');
-const released = (path) => execFileSync('git', ['show', commit + ':' + path], { cwd: here, encoding: 'utf8' });
-const plugin = JSON.parse(released('manifest.json'));
 const catalog = JSON.parse(source('reference/api/manifest.json'));
 const versions = catalog.versions.map((item) => item.pluginVersion);
 const api = catalog.latestStable;
+// 版本只用于定位受核对的静态资料，显示和复制使用固定入口。
+const previews = catalog.previews ?? [];
+const preview = previews[0]?.pluginVersion;
 if (
-	plugin.id !== 'ratel-vault' ||
-	plugin.version !== version ||
+	catalog.pluginId !== 'ratel-vault' ||
 	!versions.includes(api) ||
-	versions.some((v) => !/^\d+\.\d+\.\d+$/.test(v))
+	versions.some((v) => !/^\d+\.\d+\.\d+$/.test(v)) ||
+	previews.length > 1 ||
+	previews.some(({ pluginVersion: v, manifest }) =>
+		!/^\d+\.\d+\.\d+-km\.\d+$/.test(v) || manifest !== v + '/manifest.json')
 )
 	throw new Error('发布信息不匹配');
-const cfg = { base, version, versions, api, minAppVersion: plugin.minAppVersion };
+const cfg = { base, api, preview };
 const paths = new Set();
 function emit(path, contents) {
 	const file = resolve(out, path);
@@ -64,7 +61,7 @@ page({
 	active: 'home',
 	title: 'Ratel · 面向 AI 时代的知识沉淀、消费与生产',
 	description: '让 AI 用好你在 Obsidian 中积累的知识，帮你做出更有依据的判断，找到解决问题的新思路。',
-	html: source('views/home.html').replace(/{{(base|api|version)}}/g, (_, key) => cfg[key]),
+	html: source('views/home.html').replaceAll('{{base}}', base),
 	scripts: ['home'],
 });
 const guides = [
@@ -82,9 +79,8 @@ for (const [slug, title, description, lang] of guides) {
 				title,
 				description,
 				lang,
-				source: released(sourcePath),
+				source: source('../' + sourcePath),
 				sourcePath,
-				version,
 			},
 			cfg,
 		),
@@ -96,10 +92,9 @@ page(
 			path: 'changelog/index.html',
 			active: 'releases',
 			title: '更新日志',
-			description: '按版本查看 Ratel 已发布的功能、改进和修复。',
-			source: released('CHANGELOG.md'),
+			description: '按版本查看 Ratel 的发布日期、功能、改进和修复，了解尚未发布的变化。',
+			source: source('../CHANGELOG.md'),
 			sourcePath: 'CHANGELOG.md',
-			version,
 		},
 		cfg,
 	),
@@ -107,41 +102,61 @@ page(
 
 const index = source('../docs/skill-index.json');
 emit('skill-index.json', index);
-for (const entry of storePages({ index: JSON.parse(index), base, version, api })) {
-	page({ ...entry, active: 'skills', scripts: ['store'], styles: ['store'] });
+for (const entry of storePages({ index: JSON.parse(index), base })) {
+	const html = layout({ ...entry, active: 'skills', scripts: ['store'], styles: ['store'] }, cfg);
+	emit(entry.path, html);
+	// 兼容已分享的日记详情地址，只在对应的官方技能仍可使用时生成。
+	if (/^skills\/(install-diary-plugins|diary-month-ledger)\/index\.html$/.test(entry.path)) {
+		emit(entry.path.replace('skills/', 'skills/builtin/'), html);
+	}
 }
+writeSkillDownloads(out, JSON.parse(index).skills);
 for (const path of ['llms.txt', 'api/manifest.json']) copy('reference/' + path, path);
-for (const ver of versions) {
+for (const ver of preview ? [...versions, preview] : versions) {
 	const dir = 'api/' + ver + '/';
-	const data = JSON.parse(source('reference/' + dir + 'tools.json'));
-	const tools = data.tools.map((t) => {
-		if (!/^[a-z][a-z0-9_]*$/.test(t.name)) throw new Error('工具名非法');
-		return 'tools/' + t.name + '.json';
-	});
-	for (const path of [
-		'manifest.json',
-		'tools.json',
-		'authoring.md',
-		'verification.json',
-		'examples/search-and-read.json',
-		...tools,
-	])
-		copy('reference/' + dir + path, dir + path);
+	const files = ['manifest.json', 'tools.json', 'authoring.md'];
+	if (ver !== preview) {
+		const data = JSON.parse(source('reference/' + dir + 'tools.json'));
+		files.push('verification.json', 'examples/search-and-read.json');
+		for (const { name } of data.tools) {
+			if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error('工具名非法');
+			files.push('tools/' + name + '.json');
+		}
+	}
+	for (const path of files) copy('reference/' + dir + path, dir + path);
+	const legacy = 'developers/' + ver + '/index.html';
+	if (ver === preview) {
+		// 旧向量指南地址直达主文档，详细的机器参考继续独立提供。
+		for (const file of ['authoring.md', 'tools.json']) copy('reference/' + dir + file, 'api/vector/' + file);
+		const url = base + 'developers/#向量分析';
+		const alias = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="refresh" content="0;url=${url}"><title>向量分析 · Ratel</title>
+<a href="${url}">查看开发者中心的向量分析章节</a></html>`;
+		emit('developers/vector/index.html', alias);
+		emit(legacy, alias);
+		continue;
+	}
+	const current = ver === api;
+	const path = current ? 'developers/index.html' : legacy;
 	const sourcePath = dir + 'authoring.md';
-	page(
-		book(
-			{
-				path: 'developers/' + ver + '/index.html',
-				active: 'developers',
-				title: 'Skill 开发指南 · ' + ver,
-				description: 'Ratel ' + ver + ' 开发规范、只读工具参数、Skill 模板、测试和投稿指南。',
-				source: source('reference/' + sourcePath),
-				sourcePath,
-				version: ver,
-			},
-			cfg,
-		),
-	);
+	let guide = source('reference/' + sourcePath);
+	if (current) {
+		// 网页和复制给 AI 的指南使用同一份正文。保留各版本原有的工具清单与校验范围。
+		if (preview) guide = guide.replace('## 验证结果', source('reference/vector-section.md') + '\n## 验证结果');
+		emit('api/authoring.md', guide);
+		copy('reference/' + dir + 'tools.json', 'api/tools.json');
+	}
+	const html = layout(book({
+		path,
+		active: 'developers',
+		title: 'Skill 开发指南',
+		description: '为 Ratel 编写 Skill，选择合适的工具、核对原文并验证结果。',
+		source: guide,
+		sourcePath,
+		version: ver,
+	}, cfg), cfg);
+	emit(path, html);
+	if (current) emit(legacy, html);
 }
 function notice(path, title, description, links) {
 	page({
@@ -157,11 +172,11 @@ notice(
 	'这一版原型记录了早期的聊天界面设计。当前功能和使用方式请查阅使用指南。',
 	[
 		[base + 'user-guide.html', '使用指南'],
-		[repo + '/blob/' + version + '/docs/prototype/chat-ui-mockup.html', '原型源文件'],
+		[repo + '/blob/main/docs/prototype/chat-ui-mockup.html', '原型源文件'],
 	],
 );
 notice('404.html', '找不到此页面', '请核对访问地址或从首页重新选择栏目。', [
 	[base, '返回首页'],
-	[base + 'developers/' + api + '/', '开发者中心'],
+	[base + 'developers/', '开发者中心'],
 ]);
-console.log('Ratel ' + version + ' · ' + paths.size + ' 个文件 · ' + base);
+console.log('Ratel · 构建完成 · ' + base);

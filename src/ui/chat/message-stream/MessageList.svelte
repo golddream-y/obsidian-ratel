@@ -48,6 +48,7 @@
 	 * @param jumpRequest - 跳转到(可能未挂载的)消息的请求;token 递增去重
 	 */
 	let {
+		discovery,
 		messages,
 		sessionId,
 		isRunning,
@@ -63,8 +64,8 @@
 		runStep = 1,
 		llmRequestInFlight = false,
 		skillNames = [],
-		installedSkillNames = [],
 	}: {
+		discovery?: { id: string; body: import('svelte').Snippet };
 		messages: Message[];
 		sessionId: string;
 		isRunning: boolean;
@@ -81,7 +82,6 @@
 		/** 本轮模型步数，从 1 计；第 2 步起显示在状态行末尾 */
 		runStep?: number;
 		skillNames?: readonly string[];
-		installedSkillNames?: readonly string[];
 	} = $props();
 
 	/**
@@ -393,6 +393,7 @@
 				{/if}
 				<MessageBubble
 					msg={unit.msg}
+					children={discovery?.id === unit.messageId ? discovery.body : undefined}
 					segments={unit.segments}
 					position={unit.position}
 					anchor={unit.anchor}
@@ -405,7 +406,6 @@
 					navFlash={unit.messageId === highlightId}
 					{citeSearchFallback}
 					{skillNames}
-					{installedSkillNames}
 					fadePlay={computeFadePlay(unit.messageId, enteredIds, motionOn)}
 				/>
 			{/if}

@@ -13,6 +13,12 @@ export type ToolPermission = 'allow' | 'ask' | 'deny';
 
 export type ToolPermissionLevel = 'safe' | 'auto' | 'danger';
 
+// 这些工具只在本轮注册，权限页无法从全局工具注册表枚举。
+export const VECTOR_TOOL_NAMES = [
+	'vector_overview', 'vector_relations', 'vector_evolution', 'vector_cluster',
+	'vector_neighbors', 'read_evidence', 'render_report',
+] as const;
+
 export interface ToolPermissionSettings {
 	/** 旧 data.json 兼容；有 toolPermissionLevel 时忽略 */
 	trustMode?: boolean;
@@ -119,9 +125,33 @@ export function mustConfirmAgentsMd(toolCall: ToolCall): boolean {
 	return last === 'AGENTS.md';
 }
 
+/** 概览的确认先于工具校验，不能让异常时间戳阻断弹窗，也不能把省略的参数当作撤回已有授权。 */
+function summarizeOverview({ folder, since, until, words, excerpts }: ToolCall['args']): string {
+	const scope = [
+		tNow('settings.toolPermissions.vector_overview'),
+		typeof folder === 'string' && folder.trim() ? folder.trim() : tNow('toolPerm.allNotes'),
+	];
+	for (const [bound, value] of [['≥', since], ['<', until]] as const) {
+		if (value === undefined) continue;
+		const date = typeof value === 'number' ? new Date(value) : undefined;
+		if (!date || !Number.isFinite(date.getTime())) return tNow('atlas.invalidArgs');
+		scope.push(tNow('toolPerm.modified', { bound, time: date.toISOString() }));
+	}
+	const data = words === true
+		? tNow(excerpts === true ? 'toolPerm.statsWordsExcerpts' : 'toolPerm.statsWords')
+		: tNow(excerpts === true ? 'toolPerm.statsExcerpts' : 'toolPerm.statsOnly');
+	// 目录名不参与翻译模板替换，避免 $& 等字符改变确认框中的真实范围。
+	return `${scope.join(' · ')} — ${tNow('toolPerm.overview', { data })}`;
+}
+
+/** 返回通用确认框中显示的操作摘要，不回显工具请求中的正文。 */
 export function summarizeToolCall(toolCall: ToolCall): string {
 	const path = extractToolPath(toolCall);
 	switch (toolCall.name) {
+		case 'vector_overview':
+			return summarizeOverview(toolCall.args);
+		case 'read_evidence':
+			return tNow('toolPerm.readEvidence');
 		case 'write_note':
 			// 关键路径:path 存在时显示具体路径,否则显示通用动作名(用于 Notice / Modal 标题)
 			return path ? tNow('toolPerm.writeNote', { path }) : tNow('settings.toolPermissions.write_note');
@@ -183,6 +213,8 @@ export function summarizeToolCall(toolCall: ToolCall): string {
 			return tNow('toolPerm.manageGoal', { action, objective: truncated || '—' });
 		}
 		default: {
+			const vectorTool = VECTOR_TOOL_NAMES.find(name => name === toolCall.name);
+			if (vectorTool) return tNow(`settings.toolPermissions.${vectorTool}`);
 			const parsed = parseMcpToolName(toolCall.name);
 			if (parsed) {
 				return tNow('tool.name.mcp', {

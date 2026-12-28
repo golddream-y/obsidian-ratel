@@ -33,18 +33,6 @@
 	font-size: 17px;
 	letter-spacing: -0.02em;
 }
-.side-title span,
-.editions {
-	color: var(--link);
-	font:
-		13px ui-monospace,
-		monospace;
-	letter-spacing: 0;
-}
-.editions a {
-	display: block;
-	padding: 5px 0;
-}
 .doc-search {
 	flex: 1;
 	min-width: 0;
@@ -213,8 +201,7 @@
 	border: 0;
 	border-top: 1px solid var(--line);
 }
-.reading code,
-.reading .guide-url {
+.reading code {
 	font:
 		0.87em/1.6 ui-monospace,
 		'SFMono-Regular',
@@ -317,11 +304,91 @@
 	color: var(--sub);
 }
 .reading .guide-url {
-	color: var(--link);
-	text-decoration: none;
-	background: none;
-	padding: 0;
+	overflow-wrap: anywhere;
 	user-select: all;
+}
+.reading .skill-flow {
+	container: skill-flow / inline-size;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 24px;
+	list-style: none;
+	padding: 0;
+	margin: 24px 0;
+}
+.skill-flow > li {
+	flex: 1 0 0;
+	min-width: 0;
+	position: relative;
+	padding: 0;
+	margin: 0;
+	font-size: 14px;
+	line-height: 1.65;
+	text-align: center;
+	text-wrap: balance;
+	overflow-wrap: anywhere;
+}
+.skill-flow > li::before {
+	content: counter(list-item, decimal-leading-zero);
+	display: block;
+	width: 32px;
+	margin: 0 auto 8px;
+	border-radius: 50%;
+	font: 600 14px/32px ui-monospace, monospace;
+	color: var(--link);
+	background: var(--tint);
+	text-align: center;
+}
+.skill-flow > li:not(:last-child)::after {
+	content: '→' / '';
+	position: absolute;
+	top: 0;
+	left: 100%;
+	width: 24px;
+	font: 20px/32px system-ui;
+	text-align: center;
+	color: var(--link);
+}
+.skill-flow strong:first-child {
+	display: block;
+	margin-bottom: 4px;
+	font-size: 16px;
+}
+/* 目录会改变正文可用宽度，按流程图自身的宽度决定阅读方向。 */
+@container skill-flow (max-width: 660px) {
+	.skill-flow > li {
+		flex-basis: 100%;
+		padding-left: 44px;
+		text-align: left;
+		text-wrap: pretty;
+	}
+	.skill-flow > li::before {
+		position: absolute;
+		left: 0;
+	}
+	.skill-flow > li:not(:last-child)::after {
+		top: calc(50% + 12px);
+		left: 4px;
+		transform: rotate(90deg);
+	}
+}
+.share-top {
+	flex-wrap: wrap;
+}
+.reading:has(.share) .table-scroll {
+	container: skill-api / inline-size;
+}
+.reading:has(.share) code {
+	overflow-wrap: anywhere;
+}
+.reading:has(.share) td:first-child code {
+	white-space: nowrap;
+}
+.history {
+	overflow-wrap: anywhere;
+}
+.history h2 {
+	flex-wrap: wrap;
 }
 .history h2 a {
 	color: var(--ink);
@@ -329,6 +396,9 @@
 	font:
 		700 28px/1.3 'Avenir Next',
 		system-ui;
+}
+.history #unreleased a {
+	color: var(--link);
 }
 .history h2 a:hover {
 	color: var(--link);
@@ -342,6 +412,7 @@
 		monospace;
 	color: var(--sub);
 	letter-spacing: 0;
+	white-space: nowrap;
 }
 .history .chapters {
 	gap: 1px;
@@ -468,5 +539,45 @@
 	}
 	.history h2 a {
 		font-size: 22px;
+	}
+}
+
+/* 窄屏按工具依次阅读名称、调用参数与结果，不让读者横向找对应列。 */
+@container skill-api (min-width: 600px) {
+	td:nth-child(2) {
+		width: 34%;
+	}
+}
+@container skill-api (max-width: 599px) {
+	.reading table {
+		display: block;
+		min-width: 0;
+	}
+	.reading thead {
+		position: absolute;
+		clip-path: inset(50%);
+	}
+	.reading tbody {
+		display: block;
+	}
+	.reading tr {
+		display: grid;
+		gap: 8px;
+		padding: 14px;
+	}
+	.reading tr + tr {
+		border-top: 1px solid var(--line);
+	}
+	.reading tr td,
+	.reading td:last-child:not(:only-child) {
+		min-width: 0;
+		padding: 0;
+		border: none;
+	}
+	.reading td:first-child code {
+		font-weight: 700;
+		color: var(--ink);
+		background: none;
+		padding: 0;
 	}
 }

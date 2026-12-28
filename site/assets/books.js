@@ -1,6 +1,6 @@
 /**
  * @file site/assets/books.js
- * @description 在浏览器内检索文档、同步目录和折叠版本，并复制分享链接。
+ * @description 在浏览器内检索文档、同步目录和折叠早期记录，并复制分享链接。
  * @module site/assets/books
  */
 (() => {
@@ -39,7 +39,8 @@
 			if (historyPage) {
 				if (el.matches('h2')) {
 					release = el.querySelector('a')?.textContent || title;
-					title = release + ' · ' + (el.querySelector('time')?.textContent || '');
+					const date = el.querySelector('time')?.textContent;
+					title = date ? release + ' · ' + date : release;
 				} else title = release + ' · ' + title;
 			}
 			section = { title, fragment: el.id, text: '' };
@@ -88,7 +89,7 @@
 	side.addEventListener('click', (e) => {
 		const anchor = e.target.closest('a');
 		if (!anchor) return;
-		if (anchor.getAttribute('href')?.startsWith('#')) revealVersion(anchor.hash);
+		if (anchor.getAttribute('href')?.startsWith('#')) revealEntry(anchor.hash);
 		open(false);
 		if (search.value) {
 			search.value = '';
@@ -117,7 +118,7 @@
 				side.scrollTop += pos.top - bounds.top - bounds.height / 2;
 		}
 	}
-	function revealVersion(hash) {
+	function revealEntry(hash) {
 		if (!archive || archive.open || !hash) return;
 		let id;
 		try {
@@ -138,13 +139,13 @@
 				follow();
 			});
 		}
-		window.addEventListener('hashchange', () => revealVersion(location.hash));
-		revealVersion(location.hash);
+		window.addEventListener('hashchange', () => revealEntry(location.hash));
+		revealEntry(location.hash);
 	}
 	window.addEventListener('scroll', follow, { passive: true });
 	follow();
 
-	function copy(button, text) {
+	function copy(button, text, fallback) {
 		const label = button.querySelector('span');
 		const original = label.textContent;
 		let timer;
@@ -155,6 +156,7 @@
 				label.textContent = en ? 'Copied' : '已复制';
 			} catch {
 				label.textContent = en ? 'Copy manually' : '请手动复制';
+				if (fallback) fallback.textContent = text;
 			}
 			timer = setTimeout(() => {
 				label.textContent = original;
@@ -163,8 +165,7 @@
 	}
 	const link = document.querySelector('.guide-url');
 	if (link) {
-		link.textContent = link.href;
-		copy(document.querySelector('[data-copy-guide]'), link.href);
+		copy(document.querySelector('[data-copy-guide]'), link.href, link);
 		if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
 			document.querySelector('.share small').textContent = '当前链接仅在本机可用。';
 		}

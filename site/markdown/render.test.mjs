@@ -115,30 +115,12 @@ test('1.7.0 官网手册 - 旧链接与行内代码格式 - 仅在发布页纠�
 	}
 });
 
-test('日记技能 - 1.7.0 两份手册 - 说明实际加载顺序并链接到当前目录', () => {
-	const files = [
-		[
-			'docs/user-guide.md',
-			'1.7.0 已内置',
-			'优先使用商店版',
-			'库内同名技能优先',
-			/建议提前安装|下一版会移除|明确调用内置工作流/,
-		],
-		[
-			'docs/user-guide.en.md',
-			'1.7.0 includes',
-			'takes precedence over the built-in',
-			'vault skill takes precedence',
-			/install them in advance|next release removes|invoke the built-in workflow/,
-		],
-	];
-	for (const [file, included, store, vault, obsolete] of files) {
-		const source = execFileSync('git', ['show', version + ':' + file], { encoding: 'utf8' });
-		const { html } = render(source, file);
-		assert.doesNotMatch(html, obsolete);
-		for (const text of [included, store, vault, 'href="/obsidian-ratel/skills/"']) {
-			assert.ok(html.includes(text), file + ' ' + text);
-		}
+test('手册内容 - 支持环境数字与计量单位同段出现 - 仅移除产品版本', () => {
+	const zh = render('Ratel 在 Obsidian 桌面端运行，需要 1.13.1 或更新版本。主文件约 9.2 MiB。升级到 1.4 后首次启动会重建索引。');
+	const en = render('Ratel runs in desktop Obsidian and requires version 1.13.1 or later. Main file size is 9.2 MiB.', 'docs/user-guide.en.md');
+	for (const { html } of [zh, en]) {
+		assert.doesNotMatch(html, /1\.13\.1|1\.4/);
+		assert.match(html, /9\.2 MiB/);
 	}
 });
 

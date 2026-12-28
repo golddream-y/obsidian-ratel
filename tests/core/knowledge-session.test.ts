@@ -120,3 +120,34 @@ it('对照长中文笔记时为每个来源留出空间，并忽略范围外的�
 	expect(parts).toHaveLength(2);
 	expect(requestSize(parts)).toBeLessThanOrEqual(4000);
 });
+
+it('本地扫描 - 两万篇笔记 - 内容去重后稳定抽样，未抽中、缺索引和副本分开计数',async()=>{
+	const {host}=await fixture();
+	const records=Array.from({length:20_000},(_,i)=>({path:String(i)+'.md',revision:1,chunkCount:1,inputHash:String(i)}));
+	records.push({...records[0]!,path:'副本.md'});
+	host.dimensions=512;
+	host.files=()=>[...records.map(r=>r.path),'无索引.md'];
+	host.allowed=()=>true;
+	host.client!.listAnalyzable=async()=>[...records];
+	const seen:string[][]=[];
+	host.worker.prepare=async(_id,arr)=>{seen.push(arr.map(f=>f.inputHash));return [];};
+	host.worker.discover=async()=>({topics:[],links:[],files:seen.at(-1)!.map(hash=>({path:hash+'.md',offsets:[0]}))});
+	const session=new KnowledgeSession(host);
+	const result=await session.scan({});
+	expect(result.files).toHaveLength(14336);
+	expect(result).toMatchObject({total:20002,duplicates:1,skipped:1,sampledOut:5664,reused:14336});
+	records.reverse();
+	await session.scan({});
+	expect(seen[0]).toEqual(seen[1]);
+});
+
+it('批内同一文件的多次引用只复算一次正文，下一次复核必须重新读取',async()=>{
+	const {host,read}=await fixture();
+	const session=new KnowledgeSession(host);
+	await session.scan({});
+	const parts=[{path:'a.md',offset:0,text:'a.md',line:0},{path:'a.md',offset:4,text,line:0}];
+	await session.verifyExcerpts(parts);
+	expect(read).toHaveBeenCalledTimes(1);
+	await expect(session.verifyExcerpts([parts[0]!,{...parts[1]!,text:'其他文字'}])).rejects.toThrow();
+	expect(read).toHaveBeenCalledTimes(2);
+});

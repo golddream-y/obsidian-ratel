@@ -38,6 +38,7 @@
 	 */
 	let {
 		msg,
+		children,
 		isLast,
 		isRunning,
 		onOpenPath,
@@ -53,9 +54,9 @@
 		showFooter = true,
 		streaming = false,
 		skillNames = [],
-		installedSkillNames = [],
 	}: {
 		msg: Message;
+		children?: import('svelte').Snippet;
 		isLast: boolean;
 		isRunning: boolean;
 		onOpenPath: (path: string) => void;
@@ -69,7 +70,6 @@
 		showFooter?: boolean;
 		streaming?: boolean;
 		skillNames?: readonly string[];
-		installedSkillNames?: readonly string[];
 	} = $props();
 
 	const isAssistantStreaming = $derived(isLast && isRunning && msg.role === 'assistant');
@@ -124,6 +124,7 @@
 		</div>
 	{/if}
 
+	{@render children?.()}
 	{#each blocks as block, blockIndex}
 		{#if block.kind === 'text'}
 			<TextSegment
@@ -135,7 +136,6 @@
 				{motionOn}
 				messageId={msg.id}
 				{skillNames}
-				{installedSkillNames}
 			/>
 		{:else if block.kind === 'trace'}
 			<div class="ratel-trace">

@@ -267,6 +267,13 @@ export interface SettingsStrings {
   'settings.mcp.openManage': string;
   'settings.mcp.openManage.desc': string;
   'settings.toolPermissions.search_vault': string;
+  'settings.toolPermissions.vector_overview': string;
+  'settings.toolPermissions.vector_relations': string;
+  'settings.toolPermissions.vector_evolution': string;
+  'settings.toolPermissions.vector_cluster': string;
+  'settings.toolPermissions.vector_neighbors': string;
+  'settings.toolPermissions.read_evidence': string;
+  'settings.toolPermissions.render_report': string;
   'settings.toolPermissions.read_note': string;
   'settings.toolPermissions.grep': string;
   'settings.toolPermissions.glob': string;
@@ -562,7 +569,6 @@ export interface ChatStrings {
   'chat.slashMenu.tag.command': string;
   'chat.slashMenu.tag.skill': string;
   'chat.slashMenu.origin.builtin': string;
-  'chat.slashMenu.origin.installed': string;
   'chat.slashMenu.skillRunModel': string;
   'chat.mention.menuTitle': string;
   'chat.mention.empty': string;
@@ -769,13 +775,6 @@ export interface ModalStrings {
   'modal.mcpSpawn.body': string;
   'modal.mcpSpawn.confirm': string;
   'modal.mcpSpawn.cancel': string;
-  'modal.release.title': string;
-  'modal.release.lead': string;
-  'modal.release.uses': string;
-  'modal.release.permissions': string;
-  'modal.release.requirements': string;
-  'modal.release.setup': string;
-  'modal.release.openSettings': string;
 }
 
 // ==================== Status / Drawer ====================
@@ -1043,6 +1042,7 @@ export interface ErrorStrings {
   'loop.emptyStep': string;
   'loop.emptyReply': string;
   'loop.stepLimit': string;
+  'loop.privateRequestFailed': string;
   'loop.toolTimeout': string;
   'error.tool.hostAccessOff': string;
   'error.tool.hostPathInsideVault': string;
@@ -1404,7 +1404,6 @@ export interface PromptLabelStrings {
 // 关键路径:Obsidian addCommand 的 name 字段(用户在命令面板可见)
 export interface CmdStrings {
   'cmd.askVault': string;
-  'cmd.showReleaseNotes': string;
   'cmd.showIndexStatus': string;
   'cmd.rebuildIndex': string;
   'cmd.pauseIndex': string;
@@ -1421,6 +1420,14 @@ export interface CmdStrings {
 // 关键路径:summarizeToolCall 在 Chat UI / Notice 中显示的工具调用描述(带 {path} 占位)
 export interface ToolPermStrings {
   'toolPerm.writeNote': string;
+  'toolPerm.allNotes': string;
+  'toolPerm.modified': string;
+  'toolPerm.statsOnly': string;
+  'toolPerm.statsWords': string;
+  'toolPerm.statsExcerpts': string;
+  'toolPerm.statsWordsExcerpts': string;
+  'toolPerm.overview': string;
+  'toolPerm.readEvidence': string;
   'toolPerm.appendNote': string;
   'toolPerm.editNote': string;
   'toolPerm.applyPatch': string;
@@ -1750,6 +1757,7 @@ export interface SkillStoreStrings {
 	'skillStore.store.loading': string;
 	'skillStore.store.empty': string;
 	'skillStore.store.emptyHint': string;
+	'skillStore.store.downloads': string;
 	'skillStore.store.offline': string;
 	'skillStore.store.offlineStillUsable': string;
 	'skillStore.store.timeout': string;
@@ -1894,6 +1902,94 @@ export interface SkillStoreStrings {
 
 // ==================== 合并 ====================
 export interface KnowledgeStrings {
+  'mapGraph.title': string;
+  'mapGraph.legend': string;
+  'mapGraph.choose': string;
+  'mapGraph.supports': string;
+  'mapGraph.against': string;
+  'mapGraph.coverage': string;
+  'mapGraph.note': string;
+  'mapGraph.detail': string;
+  'mapGraph.evidence': string;
+  'mapGraph.switch': string;
+  'mining.probe.title': string;
+  'mining.probe.transfer': string;
+  'mining.probe.counterexample': string;
+  'mining.probe.boundary': string;
+  'mining.probe.anchor': string;
+  'mining.probe.candidate': string;
+  'mining.probe.note': string;
+  'mining.probe.signals': string;
+  'mining.probe.legend': string;
+  'mining.probe.empty': string;
+  'mining.probe.exhausted': string;
+  'mining.probe.send': string;
+  'mining.probe.keep': string;
+  'mining.probe.running': string;
+  'mining.probe.cancelled': string;
+  'miningReport.probe': string;
+  'miningReport.initial': string;
+  'miningReport.additional': string;
+  'miningReport.inconclusive': string;
+  'miningReport.pairs': string;
+  'miningReport.title': string;
+  'miningReport.scope': string;
+  'mining.fullCost': string;
+  'miningReport.sampledOut': string;
+  'miningReport.sample': string;
+  'miningReport.local': string;
+  'miningReport.budget': string;
+  'miningReport.invalid': string;
+  'miningReport.insufficient': string;
+  'miningReport.topics': string;
+  'miningReport.topicNote': string;
+  'miningReport.noTopics': string;
+  'miningReport.noRelation': string;
+  'miningReport.hypothesis': string;
+  'miningReport.findings': string;
+  'miningReport.extract': string;
+  'miningReport.synthesis': string;
+  'miningReport.limits': string;
+  'miningReport.counts': string;
+  'miningReport.opposing': string;
+  'miningReport.context': string;
+  'miningReport.evidence': string;
+  'miningReport.top': string;
+  'mining.application': string;
+  'mining.changed': string;
+  'mining.scope': string;
+  'mining.rescan': string;
+  'mining.groups': string;
+  'mining.send': string;
+  'mining.step': string;
+  'mining.preview': string;
+  'mining.hide': string;
+  'mining.save': string;
+  'mining.note': string;
+  'mining.signal.include': string;
+  'mining.localGroups': string;
+  'mining.signal.local': string;
+  'mining.signal.size': string;
+  'mining.signal.privacy': string;
+  'mining.signal.legend': string;
+  'mining.signal.title': string;
+  'mining.signal.similarity': string;
+  'mining.signal.same': string;
+  'mining.signal.shared': string;
+  'mining.signal.stats': string;
+  'mining.signal.small': string;
+  'mining.signal.time': string;
+  'mining.noIndex': string;
+  'mining.noPair': string;
+  'mining.noModel': string;
+  'mining.invalid': string;
+  'mining.prompt': string;
+  'mining.title': string;
+  'mining.limit': string;
+  'mining.count': string;
+  'mining.focus': string;
+  'mining.sent': string;
+  'mining.saveHint': string;
   'knowledge.missing': string;
   'knowledge.disabled': string;
   'knowledge.shadowed': string;
@@ -2129,7 +2225,11 @@ export interface KnowledgeStrings {
   'knowledge.edit': string;
 }
 
+type DiscoveryStrings = typeof import('./discovery').discoveryZh;
+export type AtlasStrings = typeof import('./atlas').atlasZh;
+
 export interface Strings extends
+  DiscoveryStrings, AtlasStrings,
   BaseStrings, SettingsStrings, ChatStrings, ToolNameStrings,
   SlashStrings, NoticeStrings, ModalStrings, StatusStrings,
   DiagnosticsStrings, ErrorStrings, PromptLabelStrings, MemoryStrings, NoteAgentsStrings,

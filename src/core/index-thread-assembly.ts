@@ -40,6 +40,10 @@ export interface AssembleIndexThreadDeps {
 	 * 关键路径:缺失时**不提权**(测试替身与只读场景不需要控制指针),而不是伪造一次登记。
 	 */
 	generations?: IndexGenerations;
+	/** 磁盘控制文件确认本代际活动后通知宿主，不等待宿主重新加载。 */
+	onGenerationPromoted?: (generationId: string) => void;
+	/** 读方可等待正在登记的指针，索引提交路径本身绝不能等待。 */
+	onActivationPending?: (pending: Promise<void>) => void;
 	/** 嵌入端口。 */
 	embedding: EmbeddingPort;
 	/** Vault 端口 — 只用于枚举与读正文。 */
@@ -251,6 +255,7 @@ export async function assembleIndexThreadRuntime(deps: AssembleIndexThreadRuntim
  */
 function createThreadGenerationPromoter(deps: AssembleIndexThreadDeps): () => Promise<void> {
 	let settled = false;
+	let retryAvailable = true;
 	let inFlight: Promise<void> | null = null;
 	const run = async (): Promise<void> => {
 		if (settled) return;
@@ -258,20 +263,30 @@ function createThreadGenerationPromoter(deps: AssembleIndexThreadDeps): () => Pr
 			const generations = deps.generations;
 			if (generations === undefined) return;
 			const control = await generations.readControl();
-			if (control.activeGenerationId !== null) {
-				settled = true;
-				return;
-			}
-			await generations.publishActiveGeneration({ generationId: deps.generationId, mode: 'upgrade' });
+			const first = control.activeGenerationId === null;
+			const published = first
+				? await generations.publishActiveGeneration({ generationId: deps.generationId, mode: 'upgrade' })
+				: control;
+			// 仅回传磁盘已经确认的当前代际。配置切换仍由完整核对后的 Ready 订阅负责。
+			if (published.activeGenerationId === deps.generationId) deps.onGenerationPromoted?.(deps.generationId);
 			settled = true;
-			devLogger.info('index', `线程模式首次提交完成,登记活动代际 ${deps.generationId}`);
+			if (first) devLogger.info('index', `线程模式首次提交完成,登记活动代际 ${deps.generationId}`);
 		}
 		catch (error) {
 			devLogger.warn('index', '线程模式登记活动代际失败(提交结果不受影响)', error);
+			// 首批可能就是最后一批。只补试一次，重读指针以处理已写成功但回执失败的情况。
+			if (retryAvailable) {
+				retryAvailable = false;
+				await run();
+			}
 		}
 	};
 	return () => {
-		inFlight ??= run().finally(() => { inFlight = null; });
+		if (settled) return Promise.resolve();
+		if (!inFlight) {
+			inFlight = run().finally(() => { inFlight = null; });
+			deps.onActivationPending?.(inFlight);
+		}
 		return inFlight;
 	};
 }

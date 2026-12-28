@@ -24,9 +24,9 @@ const manifest = `---
 name: knowledge-mining
 description: 本地对照
 analysis:
-  version: 1
-  selection: cross-topic
-  view: relations
+  version: 2
+  selection: whole-vault
+  view: atlas
 ---
 用法`;
 let root: string;
@@ -54,13 +54,13 @@ async function reload() {
 	registry.reload(skills, warnings);
 }
 
-async function install(version = '1.0.0', prompt = questions, minAppVersion = '2.0.0-test.1') {
+async function install(version = '1.0.0', prompt = questions, minAppVersion = '2.0.0-test.1', source = manifest) {
 	const pkg = {
 		name: packageName, version, description: '本地对照', license: 'MIT', repository: 'repo',
 		files: ['SKILL.md', 'references'], ratel: { skill: name, minAppVersion },
 	};
 	const bytes = buildTarball([
-		{ path: 'package/SKILL.md', data: manifest },
+		{ path: 'package/SKILL.md', data: source },
 		{ path: 'package/references/analysis.md', data: prompt + '\n' },
 		{ path: 'package/package.json', data: JSON.stringify(pkg) },
 	]);
@@ -100,7 +100,26 @@ describe('离线知识挖掘入口', () => {
 		await install();
 		const first = await identity();
 		await reload();
-		expect(await resolve()).toEqual({ ok: true, identity: first, questions });
+		expect(await resolve()).toEqual({ ok: true, identity: first, installIdentity:expect.any(String), questions: '用法\n\n'+questions });
+	});
+
+	it('位置留存 - 重启后运行代次归零 - 同一安装可复核位置但不复用旧授权',async()=>{
+		await install();
+		await identity();
+		registry.setEnabled(name,false);
+		registry.setEnabled(name,true);
+		const before=await resolve();
+		registry=new SkillRegistry();
+		await reload();
+		const after=await resolve();
+		if (!before.ok || !after.ok) throw Error('有效安装应可用');
+		expect(after.identity).not.toEqual(before.identity);
+		expect(after.installIdentity).toBeTruthy();
+		expect(after.installIdentity).toEqual(before.installIdentity);
+		await install('1.1.0');
+		const upgraded=await resolve();
+		if (!upgraded.ok) throw Error('新安装应可用');
+		expect(upgraded.installIdentity).not.toEqual(before.installIdentity);
 	});
 
 	it('重新检查 - 停用再启用 - 旧授权不再可用', async () => {
@@ -129,11 +148,11 @@ describe('离线知识挖掘入口', () => {
 		const first = await identity();
 		await install('1.1.0', '成立条件？', '2.0.0');
 		expect(await resolve('2.0.0-rc.1')).toEqual({ ok: false, reason: 'incompatible' });
-		expect(await resolve()).toMatchObject({ ok: true, questions: '成立条件？' });
+		expect(await resolve()).toMatchObject({ ok: true, questions: '用法\n\n成立条件？' });
 		expect(await identity()).not.toBe(first);
 		await offline.rollback(name, []);
 		await reload();
-		expect(await resolve('2.0.0-test.1')).toMatchObject({ ok: true, questions });
+		expect(await resolve('2.0.0-test.1')).toMatchObject({ ok: true, questions: '用法\n\n'+questions });
 		expect(await identity()).not.toBe(first);
 	});
 
@@ -146,7 +165,7 @@ describe('离线知识挖掘入口', () => {
 		expect(await resolve()).toEqual({ ok: false, reason: 'modified' });
 		expect(await readFile(ref, 'utf8')).toBe('保留修改');
 		await writeFile(ref, questions + '\n');
-		expect(await resolve()).toMatchObject({ ok: true, questions });
+		expect(await resolve()).toMatchObject({ ok: true, questions: '用法\n\n'+questions });
 	});
 
 	it.each(['修改声明', '删除问题', '新增脚本', '符号链接'])('重查 - %s - 入口失效', async (change) => {
@@ -192,15 +211,7 @@ describe('离线知识挖掘入口', () => {
 	});
 });
 
-import { useKnowledgeHandoff } from '../../src/skills/analysis-entry';
-
-it('普通同名技能仍走普通激活，曾安装的官方包被改写时拒绝绕过检查',async()=>{
-	await install();
-	expect(await useKnowledgeHandoff(registry,offline)).toBe(true);
-	const skill=registry.get(name)!;
-	const plain={...skill,manifest:{...skill.manifest,analysis:undefined}};
-	registry.reload([plain],[]);
-	expect(await useKnowledgeHandoff(registry,offline)).toBe(true);
-	registry.reload([{...plain,source:'vault'}],[]);
-	expect(await useKnowledgeHandoff(registry,offline)).toBe(false);
+it('升级 - 已安装旧版官方包 - 只提示更新且不扩大选读权限',async()=>{
+	await install('1.0.0',questions,'1.7.0',manifest.replace('version: 2','version: 1').replace('whole-vault','cross-topic').replace('atlas','relations'));
+	expect(await resolve()).toEqual({ok:false,reason:'incompatible'});
 });

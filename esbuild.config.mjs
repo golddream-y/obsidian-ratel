@@ -383,6 +383,8 @@ const mainContext = await esbuild.context({
 	metafile: true,
 	// 关键路径:T0 线程实验入口只在显式开启时进包,正常产物不注册该命令。
 	define: {
+		// 本地预览显式隔离技能与安装记录。普通构建始终使用正式目录。
+		__RATEL_SKILL_HOME__: JSON.stringify(process.argv.includes('--preview-skills') ? '.ratel-preview' : '.ratel'),
 		__RATEL_INDEX_EXPERIMENT__: JSON.stringify(process.env.RATEL_INDEX_EXPERIMENT === '1'),
 		// 关键路径:主包把 gpt-tokenizer 替换为空模块,分块适配改用可逆降级实现。
 		__RATEL_VECTRA_GPT_TOKENIZER__: 'false',

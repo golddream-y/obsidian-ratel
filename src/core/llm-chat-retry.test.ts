@@ -76,6 +76,12 @@ describe('wrapLlmChatRetry', () => {
 		return client;
 	}
 
+	it('本轮临时材料只可派发一次，遇到 503 不在授权复核外重发', async () => {
+		const inner = fakeLlm(['503','ok']);
+		await expect(collect(wrapLlmChatRetry(inner).chat({ messages: [], singleAttempt:true }))).rejects.toThrow();
+		expect(inner.calls).toBe(1);
+	});
+
 	it('前两次 503 第三次成功 - 调用方只看到成功流', async () => {
 		vi.useFakeTimers();
 		const inner = fakeLlm(['503', '503', 'ok']);

@@ -18,17 +18,18 @@ import { tNow } from '../i18n';
  *
  * @param registry - SkillRegistry 实例
  * @param definition - LLM 侧 schema
- * @param sessionHooks - 可选;写入 supersede
+ * @param hooks - 可选;写入 supersede
  */
 export function createDeactivateSkillTool(
 	registry: SkillRegistry,
 	definition: ToolDefinition,
-	sessionHooks?: SkillSessionHooks,
+	hooks?: SkillSessionHooks | ((sessionId:string) => SkillSessionHooks | undefined),
 ): Tool {
 	return {
 		definition,
 		readOnly: true,
-		async execute(args: Record<string, unknown>) {
+		async execute(args: Record<string, unknown>, ctx) {
+			const sessionHooks = typeof hooks === 'function' ? hooks(ctx?.sessionId ?? '') : hooks;
 			if (typeof args.name !== 'string' || args.name.length === 0) {
 				throw new Error(tNow('error.tool.invalidArg', { label: 'name', type: typeof args.name }));
 			}

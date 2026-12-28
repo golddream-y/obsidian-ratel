@@ -118,3 +118,13 @@ it('候选截断 - 两组各三百篇 - 轮流展示且不越界',async()=>{
 	expect(result.links.length).toBeLessThanOrEqual(512);
 	expect(result.links.some(l=>l.a.startsWith('阅读'))).toBe(true);
 });
+
+it.each([[5000,2],[10000,1]])('大库 - %i 篇 512 维笔记 - 保留全部来源并按容量缩减代表数', (size,expected)=>{
+	const engine=new KnowledgeEngine();
+	const files=Array.from({length:size},(_,i)=>source(i+'.md',String(i),3));
+	expect(engine.prepare('v',files,512)).toHaveLength(size);
+	const path=files[0]!.path;
+	engine.add(Array.from({length:3},(_,i)=>row(path, Array.from({length:512},(_,k)=>Number(i===k)),i)));
+	const sample=JSON.parse(engine.encode([path])) as {samples:{rows:unknown[]}[]};
+	expect(sample.samples[0]!.rows).toHaveLength(expected);
+});
