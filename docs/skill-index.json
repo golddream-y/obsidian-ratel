@@ -1,5 +1,78 @@
 {
 	"schemaVersion": 1,
-	"updatedAt": "2026-12-17T00:00:00Z",
-	"skills": []
+	"updatedAt": "2026-12-28T17:42:19Z",
+	"skills": [
+		{
+			"name": "knowledge-mining",
+			"channel": "official",
+			"status": "active",
+			"description": "从全库分析主要领域、趋势和跨主题联系，核对原文并生成带引用的 HTML 报告。",
+			"descriptionI18n": {
+				"zh-CN": "从全库分析主要领域、趋势和跨主题联系，核对原文并生成带引用的 HTML 报告。",
+				"en": "Discover themes, trends and connections across your vault and check the sources in an HTML report."
+			},
+			"package": "@ratel-works/obsidian-skill-knowledge-mining",
+			"version": "1.0.0",
+			"integrity": "sha512-OJ9RrWnCd1+oD+VZPMlU+RYlPmCOJKsef308OQJvp9jvmDqxC/fNIpGcdxveqP8olMO9wu9b+OJOxxD+7Zx6Zg==",
+			"minAppVersion": "2.0.0",
+			"author": {
+				"name": "Ratel",
+				"url": "https://github.com/golddream-y/obsidian-ratel"
+			},
+			"repo": "https://github.com/golddream-y/obsidian-ratel",
+			"license": "Apache-2.0",
+			"hasScripts": false,
+			"publishedAt": "2026-12-28T17:34:49.820Z"
+		},
+		{
+			"name": "install-diary-plugins",
+			"channel": "official",
+			"status": "active",
+			"description": "配置日记目录、模板和时间轴，安装日记工作流所需的插件。",
+			"descriptionI18n": {
+				"zh-CN": "配置日记目录、模板和时间轴，安装日记工作流所需的插件。",
+				"en": "Set up daily note folders, templates, the timeline and required plugins."
+			},
+			"package": "@ratel-works/obsidian-skill-install-diary-plugins",
+			"version": "1.0.0",
+			"integrity": "sha512-EQCz0u55jBX/Ii8lUqV3UlbitcfzFfpELVPiyiXavyur8FYFqnAvGbkL0oz7R8AK999qJAjxybjM8ygVtnFmeQ==",
+			"minAppVersion": "2.0.0",
+			"author": {
+				"name": "Ratel",
+				"url": "https://github.com/golddream-y/obsidian-ratel"
+			},
+			"repo": "https://github.com/golddream-y/obsidian-ratel",
+			"license": "Apache-2.0",
+			"hasScripts": false,
+			"publishedAt": "2026-12-28T17:37:25.266Z",
+			"peers": [
+				"diary-month-ledger"
+			]
+		},
+		{
+			"name": "diary-month-ledger",
+			"channel": "official",
+			"status": "active",
+			"description": "对照月度目标安排今天的工作，同步每日进展，整理月末复盘。",
+			"descriptionI18n": {
+				"zh-CN": "对照月度目标安排今天的工作，同步每日进展，整理月末复盘。",
+				"en": "Plan the day against monthly goals, record progress and review the month."
+			},
+			"package": "@ratel-works/obsidian-skill-diary-month-ledger",
+			"version": "1.0.0",
+			"integrity": "sha512-SvqQG8+ShgocmNr1tiU3uVlVGhfdlfzrtp73hRLkX/YZmRr9vkZP2oZLrI5R4U+AnPYDhLWHBnvXiC350Qat/A==",
+			"minAppVersion": "2.0.0",
+			"author": {
+				"name": "Ratel",
+				"url": "https://github.com/golddream-y/obsidian-ratel"
+			},
+			"repo": "https://github.com/golddream-y/obsidian-ratel",
+			"license": "Apache-2.0",
+			"hasScripts": false,
+			"publishedAt": "2026-12-28T17:34:40.663Z",
+			"peers": [
+				"install-diary-plugins"
+			]
+		}
+	]
 }

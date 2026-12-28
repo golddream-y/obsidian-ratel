@@ -118,4 +118,4 @@ npm view @acme/ratel-skill-decision-check@1.0.0 dist.integrity --registry=https:
 3. 在 Ratel 仓库运行 `node scripts/validate-skill-index.mjs`。[索引检查](../../scripts/validate-skill-index.mjs)核对指定版本、公共 npm 注册表 HTTPS 下载地址、元数据和包字节的 SHA-512，并复用[插件安装校验](../../src/skills/store/skill-package.ts)。离线检查不能代替[线上 CI](../../.github/workflows/skill-index.yml)。
 4. CI 通过并审核合并到 `main` 后，在 Issue 回复结果。用户刷新商店，查找技能名并选择安装。官网提供的官方 ZIP 可供手动安装，不能用来代替社区 npm 收录流程。
 
-**当前索引迁移限制**　`--allow-empty` 只放行空索引。首个非空索引必须同时包含 `install-diary-plugins` 和 `diary-month-ledger`，均为 `official`，版本至少为 `1.0.0-beta.1`。前者还需带日记和月记模板。此项由维护者处理，社区作者无需打包这两个技能。
+**维护者注意事项**　商店索引不能为空。两项官方日记技能须同时保留，`install-diary-plugins` 包还需包含日记和月记模板。社区作者只需提交自己的技能。
