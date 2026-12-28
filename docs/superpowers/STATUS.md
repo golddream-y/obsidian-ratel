@@ -19,7 +19,7 @@
 
 | ID | 文件 | 状态 | 创建日期 | 备注 |
 |---|---|---|---|---|
-| S-KM-04-AUTO | [2026-12-28-knowledge-mining-autonomous-discovery-design.md](specs/2026-12-28-knowledge-mining-autonomous-discovery-design.md) | Active | 2026-12-28 | [KM-04](../prd/2.0/capabilities/knowledge-mining.md) 自主发现修订待审查。无参数发起，模型先看聚类特征、按需取证，交付发现与报告。未进入实施，原有两份计划只跟踪既有实验 |
+| S-KM-04-AUTO | [2026-12-28-knowledge-mining-autonomous-discovery-design.md](specs/2026-12-28-knowledge-mining-autonomous-discovery-design.md) | Active | 2026-12-28 | [KM-04](../prd/2.0/capabilities/knowledge-mining.md) 全库知识结构与重要关系修订待审查。全库统计、跨领域取证、全图与案例分层交付。未进入实施，原有两份计划只跟踪既有实验 |
 | S-KM-04-SKILL | [2026-12-27-knowledge-mining-skill-design.md](specs/2026-12-27-knowledge-mining-skill-design.md) | Active | 2026-12-27 | [KM-04](../prd/2.0/capabilities/knowledge-mining.md) 官方知识挖掘技能。商店独立安装、本地选材与单组证据复核。已进入本地验证，待宿主与独立盲测，未上架 |
 | S-WEB-01 | [2026-12-27-ratel-site.md](specs/2026-12-27-ratel-site.md) | Active | 2026-12-27 | GOAL-2-001 · 五栏目静态官网与开发参考，未部署 |
 | S-SKILL-AUTHOR | [2026-12-27-ratel-skill-author-design.md](specs/2026-12-27-ratel-skill-author-design.md) | Active | 2026-12-27 | [GOAL-2-001](../prd/2.0/capabilities/skill-ecosystem.md) 外部 Agent 编写 Ratel 技能。通过一个版本指南链接查工具、编写并验证技能。待设计确认，未启动实现 |
