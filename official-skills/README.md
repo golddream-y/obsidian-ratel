@@ -35,4 +35,4 @@ description: 核对教案里的案例是否来自真实实践，检查哪些结�
 在对话里说明哪项练习值得保留，哪些结果仍需查证。依据不足时说明限制，遵守工具权限和排除规则。
 ```
 
-如需报告，模型可用 `render_report` 提交带有本轮证据编号的 Markdown 正文，并把返回的 `url` 放进回复的 Markdown 链接。详细参数参见[知识挖掘方法](knowledge-mining/references/analysis.md)，权限与用量见[架构说明](../docs/architecture/rag/vector-index.md#69-向量特征怎样帮助模型提出问题km-04未发布)。
+如需报告，模型可用 `render_report` 提交带有本轮证据编号的 Markdown 正文，并把返回的 `url` 放进回复的 Markdown 链接。详细参数参见[知识挖掘方法](knowledge-mining/references/analysis.md)，权限与用量见[架构说明](../docs/architecture/rag/vector-index.md#69-向量特征怎样帮助模型提出问题km-04)。

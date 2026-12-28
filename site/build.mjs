@@ -114,7 +114,10 @@ writeSkillDownloads(out, JSON.parse(index).skills);
 for (const path of ['llms.txt', 'api/manifest.json']) copy('reference/' + path, path);
 for (const ver of preview ? [...versions, preview] : versions) {
 	const dir = 'api/' + ver + '/';
-	const files = ['manifest.json', 'tools.json', 'authoring.md'];
+	const files = ['manifest.json', 'tools.json'];
+	const manifest = JSON.parse(source('reference/' + dir + 'manifest.json'));
+	if (manifest.vector) files.push('vector/authoring.md', 'vector/tools.json');
+	if (ver === preview) files.push('authoring.md');
 	if (ver !== preview) {
 		const data = JSON.parse(source('reference/' + dir + 'tools.json'));
 		files.push('verification.json', 'examples/search-and-read.json');
@@ -127,7 +130,6 @@ for (const ver of preview ? [...versions, preview] : versions) {
 	const legacy = 'developers/' + ver + '/index.html';
 	if (ver === preview) {
 		// 旧向量指南地址直达主文档，详细的机器参考继续独立提供。
-		for (const file of ['authoring.md', 'tools.json']) copy('reference/' + dir + file, 'api/vector/' + file);
 		const url = base + 'developers/#向量分析';
 		const alias = `<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta http-equiv="refresh" content="0;url=${url}"><title>向量分析 · Ratel</title>
@@ -140,14 +142,19 @@ for (const ver of preview ? [...versions, preview] : versions) {
 	const path = current ? 'developers/index.html' : legacy;
 	const sourcePath = dir + 'authoring.md';
 	let guide = source('reference/' + sourcePath);
+	if (manifest.vector) guide = guide.replace('## 验证结果', source('reference/vector-section.md') + '\n## 验证结果');
+	emit(sourcePath, guide);
 	if (current) {
 		// 网页和复制给 AI 的指南使用同一份正文。保留各版本原有的工具清单与校验范围。
-		if (preview) guide = guide.replace('## 验证结果', source('reference/vector-section.md') + '\n## 验证结果');
+		if (manifest.vector) {
+			for (const file of ['authoring.md', 'tools.json']) copy('reference/' + dir + 'vector/' + file, 'api/vector/' + file);
+		}
 		emit('api/authoring.md', guide);
 		copy('reference/' + dir + 'tools.json', 'api/tools.json');
 	}
 	const html = layout(book({
-		path,
+		// 历史资料保留可读地址，搜索引擎统一收录当前开发者中心。
+		path: 'developers/index.html',
 		active: 'developers',
 		title: 'Skill 开发指南',
 		description: '为 Ratel 编写 Skill，选择合适的工具、核对原文并验证结果。',

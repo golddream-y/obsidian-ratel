@@ -1,0 +1,61 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "ratel-vault",
+  "pluginVersion": "2.0.0",
+  "sourceCommit": "e8ed67f0afca9482cca45bc96a397f7ab520ea32",
+  "name": "search_vault",
+  "description": "在知识库中搜索与查询相关的笔记。使用多查询语义检索与可选重排,返回带 index 编号的结果;精确字面或正则用 grep;用 read_note 读取全文。回答时用返回的 index 写成 [n] 引用。",
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "query": {
+        "type": "string",
+        "description": "检索语句,例如「项目技术栈」"
+      },
+      "topK": {
+        "type": "number",
+        "default": 5,
+        "description": "返回条数上限,默认 5"
+      }
+    },
+    "required": [
+      "query"
+    ]
+  },
+  "readOnly": true,
+  "preconditions": [
+    "当前会话提供 search_vault，用户允许搜索笔记库。",
+    "索引已就绪，检索结果通过可见性检查。"
+  ],
+  "sideEffects": "不修改笔记。查询改写、嵌入和重排可能使用已配置的远端服务。",
+  "result": {
+    "type": "array",
+    "fields": {
+      "index": "从 1 开始的引用编号，只能引用最后一次搜索的编号。",
+      "metadata.path": "可能缺失。确认范围后用作 read_note 的 path。",
+      "metadata.tags": "原笔记标签列表，可能为空。",
+      "metadata.backlinkCount": "反向链接数量。"
+    },
+    "empty": "本次搜索没有命中可见结果。"
+  },
+  "failures": [
+    {
+      "code": "INDEX_NOT_READY",
+      "meaning": "索引尚未就绪。"
+    },
+    {
+      "code": "INDEX_UNVERIFIED",
+      "meaning": "无法确认索引记录是否可信。"
+    },
+    {
+      "code": null,
+      "meaning": "缺少 query、query 为空字符串或类型不正确时抛出参数错误。"
+    }
+  ],
+  "example": {
+    "query": "为什么延后上线",
+    "topK": 5
+  },
+  "source": "src/tools/search-vault.ts",
+  "verification": "https://golddream-y.github.io/obsidian-ratel/api/2.0.0/verification.json"
+}

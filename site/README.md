@@ -23,7 +23,7 @@ npm --prefix site run preview
 - 开发者中心只有一份目录。构建时把 `reference/vector-section.md` 合入 `developers/` 和分享给 AI 的 `api/authoring.md`。旧的 `developers/vector/` 直达同页「向量分析」章节。详细调用示例和参数保留在 `api/vector/authoring.md`、`api/vector/tools.json`。内部按 `reference/api/manifest.json` 定位各版本资料，机器清单保留版本字段。网站提供静态参考，无法远程操作笔记库。
 - 开发者中心的「从编写到上架」流程图和分享给 AI 的 Markdown 共用同一份有序列表。发布规则调整时，同步核对[发包指南](../docs/contributing/publish-skill.md)、[收录表单](../.github/ISSUE_TEMPLATE/skill-submission.yml)、[索引 PR 检查项](../.github/pull_request_template.md)和打包示例测试。
 - 稳定版保留工具分项、回放样例和验证记录，入口见版本清单。安装仓库根目录依赖后，执行 `node site/reference/replay.mjs` 用指定标签的发布代码和内存数据核对读写边界与技能加载。`--export` 只更新稳定版参数与分项，提交前检查差异。
-- 向量专题只发布指南、工具表和清单。在对应的插件工作副本里执行 `node site/reference/replay.mjs --preview`，另行核对七项向量工具的参数和示例技能。站点独立构建时不加载插件源码。更新参考时同步核对 `reference/verify.mjs` 的允许范围和 `llms.txt`。
+- 向量分析参考与通用参考使用同一正式标签。默认回放会同时核对七项向量工具和示例技能，`--legacy` 回放旧版搜索与读取示例。站点独立构建时不加载插件源码。更新参考时同步核对 `reference/verify.mjs` 的允许范围和 `llms.txt`。
 
 ## GitHub Pages
 

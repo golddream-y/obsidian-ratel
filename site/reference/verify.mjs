@@ -19,6 +19,11 @@ const approved = {
 		commit: '7674dfa6227af12523151b77c2004659aa05e649',
 		tools: ['search_vault', 'read_note'],
 	},
+	'2.0.0': {
+		commit: 'e8ed67f0afca9482cca45bc96a397f7ab520ea32',
+		tools: ['search_vault', 'read_note'],
+		vector: { catalog: 'vector/tools.json', guide: 'vector/authoring.md' },
+	},
 };
 const toc = json('api/manifest.json');
 const publicFiles = ['manifest.json'];
@@ -31,7 +36,7 @@ assert.deepEqual(toc.previews, [{ pluginVersion: preview, manifest: preview + '/
 function checkGuide(version, tools) {
 	const base = 'api/' + version + '/';
 	const guide = text(base + 'authoring.md');
-	const publicBase = site + (version === preview ? 'api/vector/' : 'api/');
+	const publicBase = site + (version === preview || version.endsWith('/vector') ? 'api/vector/' : 'api/');
 	assert.ok(text('llms.txt').includes(publicBase + 'authoring.md'));
 	assert.ok(guide.includes(publicBase + 'tools.json'));
 	assert.ok(!guide.includes(version));
@@ -58,6 +63,7 @@ for (const { pluginVersion, manifest } of toc.versions) {
 	assert.equal(id.sourceCommit, snapshot.commit);
 	assert.deepEqual(ref, {
 		...id,
+		...(snapshot.vector ? { vector: snapshot.vector } : {}),
 		catalog: 'tools.json',
 		guide: 'authoring.md',
 		examples: 'examples/search-and-read.json',
@@ -85,7 +91,14 @@ for (const { pluginVersion, manifest } of toc.versions) {
 		publicFiles.push(pluginVersion + '/' + path);
 	}
 	const guide = checkGuide(pluginVersion, tools);
-	assert.ok(!previewTools.some((name) => guide.includes(name)), '稳定版混入了测试版工具');
+	if (snapshot.vector) {
+		const { tools: vectorTools, ...header } = json(base + ref.vector.catalog);
+		assert.deepEqual(header, { ...id, channel: 'stable', remoteExecution: false });
+		checkVector(pluginVersion + '/vector', vectorTools);
+		publicFiles.push(pluginVersion + '/' + ref.vector.catalog, pluginVersion + '/' + ref.vector.guide);
+	} else {
+		assert.ok(!previewTools.some((name) => guide.includes(name)), '早期版本混入了向量工具');
+	}
 	for (const tool of tools) {
 		const file = 'tools/' + tool.name + '.json';
 		publicFiles.push(pluginVersion + '/' + file);
@@ -116,13 +129,15 @@ const manifest = json('api/' + preview + '/manifest.json');
 assert.deepEqual(manifest, { ...meta, catalog: 'tools.json', guide: 'authoring.md' });
 const { tools, ...header } = json('api/' + preview + '/' + manifest.catalog);
 assert.deepEqual(header, meta);
-assert.deepEqual(tools.map((tool) => tool.name).sort(), [...previewTools].sort());
-const previewGuide = checkGuide(preview, tools);
-assert.match(previewGuide, /向量/);
-for (const { parameters, example, readOnly } of tools) {
-	assert.equal(readOnly, true);
-	for (const key of parameters.required ?? []) assert.ok(Object.hasOwn(example, key));
-	for (const key of Object.keys(example)) assert.ok(Object.hasOwn(parameters.properties, key));
+checkVector(preview, tools);
+function checkVector(folder, definitions) {
+	assert.deepEqual(definitions.map((tool) => tool.name).sort(), [...previewTools].sort());
+	assert.match(checkGuide(folder, definitions), /向量/);
+	for (const { parameters, example, readOnly } of definitions) {
+		assert.equal(readOnly, true);
+		for (const key of parameters.required ?? []) assert.ok(Object.hasOwn(example, key));
+		for (const key of Object.keys(example)) assert.ok(Object.hasOwn(parameters.properties, key));
+	}
 }
 for (const name of ['manifest.json', manifest.guide, manifest.catalog]) publicFiles.push(preview + '/' + name);
 

@@ -44,8 +44,8 @@ pie showData title 归档形态分布
 | S-SKILL-STORE | [archive/S-SKILL-STORE/](archive/S-SKILL-STORE/) | 12-23 | 技能分发 V1：技能商店、安装/更新/卸载/回滚、索引固定版本与 sha512 校验、不跑 npm 安装脚本、托管清单与修复清单；索引暂为空（后续上架）。随 1.7.0 发布（`7674dfa`，tag `1.7.0`） |
 | S-KM-04 | [archive/S-KM-04/](archive/S-KM-04/) | 12-29 | Superseded。独立面板和逐条纠正流程由[对话方案](archive/S-KM-04-AUTO/)取代。 |
 | S-KM-04-SKILL | [archive/S-KM-04-SKILL/](archive/S-KM-04-SKILL/) | 12-29 | Superseded。保留独立分发，专用授权与单组预算由[通用工具](archive/S-KM-04-AUTO/)取代。 |
-| S-KM-04-AUTO | [archive/S-KM-04-AUTO/](archive/S-KM-04-AUTO/) | 12-29 | 对话工具与知识挖掘首版已完成本地回归，待发布。 |
-| S-WEB-01 | [archive/S-WEB-01/](archive/S-WEB-01/) | 12-29 | 五栏目官网、版本历史和技能下载已本地验收，尚未部署。 |
+| S-KM-04-AUTO | [archive/S-KM-04-AUTO/](archive/S-KM-04-AUTO/) | 12-29 | 对话工具随 [2.0.0](https://github.com/golddream-y/obsidian-ratel/releases/tag/2.0.0) 发布。[知识挖掘](https://golddream-y.github.io/obsidian-ratel/skills/knowledge-mining/)已独立上架。 |
+| S-WEB-01 | [archive/S-WEB-01/](archive/S-WEB-01/) | 12-29 | [官网](https://golddream-y.github.io/obsidian-ratel/)已部署，已核对使用指南、版本历史、开发者中心和三份官方技能下载。 |
 
 ## 2026-11
 

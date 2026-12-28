@@ -1,6 +1,6 @@
 /**
  * @file site/reference/replay.mjs
- * @description 从固定 Git 提交重放 1.7.0 的指南案例，--export 同步已审核的两项工具。
+ * @description 从固定 Git 提交重放正式版指南案例，--export 同步已审核的两项工具。
  * @module site/reference/replay
  * @depends 仓库根目录的 esbuild、gray-matter、svelte
  */
@@ -10,15 +10,20 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path/posix';
 import { build } from 'esbuild';
 
-const commit = '7674dfa6227af12523151b77c2004659aa05e649';
+const referenceIndex = JSON.parse(readFileSync(new URL('api/manifest.json', import.meta.url), 'utf8'));
+const version = process.argv.includes('--legacy') ? '1.7.0' : referenceIndex.latestStable;
+const read = (path) => readFileSync(new URL('api/' + version + '/' + path, import.meta.url), 'utf8');
+const manifest = JSON.parse(read('manifest.json'));
+const commit = manifest.sourceCommit;
 const git = (...args) => execFileSync('git', args, { cwd: import.meta.dirname, encoding: 'utf8' });
-assert.equal(git('rev-parse', 'refs/tags/1.7.0^{commit}').trim(), commit);
+assert.equal(git('rev-parse', 'refs/tags/' + version + '^{commit}').trim(), commit);
 
 // 关键路径:整个相对导入图从已核验的提交读取，避免误用开发分支上的新定义。
 const paths = new Set(git('ls-tree', '-r', '--name-only', '--full-tree', commit, 'src').split('\n'));
 const bundle = await build({
 	stdin: {
 		contents: `
+		${manifest.vector ? "export {createVectorTools} from 'src/core/vector-tools';" : ''}
 		export {composeToolDefinitions} from 'src/prompts/composer';
 		export {createSearchVaultTool} from 'src/tools/search-vault';
 		export {createReadNoteTool} from 'src/tools/read-note';
@@ -45,7 +50,7 @@ const bundle = await build({
 					contents: git('show', commit + ':' + path),
 					loader: 'ts',
 				}));
-				context.onResolve({ filter: /^(svelte\/store|gray-matter)$/ }, ({ path }) => ({
+				context.onResolve({ filter: /^(svelte\/store|gray-matter|marked)$/ }, ({ path }) => ({
 					path: import.meta.resolve(path),
 					external: true,
 				}));
@@ -57,7 +62,6 @@ const release = await import(
 	'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
 );
 const defs = release.composeToolDefinitions({}, ['search_vault', 'read_note', 'activate_skill']);
-const read = (path) => readFileSync(new URL('api/1.7.0/' + path, import.meta.url), 'utf8');
 const catalog = JSON.parse(read('tools.json'));
 assert.equal(catalog.sourceCommit, commit);
 assert.deepEqual(
@@ -67,7 +71,7 @@ assert.deepEqual(
 if (process.argv.includes('--export')) {
 	// 总表只需维护结果和授权说明，输入定义由固定版本导出。分项始终取自同一批数据。
 	const write = (file, value) =>
-		writeFileSync(new URL('api/1.7.0/' + file, import.meta.url), JSON.stringify(value, null, 2) + '\n');
+		writeFileSync(new URL('api/' + version + '/' + file, import.meta.url), JSON.stringify(value, null, 2) + '\n');
 	catalog.tools = catalog.tools.map((tool, i) => ({ ...tool, ...defs[i] }));
 	write('tools.json', catalog);
 	for (const tool of catalog.tools) write('tools/' + tool.name + '.json', tool);
@@ -152,18 +156,14 @@ await assert.rejects(search([], true, 'unjudgeable').execute(args), { code: 'IND
 await assert.rejects(search([]).execute({ query: '' }));
 await assert.rejects(reader.execute({}));
 await assert.rejects(reader.execute({ path: '无权读取.md' }), /拒绝读取/);
-console.log('1.7.0 工具定义、技能加载与正文注入、搜索及读取分支通过。正文字节数', Buffer.byteLength(injected));
+console.log(version, '工具定义、技能加载与正文注入、搜索及读取分支通过。正文字节数', Buffer.byteLength(injected));
 
-// 预览版没有发布标签，只在指定测试构建对应的工作副本中核对。此检查不启动索引或模型。
-if (process.argv.includes('--preview')) {
-	const { createJiti } = await import('jiti');
-	const jiti = createJiti(import.meta.url);
-	const { createVectorTools } = await jiti.import('../../src/core/vector-tools.ts');
-	const { SkillLoader } = await jiti.import('../../src/skills/skill-loader.ts');
-	const preview = (path) => readFileSync(new URL('api/1.7.1-km.5/' + path, import.meta.url), 'utf8');
-	const reference = JSON.parse(preview('tools.json'));
+// 用正式标签的工具定义核对资料。此检查不读取笔记，不发起模型请求。
+if (manifest.vector) {
+	const reference = JSON.parse(read(manifest.vector.catalog));
+	assert.equal(reference.sourceCommit, commit);
 	const neverOpen = () => assert.fail('核对工具定义时不应访问笔记或生成报告');
-	const run = createVectorTools(neverOpen, neverOpen);
+	const run = release.createVectorTools(neverOpen, neverOpen);
 	try {
 		assert.deepEqual(
 			reference.tools.map(({ name, description, parameters, readOnly }) => ({ name, description, parameters, readOnly })),
@@ -172,8 +172,8 @@ if (process.argv.includes('--preview')) {
 	} finally {
 		run.close();
 	}
-	const sample = preview('authoring.md').split('```markdown\n')[1].split('\n```')[0];
-	const loaded = await new SkillLoader([{
+	const sample = read(manifest.vector.guide).split('```markdown\n')[1].split('\n```')[0];
+	const loaded = await new release.SkillLoader([{
 		rootDir: '.ratel/skills',
 		source: 'vault',
 		listSkillFolders: async () => ['release-review'],
@@ -183,5 +183,5 @@ if (process.argv.includes('--preview')) {
 	assert.equal(loaded.skills[0].manifest.name, 'release-review');
 	assert.equal(loaded.skills[0].manifest.activation, 'auto');
 	assert.ok(Buffer.byteLength(loaded.skills[0].instructions) <= 8192);
-	console.log('预览版向量工具参数与示例加载通过', reference.pluginVersion);
+	console.log('正式版向量工具参数与示例加载通过', reference.pluginVersion);
 }

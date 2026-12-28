@@ -52,10 +52,18 @@ test('首页 - 直达 Obsidian 商店，三个场景共用可暂停的演示', (
 });
 
 test('开发指南 - 向量分析在主文档，旧页面回到同一章节，机器接口仍可单独读取', () => {
-	const stable = '1.7.0';
+	const stable = '2.0.0';
 	const preview = '1.7.1-km.5';
 	const catalog = JSON.parse(read('api/manifest.json'));
 	assert.equal(catalog.latestStable, stable);
+	const ref = JSON.parse(read('api/' + stable + '/manifest.json'));
+	const vector = JSON.parse(read('api/vector/tools.json'));
+	assert.equal(vector.pluginVersion, stable);
+	assert.equal(vector.channel, 'stable');
+	assert.equal(vector.sourceCommit, ref.sourceCommit);
+	assert.equal(vector.tools.length, 7);
+	assert.equal(read('api/authoring.md'), read('api/' + stable + '/authoring.md'));
+	assert.ok(read('api/1.7.0/manifest.json').includes('1.7.0'));
 	assert.ok(!catalog.versions.some((v) => v.pluginVersion === preview));
 	const path = 'developers/index.html';
 	const guide = read('api/authoring.md');
@@ -76,9 +84,9 @@ test('开发指南 - 向量分析在主文档，旧页面回到同一章节，�
 	}
 	for (const prefix of ['', 'vector/']) {
 		assert.ok(article.some((e) => attr(e, 'href') === base + 'api/' + prefix + 'tools.json'));
-		assert.equal(read('api/' + prefix + 'tools.json'), read('api/' + (prefix ? preview : stable) + '/tools.json'));
+		assert.equal(read('api/' + prefix + 'tools.json'), read('api/' + stable + '/' + prefix + 'tools.json'));
 	}
-	assert.equal(read('api/vector/authoring.md'), read('api/' + preview + '/authoring.md'));
+	assert.equal(read('api/vector/authoring.md'), read('api/' + stable + '/vector/authoring.md'));
 	assert.equal(read('developers/' + stable + '/index.html'), read(path));
 	for (const slug of ['vector', preview]) {
 		const alias = elements('developers/' + slug + '/index.html');

@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "ratel-vault",
+  "pluginVersion": "2.0.0",
+  "sourceCommit": "e8ed67f0afca9482cca45bc96a397f7ab520ea32",
+  "environment": "Node.js 24。读取发布提交中的默认工具定义和实现。技能目录、笔记、检索结果及读取失败由内存数据提供。",
+  "reproduce": [
+    "node site/reference/verify.mjs --release",
+    "node site/reference/replay.mjs"
+  ],
+  "prerequisites": "在包含 2.0.0 标签的官网源码仓库根目录运行。重放需要安装根目录开发依赖。",
+  "verified": [
+    "发布标签、插件版本、提交、公开工具列表与分项一致。",
+    "默认描述和参数与 composeToolDefinitions 输出一致。",
+    "decision-check 在 SkillLoader 中加载无警告，经 activate_skill 注入的正文与加载结果一致。",
+    "search_vault 保留路径，编号从 1 起，缺省 topK 为 5。未命中、空查询、INDEX_NOT_READY 和 INDEX_UNVERIFIED 可区分。",
+    "read_note 根据命中路径读取两篇笔记。缺失 path 时拒绝调用，内存读取失败时传递错误。",
+    "七项向量工具的定义、只读标记及技能示例已与发布代码核对。"
+  ],
+  "notVerified": [
+    "真实笔记库、索引生成、检索排序、远端模型和答案质量",
+    "Obsidian 界面、实际授权流程、长原文截断和引用跳转",
+    "第三方 Agent 生成的技能、脚本、打包和商店安装"
+  ]
+}
