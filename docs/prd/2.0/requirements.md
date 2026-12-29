@@ -36,6 +36,10 @@ KS 的认识澄清与确认沉淀、KC 的效力与阶段上下文、KP 的生�
 
 [办公材料工作区](README.md#req-2-ws-001)：大批量、多格式材料和按需配置的工作环境，贯穿上述四个方向。
 
+## REQ-2-UPD-001
+
+[Ratel 新版本提醒](plugin-update-notice.md)让用户在聊天顶栏发现新版本，并按需前往 Obsidian 的第三方插件设置更新。
+
 ## KM-04
 
 [知识发现与价值挖掘](capabilities/knowledge-mining.md)沿用[原功能清单](../requirements.md)的编号。用户可以从同一组材料发现知识联系，核对个人贡献、适用条件和业务结果，再决定哪些经验值得复用。[对应草稿](https://github.com/users/golddream-y/projects/1?pane=issue&itemId=357469102)单独实施，未纳入原故事批次。
