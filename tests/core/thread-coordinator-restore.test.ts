@@ -2,19 +2,18 @@
  * @file tests/core/thread-coordinator-restore.test.ts
  * @description 线程协调器恢复验证 — 重启后跳过是否计入 verified
  * @module tests/core/thread-coordinator-restore
- * 运行: `RATEL_REAL_GEN=1 npx vitest run tests/core/thread-coordinator-restore.test.ts`
+ * 运行: `RATEL_REAL_GEN=1 RATEL_REAL_GEN_ROOT="<generation-dir>" npx vitest run tests/core/thread-coordinator-restore.test.ts`
  */
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { IndexThreadCoordinator, type ThreadIndexClient, type ThreadIndexVault } from '../../src/core/index-thread-coordinator';
 
-const GEN_ROOT = process.env.RATEL_REAL_GEN_ROOT
-	?? '/Users/golddream/ObsidianVault/.obsidian/plugins/ratel-vault/.index/generations/gen-814fcc07587d24a0';
-
 describe.skipIf(!process.env.RATEL_REAL_GEN)('线程协调器恢复', () => {
 	it('重启后跳过已索引文件 - verified 计入', async () => {
-		const filesDir = path.join(GEN_ROOT, 'files');
+		const root = process.env.RATEL_REAL_GEN_ROOT;
+		if (!root) throw new Error('请用 RATEL_REAL_GEN_ROOT 指定测试索引目录');
+		const filesDir = path.join(root, 'files');
 		const receipts = fs.readdirSync(filesDir).filter((n) => n.endsWith('.json'));
 		const paths = receipts.map((n) => JSON.parse(fs.readFileSync(path.join(filesDir, n), 'utf-8')).path);
 		console.log(`  完成记录: ${paths.length} 条`);
@@ -41,7 +40,7 @@ describe.skipIf(!process.env.RATEL_REAL_GEN)('线程协调器恢复', () => {
 		const coordinator = new IndexThreadCoordinator({
 			client,
 			vault,
-			start: { root: GEN_ROOT, generationId: 'gen-814fcc07587d24a0', configFingerprint: 'x'.repeat(64) },
+			start: { root, generationId: path.basename(root), configFingerprint: 'x'.repeat(64) },
 		});
 		const counters = await coordinator.start();
 		console.log(`  跳过调用: ${skippedCalls}, 写入调用: ${writtenCalls}`);

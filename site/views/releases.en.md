@@ -2,11 +2,19 @@
 
 [Full release notes and earlier releases in Chinese](https://github.com/golddream-y/obsidian-ratel/blob/main/CHANGELOG.md)
 
-## [Unreleased]
+## [2.1.2] - 2026-12-29
 
 ### Added
 
-- **New Ratel releases appear in the chat header.** When the website lists a newer stable release, select its version number to open Obsidian's Community plugins settings and check for an update.
+- **New Ratel releases appear in the chat header.** When you open chat, Ratel checks its website for new releases. Select the version number to open Community plugins in Obsidian, where you can check for updates and choose when to install them.
+
+### Changed
+
+- **Simplified the chat header and welcome screen.** Removed the `graph-native` tagline. New chats now open with “What would you like to do with your vault today?”
+
+### Fixed
+
+- **Fixed overlapping chat history and model buttons in narrow sidebars.** Long chat titles and model names are shortened to keep both buttons accessible.
 
 ## [2.1.1] - 2026-12-29
 
