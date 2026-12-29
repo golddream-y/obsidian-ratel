@@ -10,7 +10,8 @@ import { RATEL_PLUGIN_ID } from '../utils/path-safety';
 const INITIAL_DELAY_MS = 3_000;
 const TIMEOUT_MS = 8_000;
 const REFRESH_MS = 6 * 60 * 60 * 1_000;
-const RETRY_MS = 30 * 60 * 1_000;
+// 前两次失败提前重试，之后沿用正常检查间隔。
+const RETRY_DELAYS_MS = [30 * 60 * 1_000, 2 * 60 * 60 * 1_000];
 
 type Listener = (version: string | null) => void;
 type Version = [number, number, number];
@@ -62,6 +63,7 @@ export function createUpdateSubscription(
 	let current: string | null = null;
 	let active: Check | undefined;
 	let nextCheckAt: number | undefined;
+	let consecutiveFailures = 0;
 	let timer: number | undefined;
 	let disposed = false;
 
@@ -96,7 +98,15 @@ export function createUpdateSubscription(
 		active = undefined;
 		const now = Date.now();
 		if (now >= request.deadline) result = undefined;
-		nextCheckAt = Math.min(now, request.deadline) + (result === undefined ? RETRY_MS : REFRESH_MS);
+		let delay = REFRESH_MS;
+		if (result === undefined) {
+			delay = RETRY_DELAYS_MS[consecutiveFailures] ?? REFRESH_MS;
+			consecutiveFailures++;
+		} else {
+			// 有效清单即使没有新版本，也说明检查已经恢复。
+			consecutiveFailures = 0;
+		}
+		nextCheckAt = Math.min(now, request.deadline) + delay;
 		schedule();
 		if (result === undefined || result === current) return;
 		current = result;

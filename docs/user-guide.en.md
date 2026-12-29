@@ -285,7 +285,9 @@ Absolute paths copied from your file manager can be pasted into the input but ar
 | Ratel release checks | Ratel sends a GET request for the [public release list](https://golddream-y.github.io/obsidian-ratel/api/manifest.json) and compares versions locally. The check doesn't call a model, read notes or chats, or send your vault name, installed version, or device ID. |
 | Plugin installation and updates | Official community catalog and the selected plugin's GitHub release. |
 
-Ratel checks for a new release 3 seconds after you first open chat. All chat panes in the same vault share the result. While chat is open, Ratel checks again 6 hours after a successful check and waits at least 30 minutes before retrying a failed check. Closing all chat panes pauses checks. Reopening chat reuses any recent result. Restarting Obsidian allows a fresh check.
+Ratel checks for a new release 3 seconds after you first open chat. All chat panes in the same vault share the result. Closing all chat panes pauses checks. When you reopen chat, Ratel waits only for the time remaining. Restarting Obsidian allows a fresh check.
+
+A successful check resets the failure count and schedules the next check in 6 hours, even if you're up to date. Ratel retries 30 minutes after the first failure, 2 hours after the second consecutive failure, and 6 hours after each further failure.
 
 Chat model keys entered in model settings are automatically synced to Obsidian Keychain for encrypted storage, not written to Ratel's `data.json`. The assistant does not fill them in. Local embeddings do not make remote chat offline. Local Ollama with downloaded embedding assets and no external tools can process work on this machine.
 

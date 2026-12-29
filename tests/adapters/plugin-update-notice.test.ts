@@ -12,6 +12,7 @@ const requestUrl = vi.hoisted(() => vi.fn());
 vi.mock('obsidian', () => ({ requestUrl }));
 
 const SIX_HOURS = 6 * 60 * 60 * 1_000;
+const TWO_HOURS = 2 * 60 * 60 * 1_000;
 const HALF_HOUR = 30 * 60 * 1_000;
 
 function manifest(version = '2.10.0') {
@@ -102,6 +103,47 @@ describe('插件更新提醒', () => {
 		await vi.advanceTimersByTimeAsync(3_000 + HALF_HOUR - 1);
 		expect(listener).toHaveBeenCalledExactlyOnceWith(null);
 		expect(requestUrl).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(listener).toHaveBeenLastCalledWith('2.10.0');
+	});
+
+	it('连续失败 - 超时、无效清单和断网 - 依次等半小时、两小时，之后每六小时再试', async () => {
+		const late = pendingRequest();
+		requestUrl.mockResolvedValueOnce(response(null)).mockRejectedValue(new Error('离线'));
+		const notice = service();
+		const close = notice.subscribe(vi.fn());
+		await vi.advanceTimersByTimeAsync(3_000 + 8_000 + HALF_HOUR - 1);
+		expect(requestUrl).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(1);
+		expect(requestUrl).toHaveBeenCalledTimes(2);
+		close();
+		late(response());
+		await vi.advanceTimersByTimeAsync(HALF_HOUR);
+		const listener = vi.fn();
+		notice.subscribe(listener);
+		await vi.advanceTimersByTimeAsync(TWO_HOURS - HALF_HOUR - 1);
+		expect(requestUrl).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(1);
+		for (const count of [3, 4]) {
+			await vi.advanceTimersByTimeAsync(SIX_HOURS - 1);
+			expect(requestUrl).toHaveBeenCalledTimes(count);
+			await vi.advanceTimersByTimeAsync(1);
+			expect(requestUrl).toHaveBeenCalledTimes(count + 1);
+		}
+		expect(listener).toHaveBeenCalledExactlyOnceWith(null);
+	});
+
+	it('恢复检查 - 成功读取同版清单 - 六小时后若再次失败，从半小时开始重试', async () => {
+		requestUrl.mockResolvedValueOnce(response(null))
+			.mockResolvedValueOnce(response(manifest('2.9.9')))
+			.mockRejectedValueOnce(new Error('离线'));
+		const listener = vi.fn();
+		service().subscribe(listener);
+		await vi.advanceTimersByTimeAsync(3_000 + HALF_HOUR + SIX_HOURS - 1);
+		expect(requestUrl).toHaveBeenCalledTimes(2);
+		await vi.advanceTimersByTimeAsync(HALF_HOUR);
+		expect(requestUrl).toHaveBeenCalledTimes(3);
+		expect(listener).toHaveBeenCalledExactlyOnceWith(null);
 		await vi.advanceTimersByTimeAsync(1);
 		expect(listener).toHaveBeenLastCalledWith('2.10.0');
 	});
