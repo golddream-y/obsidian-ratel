@@ -29,6 +29,11 @@ const approved = {
 		tools: ['search_vault', 'read_note'],
 		vector: { catalog: 'vector/tools.json', guide: 'vector/authoring.md' },
 	},
+	'2.1.1': {
+		commit: '88ea4771fb1612b70608e0e8fa260c609ccddf83',
+		tools: ['search_vault', 'read_note'],
+		vector: { catalog: 'vector/tools.json', guide: 'vector/authoring.md' },
+	},
 };
 const toc = json('api/manifest.json');
 const publicFiles = ['manifest.json'];
