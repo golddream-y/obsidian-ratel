@@ -35,6 +35,8 @@ import { shouldReusePreloadedContext } from './core/preloaded-context';
 import { HookRegistry } from './core/hooks';
 import { ToolRegistry } from './core/tool-registry';
 import { ObsidianVault } from './adapters/obsidian-vault';
+import { createPluginUpdateNotice } from './adapters/plugin-update-notice';
+import type { PluginUpdateNotice } from './core/plugin-update-notice';
 import { PersistenceJson } from './adapters/persistence-json';
 import { mergePluginData } from './adapters/data-json-merge';
 import { OpenAICompatLLM } from './adapters/llm-openai-compat';
@@ -291,6 +293,7 @@ export default class RatelVaultPlugin extends Plugin {
 	settings!: RatelVaultSettings;
 	vault!: ObsidianVault;
 	workspacePort!: WorkspacePort;
+	updateNotice!: PluginUpdateNotice;
 	persistence!: PersistenceJson;
 	llm!: LLMClient;
 	embedding!: EmbeddingPort;
@@ -479,6 +482,8 @@ export default class RatelVaultPlugin extends Plugin {
 		// ==================== 适配器装配 ====================
 		this.vault = new ObsidianVault(this.app);
 		this.workspacePort = new ObsidianWorkspace(this.app, () => this.settingTab);
+		this.updateNotice = createPluginUpdateNotice(this.app, this.manifest?.version ?? '');
+		this.register(() => this.updateNotice.dispose());
 		// 关键路径:Persistence 分文件 sessions 依赖 pluginDir,须在构造前解析绝对路径
 		const adapter = this.app.vault.adapter as FileSystemAdapter;
 		const vaultBase = adapter.getBasePath();

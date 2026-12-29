@@ -683,11 +683,13 @@ export const en: Strings = {
 
   // ==================== ChatStrings ====================
   'chat.header.title': 'Ratel',
-  'chat.header.tagline': 'graph-native',
+  'chat.header.updateLabel': 'Ratel {version} is available',
+  'chat.header.updateHint': 'Update available. Click to open Community plugins.',
+  'chat.header.updateFallback': 'Go to Settings → Community plugins → Check for updates, then click Update next to Ratel.',
   'chat.header.modelChip': 'Switch chat profile: {model}',
   'chat.profileMenu.ariaLabel': 'Saved chat profiles',
   'chat.profileMenu.manageInSettings': 'Manage in settings',
-  'chat.empty.welcome': 'What would you like to look up in your vault?',
+  'chat.empty.welcome': 'What would you like to do with your vault today?',
   'chat.empty.hint': 'Ask a question, or type / for commands',
   'chat.empty.hint.1': 'Ask a question, or type / for commands',
   'chat.empty.hint.2': 'Try "summarize this week\'s notes"',

@@ -68,8 +68,8 @@ describe('soft-aurora-fallback', () => {
 		expect(emptySource).toContain('ParticleText');
 		expect(emptySource).toContain('ratel-empty-brand');
 		expect(emptySource).toContain('justify-content: center');
-		expect(emptySource).toContain('gap: 14px');
-		expect(emptySource).toContain('padding-right: 0.18em');
+		expect(emptySource).not.toContain('ratel-empty-tagline');
+		expect(emptySource).not.toContain('chat.header.tagline');
 		expect(emptySource).not.toContain('EchoText');
 		expect(emptySource).not.toContain('SoftAuroraBackdrop');
 		expect(emptySource).not.toContain('LineWavesBackdrop');
@@ -125,7 +125,7 @@ describe('soft-aurora-fallback', () => {
 		const emptySource = readFileSync(emptyPath, 'utf8');
 		const welcomeSource = readFileSync(welcomePath, 'utf8');
 		expect(emptySource).toContain('width: min(22rem, 100%)');
-		expect(emptySource).toContain('flex-wrap: wrap');
+		expect(emptySource).toMatch(/\.ratel-empty-stage-content\s*\{[^}]*min-width: 0/);
 		expect(welcomeSource).toContain('max-width: 100%');
 		expect(welcomeSource).toContain('is-word-gap');
 		expect(welcomeSource).toContain('margin-right: 0.33em');

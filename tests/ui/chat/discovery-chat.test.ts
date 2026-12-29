@@ -1,6 +1,6 @@
 /**
  * @file tests/ui/chat/discovery-chat.test.ts
- * @description 挂载聊天视图，验证普通技能调用、消息中的报告链接与历史来源位置
+ * @description 挂载聊天视图，验证顶栏更新提示、普通技能调用、消息中的报告链接与历史来源位置
  * @module tests/ui/chat/discovery-chat
  */
 import { createRequire } from 'node:module';
@@ -27,6 +27,7 @@ beforeAll(async () => {
 			export {default as Chat} from './src/ui/chat/ChatView.svelte';
 			export {mount,tick,unmount} from 'svelte';
 			export {publishSettingsSnapshot} from './src/ui/settings-store';
+			export {setLang} from './src/i18n';
 		` },
 		plugins: [esbuildSvelte({compilerOptions: {css:'injected'}})],
 		conditions: ['browser', 'default'], write: false, bundle: true, format: 'iife', globalName: 'chat',
@@ -35,7 +36,14 @@ beforeAll(async () => {
 	bundle = result.outputFiles[0]!.text;
 }, 15000);
 
+function updateService(initial: string | null = null) {
+	const unsubscribe = vi.fn();
+	const version = writable(initial, () => unsubscribe);
+	return { subscribe: version.subscribe, publish: version.set, openSettings: vi.fn(() => true), unsubscribe };
+}
+
 async function mountChat(options: {
+	updateNotice?: ReturnType<typeof updateService>;
 	enabled?: boolean;
 	installed?: boolean;
 	blocked?: boolean;
@@ -54,6 +62,7 @@ async function mountChat(options: {
 	});
 	const ui = runInContext(bundle + '\nchat', dom.getInternalVMContext()) as {
 		Chat: unknown; mount: (comp: unknown, options: object) => object;
+		setLang: (lang: 'zh' | 'en') => void;
 		tick: () => Promise<void>; unmount: (app: object) => Promise<void>; publishSettingsSnapshot: (settings: object) => void;
 	};
 	const skills = ['ordinary', ...(options.installed === false ? [] : ['knowledge-mining'])].map(name => ({
@@ -83,6 +92,7 @@ async function mountChat(options: {
 	const mark = vi.fn();
 	const summarize = vi.fn(async function* () { yield {text:'摘要'}; });
 	const plugin = {
+		updateNotice: options.updateNotice,
 		sessionRuns: new SessionRunRegistry(), settings, rebuildLLM:vi.fn(),
 		breadcrumbs: { mark }, llm: { chat: summarize },
 		userNotice: { toast: vi.fn(), toastError: vi.fn() },
@@ -120,10 +130,104 @@ async function mountChat(options: {
 		input.dispatchEvent(new win.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
 		await flush();
 	};
-	return {doc, input, write, send, flush, ask, sessionRuns:plugin.sessionRuns, matches, activate, appendSkillInstructions, open, openLinkText, revealDiscovery, sessions, pendingAttachments$,
+	return {doc, input, write, send, flush, ask, setLang:ui.setLang, sessionRuns:plugin.sessionRuns, matches, activate, appendSkillInstructions, open, openLinkText, revealDiscovery, sessions, pendingAttachments$,
 		patchUsage: plugin.userStatus.patchContextUsage, mark, summarize, notice:plugin.userNotice,
 		close:async()=>{await ui.unmount(app);win.close();}};
 }
+
+it('新版本提醒 - 空会话收到版本 - 显示可聚焦的入口，点击只打开设置，卸载取消订阅', async () => {
+	const updateNotice = updateService();
+	const chat = await mountChat({updateNotice});
+	try {
+		const header = chat.doc.querySelector('.ratel-header-left')!;
+		expect(header.textContent?.trim()).toBe('');
+		expect(chat.doc.querySelector('.ratel-empty-brand')?.textContent?.trim()).toBe('Ratel.');
+		expect(chat.doc.querySelector('.ratel-welcome-blur')?.textContent).toBe('今天想用知识库做什么？');
+		await chat.write('下一条草稿');
+		chat.input.focus();
+		updateNotice.publish('2.10.0');
+		await chat.flush();
+		expect(chat.doc.activeElement === chat.input).toBe(true);
+		expect(chat.input.value).toBe('下一条草稿');
+		const button = header.querySelector('button')!;
+		expect(button.textContent?.trim()).toBe('2.10.0');
+		expect(button.getAttribute('aria-label')).toContain('2.10.0');
+		expect(chat.doc.defaultView!.getComputedStyle(button).pointerEvents).toBe('auto');
+		button.focus();
+		expect(chat.doc.activeElement).toBe(button);
+		const tip = chat.doc.getElementById(button.getAttribute('aria-describedby')!);
+		expect(tip?.textContent).toBe('发现新版本，点击前往第三方插件更新');
+		button.dispatchEvent(new chat.doc.defaultView!.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+		await chat.flush();
+		expect(tip?.hidden).toBe(true);
+		expect(chat.doc.activeElement).toBe(button);
+		chat.input.focus();
+		button.focus();
+		await chat.flush();
+		expect(tip?.hidden).toBe(false);
+		expect(updateNotice.openSettings).not.toHaveBeenCalled();
+		button.click();
+		await chat.flush();
+		expect(updateNotice.openSettings).toHaveBeenCalledOnce();
+		expect(chat.notice.toast).not.toHaveBeenCalled();
+		expect(chat.ask).not.toHaveBeenCalled();
+		expect(button.isConnected).toBe(true);
+		updateNotice.publish(null);
+		await chat.flush();
+		expect(header.textContent?.trim()).toBe('');
+	} finally { await chat.close(); }
+	expect(updateNotice.unsubscribe).toHaveBeenCalledOnce();
+});
+
+it('新版本提醒 - 设置无法直达 - 保留入口并按当前语言提示手动更新路径', async () => {
+	const updateNotice = updateService('3.0.1');
+	updateNotice.openSettings.mockReturnValue(false);
+	const chat = await mountChat({updateNotice});
+	try {
+		const button = chat.doc.querySelector<HTMLButtonElement>('.ratel-header-left button');
+		expect(button).toBeTruthy();
+		button!.click();
+		expect(chat.notice.toast.mock.calls[0]?.[0]).toContain('设置 → 第三方插件 → 检查更新');
+		chat.setLang('en');
+		await chat.flush();
+		expect(chat.doc.querySelector('.ratel-welcome-blur')?.textContent).toBe('What would you like to do with your vault today?');
+		expect(button!.getAttribute('aria-label')).toContain('3.0.1');
+		expect(chat.doc.querySelector('.ratel-header-left [role="tooltip"]')?.textContent).toContain('Community plugins');
+		button!.click();
+		expect(chat.notice.toast.mock.calls[1]?.[0]).toContain('Settings → Community plugins → Check for updates');
+	} finally { await chat.close(); }
+});
+
+it('新版本提醒 - 生成中收到结果 - 保留词标、停止按钮焦点、阅读位置和任务', async () => {
+	let resume!: () => void;
+	async function* events(): AsyncGenerator<AgentEvent> {
+		yield {type:'message.start',payload:{role:'assistant'}};
+		await new Promise<void>(resolve => {resume=resolve;});
+		yield {type:'message.delta',payload:{text:'生成完成'}};
+	}
+	const updateNotice = updateService();
+	const chat = await mountChat({history:sampleHistory(), updateNotice, replies:[events()]});
+	try {
+		await chat.send('继续');
+		// 生成时输入框被禁用，停止按钮是用户可以聚焦的操作。
+		expect(chat.input.disabled).toBe(true);
+		const stop = chat.doc.querySelector<HTMLButtonElement>('.ratel-stop')!;
+		stop.focus();
+		const messages = chat.doc.querySelector('.ratel-messages')!;
+		messages.scrollTop = 42;
+		updateNotice.publish('2.11.0');
+		await chat.flush();
+		const header = chat.doc.querySelector('.ratel-header-left')!;
+		expect(header.querySelector('button')?.textContent?.trim()).toBe('2.11.0');
+		expect(header.querySelector('.ratel-header-brand')?.textContent?.trim()).toBe('Ratel.');
+		expect(chat.doc.activeElement === stop).toBe(true);
+		expect(messages.scrollTop).toBe(42);
+		expect(chat.sessionRuns.get('a').status).toBe('running');
+		resume();
+		await vi.waitFor(() => expect(chat.doc.body.textContent).toContain('生成完成'));
+		expect(chat.ask).toHaveBeenCalledOnce();
+	} finally { resume?.(); await chat.close(); }
+});
 
 it.each(['ordinary','knowledge-mining'])('选择技能 - %s - 菜单、输入框与气泡没有安装标签且点选仅填入', async name=>{
 	const chat=await mountChat();

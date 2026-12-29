@@ -348,7 +348,9 @@ export interface SettingsStrings {
 // ==================== Chat UI ====================
 export interface ChatStrings {
   'chat.header.title': string;
-  'chat.header.tagline': string;
+  'chat.header.updateLabel': string;
+  'chat.header.updateHint': string;
+  'chat.header.updateFallback': string;
   'chat.header.modelChip': string;
   'chat.profileMenu.ariaLabel': string;
   'chat.profileMenu.manageInSettings': string;

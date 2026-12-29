@@ -255,6 +255,18 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	/** 自动压缩断路器 — 模块级单例,进程内连续失败计数 */
 	const compactCircuit = new CompactCircuitBreaker();
 
+	// 订阅随视图挂载和卸载，切换会话时沿用同一份版本结果。
+	let updateVersion = $state<string | null>(null);
+	let updateHintDismissed = $state(false);
+	const updateHintId = $props.id();
+	onMount(() => plugin.updateNotice?.subscribe(version => { updateVersion = version; }));
+
+	function openUpdateSettings(): void {
+		if (!plugin.updateNotice.openSettings()) {
+			plugin.userNotice.toast(tNow('chat.header.updateFallback'), 8000);
+		}
+	}
+
 	// ==================== 外观热更新 ====================
 	let chatRoot: HTMLElement | undefined;
 	let appearanceUnsub: (() => void) | undefined;
@@ -2620,7 +2632,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			<OrbBackdrop color1="#e8c49a" color2="#c9956c" color3="#3a322c" backgroundColor="#000000" />
 		</div>
 	{/if}
-	<!-- Header — 词标 + 副标同行(原型 brand baseline) + 历史菜单 + 静默 model chip -->
+	<!-- 空态词标放在欢迎区，更新提醒始终在顶栏左侧。 -->
 	<div class="ratel-header">
 		<div class="ratel-header-left">
 			{#if !emptySession}
@@ -2638,8 +2650,32 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					direction="right"
 					accentLast={true}
 				/>
-				<span class="ratel-header-tagline">{$t('chat.header.tagline')}</span>
 			</div>
+			{/if}
+			{#if updateVersion}
+				<div class="ratel-update-wrap">
+					<button
+						class="ratel-header-update"
+						type="button"
+						aria-label={$t('chat.header.updateLabel', { version: updateVersion })}
+						aria-describedby={updateHintId}
+						onfocus={() => { updateHintDismissed = false; }}
+						onpointerenter={() => { updateHintDismissed = false; }}
+						onkeydown={(event) => {
+							if (event.key !== 'Escape' || updateHintDismissed) return;
+							event.stopPropagation();
+							updateHintDismissed = true;
+						}}
+						onclick={openUpdateSettings}
+					>
+						<svg viewBox="0 0 24 24" aria-hidden="true">
+							<path d="M12 19V5m-6 6 6-6 6 6" fill="none" stroke="currentColor"
+								stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" />
+						</svg>
+						<span>{updateVersion}</span>
+					</button>
+					<span class="ratel-update-hint" id={updateHintId} role="tooltip" hidden={updateHintDismissed}>{$t('chat.header.updateHint')}</span>
+				</div>
 			{/if}
 		</div>
 		<!-- 对齐原型 .header-actions:chip + model + 菜单同层定位(编辑标题在菜单行内) -->
@@ -2724,7 +2760,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					e.stopPropagation();
 					toggleProfileMenu();
 				}}
-			>{modelName}</button>
+			><span>{modelName}</span></button>
 			{#if profileMenuOpen}
 				<div class="ratel-chat-profile-menu-float">
 					<ChatProfileMenu
@@ -3048,6 +3084,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	.ratel-chat {
 		position: relative;
+		container: ratel-chat / inline-size;
 		display: flex;
 		flex-direction: column;
 		height: 100%;
@@ -3133,9 +3170,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	.ratel-header-left {
 		display: flex;
 		align-items: center;
-		gap: 8px;
-		min-width: 0;
-		overflow: visible;
+		gap: 6px;
+		flex: none;
+		max-width: 50%;
 	}
 
 	.ratel-header-right {
@@ -3181,13 +3218,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		cursor: not-allowed;
 	}
 
-	/* 安全路径:原型 brand 用 baseline 横排,不是上下堆叠 */
 	.ratel-header-brand {
 		display: flex;
-		align-items: baseline;
-		gap: 8px;
-		min-width: 0;
-		overflow: visible;
+		flex: none;
 	}
 
 	.ratel-header-brand :global(.ratel-echo) {
@@ -3197,14 +3230,74 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		color: var(--text-normal);
 	}
 
-	.ratel-header-tagline {
-		font-size: 11px;
-		font-weight: 450;
+	.ratel-update-wrap {
+		display: flex;
+		position: relative;
+		min-width: 0;
+	}
+
+	.ratel-header-update {
+		/* 空态顶栏让指针穿透，只有可交互的按钮需要接收事件。 */
+		pointer-events: auto;
+		--input-shadow: none;
+		--input-shadow-hover: none;
+		display: inline-flex;
+		align-items: center;
+		gap: 2px;
+		max-width: 100%;
+		height: 26px;
+		padding: 0 4px;
+		border: none;
+		border-radius: 6px;
+		background: transparent;
+		color: var(--text-muted);
+		font-size: 11.5px;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
 		line-height: 1;
-		color: var(--text-faint, var(--text-muted));
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		cursor: pointer;
+	}
+
+	.ratel-header-update svg {
+		flex: none;
+		width: 13px;
+		height: 13px;
+	}
+
+	.ratel-header-update:is(:hover, :focus-visible) {
+		color: var(--text-accent);
+		background: var(--ratel-copper-soft);
+	}
+
+	.ratel-update-hint {
+		position: absolute;
+		top: calc(100% + 6px);
+		inset-inline-start: 0;
+		z-index: 9;
+		width: max-content;
+		max-width: min(24em, 72cqi);
+		padding: 6px 9px;
+		border-radius: 6px;
+		font-size: 12px;
+		line-height: 1.5;
+		text-wrap: balance;
+		background: var(--text-normal);
+		color: var(--background-primary);
+		pointer-events: none;
+		visibility: hidden;
+	}
+
+	/* 补齐与按钮间的空隙，指针移到提示上时仍能阅读。 */
+	.ratel-update-hint::before {
+		content: '';
+		position: absolute;
+		inset: -6px 0 100%;
+	}
+
+	.ratel-update-wrap:hover .ratel-update-hint,
+	.ratel-header-update:focus-visible + .ratel-update-hint {
+		pointer-events: auto;
+		visibility: visible;
 	}
 
 	.ratel-header-model {
@@ -3218,11 +3311,16 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		color: var(--text-muted);
 		cursor: pointer;
 		max-width: 160px;
+		min-width: 48px;
+		transition: border-color 0.15s, color 0.15s;
+	}
+
+	.ratel-header-model span,
+	.ratel-header-update span {
+		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		flex-shrink: 0;
-		transition: border-color 0.15s, color 0.15s;
 	}
 
 	.ratel-header-model:hover,
@@ -3244,7 +3342,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		display: inline-flex;
 		align-items: center;
 		gap: 2px;
-		min-width: 0;
+		min-width: 60px;
 	}
 
 	.ratel-session-chip {
@@ -3319,6 +3417,26 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	.ratel-session-chip.has-bg:not(.is-loading) .ratel-session-chip-ico {
 		display: none;
+	}
+
+	/* 用侧栏实际宽度分配空间，让长标题和模型名先省略，保留历史入口。 */
+	@container ratel-chat (max-width: 385px) {
+		.ratel-header {
+			padding-inline: 10px;
+			gap: 5px;
+		}
+		.ratel-header-left { gap: 2px; }
+		.ratel-header-right { gap: 4px; }
+		.ratel-header-update { padding-inline: 3px; }
+		.ratel-session-chip {
+			max-width: 102px;
+			padding-inline: 7px;
+			gap: 4px;
+		}
+		.ratel-header-model {
+			max-width: 95px;
+			padding-inline: 7px;
+		}
 	}
 
 	@keyframes ratel-bg-pulse {

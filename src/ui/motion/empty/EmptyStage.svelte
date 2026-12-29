@@ -34,7 +34,6 @@
 			gatherDuration={1800}
 			stagger={340}
 		/>
-		<span class="ratel-empty-tagline">{$t('chat.header.tagline')}</span>
 	</div>
 	<div class="ratel-empty-stage-content has-glass">
 		<NoiseTray />
@@ -64,10 +63,7 @@
 		position: relative;
 		z-index: 2;
 		display: flex;
-		flex-wrap: wrap;
-		align-items: baseline;
 		justify-content: center;
-		gap: 14px;
 		max-width: 100%;
 		overflow: visible;
 	}
@@ -78,15 +74,6 @@
 		letter-spacing: -0.03em;
 		color: var(--text-normal);
 		line-height: 1;
-		/* 句点是字号里偏大的圆点，给 tagline 留出空隙，避免和 graph-native 贴在一起 */
-		padding-right: 0.18em;
-	}
-
-	.ratel-empty-tagline {
-		font-size: 12px;
-		font-weight: 450;
-		line-height: 1;
-		color: var(--text-faint, var(--text-muted));
 	}
 
 	.ratel-empty-stage-content {

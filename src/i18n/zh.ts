@@ -353,11 +353,13 @@ const settingsZh: SettingsStrings = {
 
 const chatZh: ChatStrings = {
   'chat.header.title': 'Ratel',
-  'chat.header.tagline': 'graph-native',
+  'chat.header.updateLabel': '发现 Ratel 新版本 {version}',
+  'chat.header.updateHint': '发现新版本，点击前往第三方插件更新',
+  'chat.header.updateFallback': '请打开「设置 → 第三方插件 → 检查更新」，然后点击 Ratel 旁的「更新」。',
   'chat.header.modelChip': '切换对话配置：{model}',
   'chat.profileMenu.ariaLabel': '已保存的对话配置',
   'chat.profileMenu.manageInSettings': '在设置中管理',
-  'chat.empty.welcome': '想从库里查找什么？',
+  'chat.empty.welcome': '今天想用知识库做什么？',
   'chat.empty.hint': '直接提问，或输入 / 看命令',
   'chat.empty.hint.1': '直接提问，或输入 / 看命令',
   'chat.empty.hint.2': '试试「总结这周笔记」',
