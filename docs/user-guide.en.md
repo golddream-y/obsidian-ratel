@@ -206,9 +206,15 @@ When rounds run out, add rounds to that goal or stop for now. The default round 
 
 ### Chats and images
 
-The title button at the top right opens history to restore, create, or delete chats. The adjacent edit button changes the title manually or requests an AI title. Tasks keep running when you switch chats. Return to see earlier tool calls, steps completed in the background and current progress. Sending in a running session queues the message for execution in order. Stop only interrupts the current session. Closing the sidebar or restarting restores the last chat and ends background tasks.
+The title button at the top right opens history to restore, create, or delete chats. The adjacent edit button changes the title manually or requests an AI title. You cannot delete a chat while a task is running, waiting to start, or compressing context.
+
+Tasks keep running when you switch chats. Return to see tool calls, progress and context limit errors. Messages sent during a task run in order, each with the context of its own chat. Stop interrupts the current task and clears that chat’s queue. Closing the sidebar or restarting restores the last chat and ends background tasks.
 
 `/new` starts a chat. `/compact` compresses context sent to the model while keeping visible chat history. Automatic compression near the context limit is enabled by default and can be disabled in Chat model settings. Save important conventions in memory and use goals to retain completion criteria for longer work.
+
+During a reply, the status bar estimates context usage for the current step. Reasoning counts once even when a step calls several tools. After a reply ends or you reopen a chat, the estimate shows what the next turn will carry over. It can drop considerably because the previous turn’s reasoning and text already written to notes are excluded. Your chat history stays intact. Use your provider’s usage records for billing.
+
+Ratel reserves room for each reply. If the current question and required material still exceed the available space after shortening tool results, Ratel stops sending requests. If a message with citations is blocked before the first request, select **Review draft** in the queue to retrieve it. Try `/compact`, remove attachments or work in smaller batches. Check which changes have already been made before asking the model to write again.
 
 Attach images in the input alongside text. They go to the current chat model, which must support vision; text-only models may reject them. Images are stored locally and remain visible in history after restart.
 

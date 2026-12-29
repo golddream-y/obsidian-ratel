@@ -8,6 +8,7 @@
 import type { ChatMessage } from '../ports/llm';
 import type { CompactMarker } from '../ports/persistence';
 import { sanitizeToolMessageOrder } from './tool-message-align';
+import { dedupeToolReasoning } from './tool-batches';
 
 /** 保留最近 N 条 tool 结果不折叠 */
 export const KEEP_RECENT_TOOL_RESULTS = 5;
@@ -164,7 +165,8 @@ function isSuccessfulWrite(messages: ChatMessage[], assistantIndex: number): boo
 	if (!WRITE_TOOLS.has(asst.toolName)) return false;
 	const result = resolveToolResultForward(messages, assistantIndex);
 	if (!result) return false;
-	return !result.content.startsWith('Error:');
+	// 执行阶段的错误以 JSON 字符串保存，权限拒绝则是纯文本。
+	return !result.content.startsWith('Error:') && !result.content.startsWith('"Error:');
 }
 
 /** 告知模型正文在库里。不放进 content，避免被原样写入。面向模型，不走 i18n。 */
@@ -192,8 +194,9 @@ function stripWriteBody(msg: ChatMessage): ChatMessage {
  *
  * @param messages - 待上送的消息序列
  */
-export function offloadStalePayload(messages: ChatMessage[]): ChatMessage[] {
-	const lastUser = findLastUserIndex(messages);
+export function offloadStalePayload(messages: ChatMessage[], nextTurn = false): ChatMessage[] {
+	// 空闲时下一句尚未入库。以末尾为边界，让刚结束的一轮也按历史处理。
+	const lastUser = nextTurn ? messages.length : findLastUserIndex(messages);
 
 	const successfulWriteIndices: number[] = [];
 	for (let i = 0; i < messages.length; i++) {
@@ -205,7 +208,7 @@ export function offloadStalePayload(messages: ChatMessage[]): ChatMessage[] {
 		if (idx > lastUser) keepFullBodyIndex = idx;
 	}
 
-	const offloadedCallIds = new Set<string>();
+	const offloadedResults = new Set<ChatMessage>();
 	const out: ChatMessage[] = [];
 	for (let i = 0; i < messages.length; i++) {
 		const msg = messages[i]!;
@@ -230,15 +233,14 @@ export function offloadStalePayload(messages: ChatMessage[]): ChatMessage[] {
 		}
 		if (offloadWrite) {
 			next = stripWriteBody(next);
-			if (next.toolCallId) offloadedCallIds.add(next.toolCallId);
+			const result = resolveToolResultForward(messages, i);
+			if (result) offloadedResults.add(result);
 		}
 		out.push(next);
 	}
-	if (offloadedCallIds.size === 0) return out;
+	if (offloadedResults.size === 0) return out;
 	return out.map((msg) => {
-		if (msg.role !== 'tool' || !msg.toolCallId || !offloadedCallIds.has(msg.toolCallId)) {
-			return msg;
-		}
+		if (!offloadedResults.has(msg)) return msg;
 		if (msg.content.includes(OFFLOAD_WRITE_NOTE)) return msg;
 		return { ...msg, content: `${msg.content}\n${OFFLOAD_WRITE_NOTE}` };
 	});
@@ -281,13 +283,14 @@ export function extractRestoredNotePaths(
 export function projectView(
 	messages: ChatMessage[],
 	markers: CompactMarker[] | undefined,
+	nextTurn = false,
 ): ProjectedTranscript {
 	const latest = markers?.at(-1);
 	if (!latest) {
 		return {
 			head: [],
 			tail: offloadStalePayload(
-				sanitizeToolMessageOrder(microcompactMessages(messages)),
+				dedupeToolReasoning(sanitizeToolMessageOrder(microcompactMessages(messages))), nextTurn,
 			),
 		};
 	}
@@ -306,7 +309,7 @@ export function projectView(
 	}
 	const tailSlice = messages.slice(latest.afterIndex + 1);
 	const tail = offloadStalePayload(
-		sanitizeToolMessageOrder(microcompactMessages(tailSlice)),
+		dedupeToolReasoning(sanitizeToolMessageOrder(microcompactMessages(tailSlice))), nextTurn,
 	);
 	return { head, tail };
 }

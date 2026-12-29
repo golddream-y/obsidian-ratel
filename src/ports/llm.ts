@@ -29,13 +29,15 @@ export interface LLMClient {
 }
 
 /**
- * 图片附件引用(S-VISION v1.3)— session 里只存 {id, mimeType};
+ * 图片附件引用(S-VISION v1.3)— session 里只存 {id, mimeType, estimatedTokens?}。
  * base64 仅在出站解析副本上出现(见 context-manager.toMessagesResolved),持久层永不含。
  * id = 内容 hash(AttachmentStore 文件名);base64 不含 `data:` 前缀。
  */
 export interface AttachmentRef {
 	id: string;
 	mimeType: string;
+	/** 本地图片估算，旧引用可能缺省。不作为接口参数。 */
+	estimatedTokens?: number;
 	base64?: string;
 }
 
@@ -94,6 +96,8 @@ export interface ChatMessage {
 	attachments?: AttachmentRef[];
 	/** 思考过程全文 — 适配器映射为 API 的 reasoning_content */
 	reasoning?: string;
+	/** 同一次模型响应内的工具批次，仅供本地投影。旧会话无此字段。 */
+	toolBatchId?: string;
 	toolCallId?: string;
 	toolName?: string;
 	toolArgs?: Record<string, unknown>;

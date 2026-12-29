@@ -35,6 +35,8 @@ import {
 	sessionHasSkillInstructions,
 	sessionHasSkillSupersede,
 } from './skill-session-messages';
+import { isSkillChange } from './tool-batches';
+import { projectToolArgsFailures } from './tool-args-history';
 import { projectView } from './compact-project';
 import { joinAgentsBlock, nestedDirs } from '../tools/note-agents';
 // 关键路径:丢前缀可能切散 tool 配对, sanitize 剔除孤立 tool result(Claude 路径无适配器层兜底)
@@ -113,6 +115,8 @@ export interface ContextManagerDeps {
 export class ContextManager {
 	// 只在构造本轮模型请求时还原工具参数和结果。异步保存、UI 和后续轮次只拿到占位记录。
 	private readonly temporaryTools = new Map<ChatMessage, ChatMessage>();
+	/** 仅关联出站副本。最终预算裁剪工具正文时仍须保留目录约束。 */
+	readonly toolGuidance = new WeakMap<ChatMessage, NonNullable<ChatMessage['noteAgents']>>();
 
 	/** 结束本轮后丢弃取证材料，复用 ContextManager 也不会重发。 */
 	clearTemporaryTools(): void { this.temporaryTools.clear(); }
@@ -124,7 +128,7 @@ export class ContextManager {
 		if (temporary) {
 			saved = msg.role === 'tool'
 				? {role:'tool', content:'{"temporary":true}', toolCallId:msg.toolCallId, createdAt:full.createdAt}
-				: {role:'assistant', content:msg.content, toolCallId:msg.toolCallId, toolName:msg.toolName, toolArgs:{}, createdAt:full.createdAt};
+				: {role:'assistant', content:msg.content, toolCallId:msg.toolCallId, toolName:msg.toolName, toolBatchId:msg.toolBatchId, toolArgs:{}, createdAt:full.createdAt};
 			this.temporaryTools.set(saved,full);
 		}
 		session.messages.push(saved);
@@ -222,7 +226,7 @@ export class ContextManager {
 	 * 追加用户消息。
 	 *
 	 * @param content - 用户消息文本。
-	 * @param refs - 可选图片附件引用(S-VISION v1.3);只存 KB 级 {id, mimeType},
+	 * @param refs - 可选图片附件引用(S-VISION v1.3);只存 {id, mimeType, estimatedTokens?},
 	 *               base64 永不入 session(见 AttachmentStore)。
 	 * @throws 在 `load()` 之前调用会抛 'Session not loaded'。
 	 */
@@ -231,7 +235,9 @@ export class ContextManager {
 		const msg: ChatMessage = { role: 'user', content };
 		// 关键路径:有图才写字段,老会话 JSON 不出现空数组污染;引用不含 base64
 		if (refs && refs.length > 0) {
-			msg.attachments = refs.map((r) => ({ id: r.id, mimeType: r.mimeType }));
+			msg.attachments = refs.map(({ id, mimeType, estimatedTokens }) => ({
+				id, mimeType, ...(estimatedTokens ? { estimatedTokens } : {}),
+			}));
 		}
 		session.messages.push(stampCreatedAt(msg));
 		session.updatedAt = Date.now();
@@ -259,7 +265,7 @@ export class ContextManager {
 	 * @param text - 与 tool call 同时产生的 assistant 文本(可为空)。
 	 * @param reasoning - 可选思考过程;含 tool_calls 时 DeepSeek thinking 模式要求后续必回传。
 	 */
-	addAssistantToolCall(toolCall: ToolCall, text: string, reasoning?: string, temporary = false): void {
+	addAssistantToolCall(toolCall: ToolCall, text: string, reasoning?: string, temporary = false, batchId?: string): void {
 		const msg: ChatMessage = {
 			role: 'assistant',
 			content: text,
@@ -268,7 +274,16 @@ export class ContextManager {
 			toolArgs: toolCall.args,
 			toolArgsIssue: toolCall.argsIssue,
 		};
-		if (reasoning) msg.reasoning = reasoning;
+		// 同一批次仅首条保存推理，技能启停可能在两对工具之间插入指令。
+		const history = this.requireSession().messages;
+		let end = history.length;
+		while (isSkillChange(history[end - 1])) end--;
+		const prior = history[end - 2];
+		const result = history[end - 1];
+		const sameBatch = batchId && prior?.role === 'assistant' && prior.toolBatchId === batchId &&
+			result?.role === 'tool' && result.toolCallId === prior.toolCallId;
+		if (batchId) msg.toolBatchId = batchId;
+		if (reasoning && !sameBatch) msg.reasoning = reasoning;
 		this.appendToolMessage(msg, temporary);
 	}
 
@@ -434,11 +449,14 @@ export class ContextManager {
 	/**
 	 * 从历史视图推导已加载的子目录集合（§5.4）。
 	 */
-	loadedNoteAgentsDirs(): Set<string> {
+	loadedNoteAgentsDirs(omitted?: ReadonlySet<NonNullable<ChatMessage['noteAgents']>>): Set<string> {
 		const loaded = new Set<string>();
-		for (const m of this.buildHistoryView()) {
+		for (const m of this.buildHistoryView().tail) {
 			if (m.role !== 'tool') continue;
-			for (const d of m.noteAgents?.dirs ?? []) loaded.add(d);
+			// 最终预算可能因图片、参数或推理再次丢弃旧轮，下次碰到相同目录须重新加载。
+			if (m.noteAgents && !omitted?.has(m.noteAgents)) {
+				for (const d of m.noteAgents.dirs) loaded.add(d);
+			}
 			for (const d of m.noteAgentsStale ?? []) loaded.delete(d);
 		}
 		return loaded;
@@ -447,9 +465,11 @@ export class ContextManager {
 	/**
 	 * 为路径列表加载尚未出现在历史视图中的子目录约束块。
 	 */
-	async loadNoteAgents(paths: string[]): Promise<{ dirs: string[]; text: string } | undefined> {
+	async loadNoteAgents(
+		paths: string[], omitted?: ReadonlySet<NonNullable<ChatMessage['noteAgents']>>,
+	): Promise<{ dirs: string[]; text: string } | undefined> {
 		if (!this.noteAgentsReader || paths.length === 0) return undefined;
-		const loaded = this.loadedNoteAgentsDirs();
+		const loaded = this.loadedNoteAgentsDirs(omitted);
 		const wanted: string[] = [];
 		for (const p of paths) {
 			for (const d of nestedDirs(p)) {
@@ -604,26 +624,28 @@ export class ContextManager {
 	 * @param intent - 意图分类结果,默认 'direct'(向后兼容)
 	 * @returns 消息数组,首条为 system 角色
 	 */
-	toMessages(intent: Intent = 'direct', pendingUser?: ChatMessage, tools = this.deps.getTools()): ChatMessage[] {
+	toMessages(intent: Intent = 'direct', pendingUser?: ChatMessage, tools = this.deps.getTools(), nextTurn = false): ChatMessage[] {
 		const overrides = this.deps.getOverrides();
 		const systemPrompt = composeAgentSystem(
 			intent,
 			{ intent, tools, hostAccessEnabled: this.deps.isHostAccessEnabled?.() },
 			overrides,
 		);
-		const historyView = this.buildHistoryView(pendingUser);
-		const { head, tail } = this.splitHistoryView(historyView);
+		const { head, tail } = this.buildHistoryView(pendingUser, nextTurn);
 
 		// 关键路径:记忆注入位置在 system prompt 之后、检索结果之前,
 		// 让 Agent 在看到检索结果和历史之前先"认识"用户。
 		const messages: ChatMessage[] = [{ role: 'system', content: systemPrompt }];
 		// 关键路径:环境时间紧跟主 system,零工具成本回答「今天几号」。
 		// 关键路径(S-SR-LAYERING):动态段从 injector 拉取;顺序 env → memory → skills 与原实现一致。
-		for (const section of this.injector.buildSections()) {
-			messages.push({ role: 'system', content: section.content });
+		// 临时注入随新问题重建。空闲时只计算可从会话恢复的上下文和固定提示。
+		if (!nextTurn) {
+			for (const section of this.injector.buildSections()) {
+				messages.push({ role: 'system', content: section.content });
+			}
+			messages.push(...this.pruneSearchBlocks(this.searchResultsMessages));
 		}
 		messages.push(
-			...this.pruneSearchBlocks(this.searchResultsMessages),
 			...head.map(withUserSendTime),
 			...tail.map(withUserSendTime),
 		);
@@ -633,24 +655,13 @@ export class ContextManager {
 	/**
 	 * 投影 / 移出 / 裁剪后的历史视图（仍带 noteAgents 字段）。
 	 */
-	private buildHistoryView(pendingUser?: ChatMessage): ChatMessage[] {
+	private buildHistoryView(pendingUser?: ChatMessage, nextTurn = false) {
 		const history = this.session?.messages ?? [];
-		const markers = this.session?.compactMarkers;
 		const current = this.temporaryTools.size ? history.map(m => this.temporaryTools.get(m) ?? m) : history;
-		const { head, tail } = projectView(current, markers);
-		// 引用草稿尚未通过最后一次授权校验，只参与本轮出站副本的裁剪。
-		const prunedTail = this.pruneToolContents(pendingUser ? [...tail, pendingUser] : tail);
-		const trimmedTail = this.trimHistory(prunedTail);
-		return [...head, ...trimmedTail];
-	}
-
-	/** 与 projectView 的 head/tail 分界一致,供 toMessages 插入 system 段 */
-	private splitHistoryView(view: ChatMessage[]): { head: ChatMessage[]; tail: ChatMessage[] } {
-		const history = this.session?.messages ?? [];
-		const markers = this.session?.compactMarkers;
-		const projected = projectView(history, markers);
-		const headLen = projected.head.length;
-		return { head: view.slice(0, headLen), tail: view.slice(headLen) };
+		// 引用确认期间新问题尚未入库，前一轮也已结束。只改变本次投影，不修改历史记录。
+		const { head, tail } = projectView(current, this.session?.compactMarkers, nextTurn || !!pendingUser);
+		const pruned = this.pruneToolContents(pendingUser ? [...tail, pendingUser] : tail);
+		return { head, tail: this.trimHistory(pruned, nextTurn) };
 	}
 
 	/** 出站前把 noteAgents 拼进 content 并删字段。只有过期标记时也要删掉。 */
@@ -658,10 +669,10 @@ export class ContextManager {
 		if (msg.role !== 'tool' || (!msg.noteAgents && !msg.noteAgentsStale)) return msg;
 		const { noteAgents, noteAgentsStale: _stale, ...rest } = msg;
 		if (!noteAgents?.text) return rest;
-		return {
-			...rest,
-			content: `${msg.content}\n\n${noteAgents.text}`,
-		};
+		const suffix = '\n\n' + noteAgents.text;
+		const outbound = { ...rest, content: msg.content + suffix };
+		this.toolGuidance.set(outbound, noteAgents);
+		return outbound;
 	}
 
 	/**
@@ -771,8 +782,8 @@ export class ContextManager {
 	 * @param messages - 投影并经单条上限裁剪后的 tail 消息(不含 head 摘要段)
 	 * @returns 裁剪后的消息数组(可能比输入短、tool 正文可能被压成占位)
 	 */
-	private trimHistory(messages: ChatMessage[]): ChatMessage[] {
-		if (messages.length <= 1) return messages;
+	private trimHistory(messages: ChatMessage[], nextTurn = false): ChatMessage[] {
+		if (!nextTurn && messages.length <= 1) return messages;
 
 		const tokensPerMsg = messages.map((m) =>
 			estimateTokens(m.content + (m.noteAgents?.text ?? '')),
@@ -780,7 +791,7 @@ export class ContextManager {
 		let total = tokensPerMsg.reduce((sum, n) => sum + n, 0);
 		if (total <= this.maxHistoryTokens) return messages;
 
-		const lastUserIdx = messages.findLastIndex((m) => m.role === 'user');
+		const lastUserIdx = nextTurn ? messages.length : messages.findLastIndex((m) => m.role === 'user');
 
 		// 退化:段内无 user(compact 后边界截断等罕见场景)→ 沿用 FIFO,至少留最后 1 条。
 		if (lastUserIdx === -1) {
@@ -793,18 +804,20 @@ export class ContextManager {
 			return sanitizeToolMessageOrder(messages.slice(start));
 		}
 
-		// 步骤 3:丢最后一条 user 之前的更旧消息(从最旧起),直到不超预算或只剩 u..end。
+		// 步骤 3:丢旧历史，保留技能启停指令。较大的技能交给最终预算判断。
 		let start = 0;
+		const retained: ChatMessage[] = [];
 		while (total > this.maxHistoryTokens && start < lastUserIdx) {
-			total -= tokensPerMsg[start]!;
+			const msg = messages[start]!;
+			if (isSkillChange(msg)) retained.push(msg);
+			else total -= tokensPerMsg[start]!;
 			start++;
 		}
 		// 关键路径:丢前缀可能切散 tool 配对, sanitize 剔除孤立 tool result(Claude 路径无适配器层兜底)
-		if (total <= this.maxHistoryTokens) return sanitizeToolMessageOrder(messages.slice(start));
+		if (total <= this.maxHistoryTokens) return sanitizeToolMessageOrder([...retained, ...messages.slice(start)]);
 
 		// 步骤 4:u..end 仍超 — 把窗口内 tool 正文压成占位(大者先),不删 user、不拆配对。
-		// 上游 pruneToolContents 已做过 32k 码点裁,这里是极端兜底;压完仍超则原样上送,
-		// 交由 PTL 重试 / 85% 自动压缩(compact-v2)兜底。
+		// 此处只处理历史正文，最终请求还要经过 fitRequestBudget 校验。
 		const out = messages.slice(start).map((m) => ({ ...m }));
 		const toolOrder: Array<{ rel: number; n: number }> = [];
 		for (let i = start; i < messages.length; i++) {
@@ -824,16 +837,18 @@ export class ContextManager {
 		// 关键路径:三个出口从同一个 start 做 slice,防御须与步骤 3 / FIFO 出口一致;
 		// 本出口的配对完整性依赖「user 之后时序完整」假设,未来中断恢复 / 并行工具可能打破,
 		// 且 Claude 路径无适配器层兜底 — 统一 sanitize 剔除孤立 tool result。
-		return sanitizeToolMessageOrder(out);
+		return sanitizeToolMessageOrder([...retained, ...out]);
 	}
 
 	/**
-	 * 估算当前上下文的 token 数(中英混合权重估算,真值靠 API usage 校准)。
+	 * 估算下一次用户发送会继承的上下文 token 数(中英混合权重估算,真值靠 API usage 校准)。
 	 *
 	 * @returns token 估算值(向上取整)。
 	 */
-	tokenCount(): number {
-		const measured = measureOutbound(this.toMessages()).total;
+	tokenCount(intent: Intent = 'direct'): number {
+		const tools = this.deps.getTools();
+		const projected = projectToolArgsFailures(this.toMessages(intent, undefined, tools, true));
+		const measured = measureOutbound(projected, tools).total;
 		return Math.round(measured * usageCalibrationRatio(this.sessionId));
 	}
 
@@ -841,7 +856,7 @@ export class ContextManager {
 	 * 返回当前上下文使用率快照 — 供 StatusLine / StatusDrawer 显示百分比与详情。
 	 *
 	 * 关键路径:
-	 * - usedTokens 复用 measureOutbound(toMessages()) × usageCalibrationRatio(与 tokenCount 同算法)
+	 * - usedTokens 复用下一轮投影和工具定义的估算，不累加已结束步骤的推理
 	 * - maxTokens 由调用方从 settings.chatModelMaxTokens 传入,避免本类耦合 settings
 	 * - attachmentTokens 由调用方累加 pendingAttachments$ 中每项 estimatedTokens
 	 * - percentage 在 maxTokens=0 时防除零返回 0
@@ -856,8 +871,7 @@ export class ContextManager {
 		attachmentTokens = 0,
 		intent: Intent = 'direct',
 	): { usedTokens: number; maxTokens: number; attachmentTokens: number; percentage: number } {
-		const measured = measureOutbound(this.toMessages(intent)).total;
-		const usedTokens = Math.round(measured * usageCalibrationRatio(this.sessionId));
+		const usedTokens = this.tokenCount(intent);
 		const total = usedTokens + attachmentTokens;
 		const percentage = maxTokens > 0 ? Math.round((total / maxTokens) * 100) : 0;
 		return { usedTokens, maxTokens, attachmentTokens, percentage };

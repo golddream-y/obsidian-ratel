@@ -79,6 +79,7 @@ function createMockHttpRequest(_options: unknown, callback: (res: unknown) => vo
 
 import { OpenAICompatLLM } from '../../src/adapters/llm-openai-compat';
 import type { ChatRequest } from '../../src/ports/llm';
+import { dedupeToolReasoning } from '../../src/core/tool-batches';
 
 /**
  * 把 SSE 事件数组拼接为完整的 SSE text(每行一个 data: 事件,以 [DONE] 结尾)。
@@ -665,5 +666,95 @@ describe('OpenCode Go 会话头', () => {
 		expect(headers['X-Tenant']).toBe('t1');
 		expect(headers['x-opencode-session']).toBeUndefined();
 		expect(Object.entries(headers).filter(([name]) => name.toLowerCase() === 'x-opencode-session').map(([, v]) => v)).toEqual(['caller-value']);
+	});
+});
+
+describe('工具批次的出站协议', () => {
+	type Msg = ChatRequest['messages'][number];
+	function pair(id: string, reasoning?: string, batch?: string, content = ''): Msg[] {
+		return [
+			{ role: 'assistant', content, toolName: 'read_note', toolCallId: id, toolArgs: { path: id }, reasoning, toolBatchId: batch },
+			{ role: 'tool', content: 'result-' + id, toolCallId: id },
+		];
+	}
+	function wire(messages: Msg[]) {
+		const adapter = new OpenAICompatLLM({ apiBase: 'https://example.com', apiKey: 'test', model: 'model' });
+		return (adapter as unknown as {
+			buildRequestBody(req: ChatRequest): { messages: Array<Record<string, unknown>> };
+		}).buildRequestBody({ messages }).messages;
+	}
+
+	it.each([true, false])('批量读取 - 旧会话 %s - 只回传一份思考和全部调用、结果', legacy => {
+		const ids = ['a', 'b', 'c', 'd'];
+		const input = ids.flatMap((id, i) => pair(id, legacy || !i ? '分析' : undefined, legacy ? undefined : 'batch', i ? '' : '先查'));
+		const before = structuredClone(input);
+		expect(wire(input)).toEqual([
+			{ role: 'assistant', content: '先查', reasoning_content: '分析', tool_calls: ids.map(id => ({
+				id, type: 'function', function: { name: 'read_note', arguments: JSON.stringify({ path: id }) },
+			})) },
+			...ids.map(id => ({ role: 'tool', content: 'result-' + id, tool_call_id: id })),
+		]);
+		expect(input).toEqual(before);
+	});
+
+	it('旧批次 - 多次投影 - 幂等且不改写会话，残缺调用保持独立', () => {
+		const history = [...pair('a', '思考'), ...pair('b', '思考'), pair('c', '思考')[0]!];
+		const projected = dedupeToolReasoning(history);
+		expect(projected.filter(msg => msg.reasoning)).toHaveLength(2);
+		expect(projected[0]?.toolBatchId).toBeTruthy();
+		expect(projected[2]?.toolBatchId).toBe(projected[0]?.toolBatchId);
+		expect(projected[4]).toEqual(history[4]);
+		expect(history.filter(msg => msg.reasoning)).toHaveLength(3);
+		expect(dedupeToolReasoning(projected)).toEqual(projected);
+		expect(wire(projected)).toEqual(wire(history));
+	});
+
+	it('同批无思考 - 只根据批次标记合并 - 不注入推理字段', () => {
+		const messages = wire([...pair('a', undefined, 'batch'), ...pair('b', undefined, 'batch')]);
+		expect(messages).toHaveLength(3);
+		expect(messages[0]?.tool_calls).toHaveLength(2);
+		expect(messages[0]).not.toHaveProperty('reasoning_content');
+	});
+
+	it('旧会话 - 缺少同批证据或两个批次相邻 - 不丢失独立步骤', () => {
+		for (const input of [
+			[...pair('a'), ...pair('b')],
+			[...pair('a', '甲'), ...pair('b', '乙')],
+			[...pair('a', '甲'), ...pair('b', '甲', undefined, '新步骤')],
+			[...pair('a', '甲'), ...pair('a', '甲')],
+			[...pair('a', '甲', 'x'), ...pair('b', '甲', 'y')],
+			[...pair('a', '甲'), { role: 'user' as const, content: '再来' }, ...pair('b', '甲')],
+			[...pair('a', '甲'), { role: 'system' as const, content: '新指令' }, ...pair('b', '甲')],
+		]) {
+			expect(wire(input).filter(msg => msg.tool_calls)).toHaveLength(2);
+		}
+	});
+
+	it('首个工具参数错误 - 保留说明和思考并只上送有效调用', () => {
+		const input = [...pair('bad', '分析', 'batch'), ...pair('good', undefined, 'batch')];
+		input[0]!.toolArgsIssue = { kind: 'invalid-json', raw: '私密信息' };
+		const messages = wire(input);
+		expect(JSON.stringify(messages)).not.toContain('私密信息');
+		expect(messages).toEqual([
+			expect.objectContaining({ role: 'assistant', content: expect.stringContaining('未执行'), reasoning_content: '分析',
+				tool_calls: [expect.objectContaining({ id: 'good' })] }),
+			{ role: 'tool', content: 'result-good', tool_call_id: 'good' },
+		]);
+	});
+
+	it('不同步骤复用调用编号，失败记录不能移除下一步的成功结果', () => {
+		const input = [...pair('same', '分析', 'step1'), ...pair('same', '重试', 'step2')];
+		input[0]!.toolArgsIssue = { kind: 'invalid-json', raw: '私密信息' };
+		const messages = wire(input);
+		expect(messages).toHaveLength(3);
+		expect(messages.at(-1)).toMatchObject({ role: 'tool', tool_call_id: 'same', content: 'result-same' });
+	});
+
+	it('同一步中途激活技能，技能指令在配对结果后出现', () => {
+		const skill: Msg = { role: 'system', content: '[skill:demo]\n规则' };
+		const messages = wire([...pair('a', '分析', 'batch'), skill, ...pair('b', undefined, 'batch')]);
+		expect(messages[0]?.tool_calls).toHaveLength(2);
+		expect(messages.map(m => m.role)).toEqual(['assistant', 'tool', 'tool', 'system']);
+		expect(messages.at(-1)).toEqual(skill);
 	});
 });

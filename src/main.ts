@@ -1932,6 +1932,7 @@ export default class RatelVaultPlugin extends Plugin {
 			modelMessage?: string;
 			preloadedContext?: ContextManager;
 			resolveReferences?: () => Promise<string | undefined>;
+			onReferencesDispatched?: (estimatedTokens: number) => void;
 			onRetryWait?: (state: LlmRetryWait | null) => void;
 		},
 	): AsyncIterable<AgentEvent> {
@@ -2095,10 +2096,12 @@ export default class RatelVaultPlugin extends Plugin {
 				for await (const ev of agentLoop(
 					{
 						sessionId,
+						contextWindow: getEffectiveChatModelMaxTokens(this.settings),
 						message,
 						attachments,
 						modelMessage: opts?.modelMessage,
 						resolveReferences: opts?.resolveReferences,
+						onReferencesDispatched: opts?.onReferencesDispatched,
 						onBreadcrumb: (phase, n) => this.breadcrumbs?.mark(phase, sessionId, n),
 						onRetryWait: opts?.onRetryWait,
 					},
@@ -2120,7 +2123,8 @@ export default class RatelVaultPlugin extends Plugin {
 						!opts?.resolveReferences &&
 						shouldRetryAfterOverflow({
 							code: ev.payload.code,
-							toolsAlreadyRun: false,
+							// 工具可能已写库，不能从头重试本轮。
+							toolsAlreadyRun: collectedEvents.some(event => event.type === 'tool.call'),
 							alreadyRetried: attempt > 0,
 						})
 					) {
@@ -2137,24 +2141,24 @@ export default class RatelVaultPlugin extends Plugin {
 					// agentLoop 结束 save 还会把磁盘上刚写的压缩盖掉。
 					const transcript = ctx.getTranscript();
 					const last = transcript.at(-1);
-					let compactOpts: { untilIndex: number } | undefined;
-					if (last?.role === 'user' && last.content === message) {
-						const untilIndex = transcript.length - 2;
-						if (untilIndex >= 0) {
-							compactOpts = { untilIndex };
-						}
+					// 仅允许压缩当前问题之前的历史，重试沿用同一条用户消息。
+					if (last?.role !== 'user' || last.content !== message || signal?.aborted) {
+						const err = { type: 'error' as const, payload: { code: 'CONTEXT_OVERFLOW', message: tNow('loop.contextBudget') } };
+						collectedEvents.push(err);
+						yield err;
+						break;
 					}
 					const r = await compactSession(
 						ctx,
 						this.llm,
 						sessionId,
 						this.settings.promptOverrides,
-						compactOpts,
+						{ untilIndex: transcript.length - 2, signal },
 					);
 					if (r.skipped) {
 						collectedEvents.push({
 							type: 'error',
-							payload: { code: 'LLM_ERROR', message: '上下文过长且无法压缩' },
+							payload: { code: 'CONTEXT_OVERFLOW', message: tNow('loop.contextBudget') },
 						});
 						yield collectedEvents[collectedEvents.length - 1]!;
 						break;

@@ -1053,6 +1053,7 @@ const errorZh: ErrorStrings = {
   'loop.emptyReply': '模型这一步没有返回内容。可以再发一次。',
   'loop.stepLimit': '这一轮步数用完了，可以让我接着做。',
   'loop.privateRequestFailed': '模型请求失败。为保护本轮读取的内容，已省略服务端返回的错误详情。',
+  'loop.contextBudget': '当前请求超出上下文预算，已停止发送。请压缩上下文或缩小本次任务范围。',
   'loop.toolTimeout': '这个工具超时了，没有返回结果。',
   'error.tool.hostAccessOff': '库外访问未打开。请先在设置里打开「允许访问库外」。',
   'error.tool.hostPathInsideVault': '这个路径在当前库里。库内文件请用库内工具。',

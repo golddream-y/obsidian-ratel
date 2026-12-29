@@ -66,7 +66,9 @@ describe('工具参数失败后的同工具恢复', () => {
           if (round++ === 0) {
             yield { text: '', toolCall: { id: 'bad', name: 'apply_patch', ...item.first } };
           } else if (round === 2) {
-            const feedback = req.messages.filter((m) => m.role === 'tool').map((m) => m.content).join('\n');
+            // 参数失败在计量前已投影成模型说明，不能重发原始参数或孤立结果。
+            expect(req.messages.some(m => m.toolCallId === 'bad')).toBe(false);
+            const feedback = req.messages.filter((m) => m.role === 'assistant').map((m) => m.content).join('\n');
             expect(feedback).toContain('apply_patch 未执行');
             expect(feedback).toContain('含 patch 字符串的 JSON 对象');
             yield { text: '', toolCall: { id: 'retry', name: 'apply_patch', ...parseToolArguments(JSON.stringify(retryArgs), 'tool_calls') } };

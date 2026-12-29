@@ -70,7 +70,13 @@
 
 **预算口径**:设窗口 `W`(`getEffectiveChatModelMaxTokens`),`context-budget.ts` 给出输出预留 `outputReserve(W)`、前缀预留 `prefixSlack(W)` 与历史预算 `tailBudget(W) = W − outputReserve − prefixSlack`。系统段与旁路注入走前缀预留,不进 Layer 1 截断;历史与工具结果在 `tailBudget` 内裁剪。
 
-预算、移出、摘要与恢复见 [context-compaction](context-compaction.md)。
+历史预算只约束历史正文。主对话的每一步在派发前还要经过 `fitRequestBudget`，以本次组装的消息和工具定义核对总量。预算、移出、摘要与恢复见 [context-compaction](context-compaction.md)。
+
+### 2.5 一步调用多个工具
+
+会话逐条保存工具调用和结果。同一次模型回复中的调用共享本地 `toolBatchId`，首条调用保留思考。OpenAI 兼容适配器将它们还原为一条带 `tool_calls` 的 assistant 消息，后面按顺序跟随各条 tool 结果。批次内产生的技能启停指令在这些结果之后发送。批次标识只在本地使用。
+
+旧会话没有批次标识。投影先检查连续完整的调用对，仅在思考非空且完全相同、后续调用没有正文、调用编号互异时合并。随后再移出旧轮思考。参数解析失败的调用转换成简短说明，原始参数不参与估算或发送。调用编号可以在其他步骤复用，失败和写入状态按各自配对的结果判断。整个过程不改写原始记录。
 
 ---
 
@@ -191,7 +197,7 @@ ContextManager 侧只承担三件事:
 | 方法 | 作用 |
 |---|---|
 | `toMessages(intent)` | 按 context-compaction 的管线顺序组装上送包 |
-| `getContextUsage(maxTokens)` | 按上送包估算占用,供状态条与发送前触发判断 |
+| `getContextUsage(maxTokens)` | 估算下一轮可继承的上下文，供空闲状态栏、发送前检查和轮后判断使用 |
 | `appendCompactMarker(marker)` | 写入压缩标记并保存,不改 `messages` |
 
 ---

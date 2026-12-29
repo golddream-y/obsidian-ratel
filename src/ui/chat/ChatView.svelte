@@ -78,7 +78,8 @@
 	import { hasChatApiKey } from '../../secrets/ratel-secrets';
 	import { formatChatError } from './chat-error';
 	import { compactSession } from './compact-session';
-	import { loadSessionContextUsage } from './session-context-usage';
+	import { estimateIdleFallback, loadSessionContextUsage } from './session-context-usage';
+	import { FALLBACK_IMAGE_TOKENS } from '../../core/outbound-measure';
 	import { resolveApiUsedTokens } from './context-usage-writeback';
 	import { decidePostTurnCompact, decidePreSendCompact } from './compact-auto';
 	import { reloadPreloadedContextAfterCompact } from '../../core/preloaded-context';
@@ -101,7 +102,7 @@
 import { pickContinueChip, shouldShowContinueChip, truncateObjective } from '../goal/pick-continue-chip';
 import { pickGoalStrip, goalChromeFromStrip } from '../goal/pick-goal-strip';
 import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
-	import { estimateMessagesTokens, estimateTokens } from '../tokens/token-estimator';
+	import { estimateTokens } from '../tokens/token-estimator';
 	import { getEffectiveChatModelMaxTokens } from '../../utils/context-window';
 	import { applyRatelAppearance } from '../appearance/apply-ratel-appearance';
 	import { appearanceRevision } from '../appearance/appearance-store';
@@ -142,8 +143,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		runStep = live?.step ?? 0;
 		llmRequestInFlight = live?.requestInFlight ?? false;
 		goalRoundSteps = live?.goalSteps ?? 0;
-		// 关键路径:按会话恢复压缩句柄 —— 切走切回不丢后台压缩的 abort 能力;无压缩时自然为 null。
-		compactAbort = sessionId ? (compactControllers.get(sessionId) ?? null) : null;
 		refreshQueueUi();
 	}
 
@@ -236,7 +235,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		requestInFlight: boolean;
 		replaying?: Promise<void>;
 		maxTokens: number;
-		attachmentTokens: number;
 		baselineUsed: number;
 		streamingUsed: number;
 		lastToolName: string | undefined;
@@ -468,11 +466,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	});
 	// 关键路径:/compact 压缩进行中标志,控制 loading hint 显示
 	let isCompacting = $state(false);
-	/** 正在压缩的会话 — 切场后不得把旧会话的「压缩中」显示到新会话上。 */
-	let compactingSessionId = $state<string | null>(null);
-	/** 压缩请求的取消句柄 — 用户点停止要能真正中断摘要请求。 */
-	let compactAbort: AbortController | null = null;
-	/** 按会话的压缩取消句柄表 — 切走切回不丢后台压缩的 abort 能力;compactAbort 仅为当前会话镜像。 */
+	/** 按会话的压缩取消句柄表，切回后仍能停止对应摘要。 */
 	const compactControllers = new Map<string, AbortController>();
 
 	// ==================== 对话进度轨 ====================
@@ -656,16 +650,26 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 
 	/**
 	 * 重放该会话在后台期间缓冲的事件。
-	 * 关键路径:仅当 run 仍存活时重放（落盘尚不完整，需要追平）；已终局则落盘即完整，
-	 * 直接丢弃缓冲防重放（否则 delta 会重复追加并随脏 upsert 写坏落盘）。
+	 * 仅当 run 仍存活时重放增量。已终局时正文已落盘，只恢复没有写入历史的错误提示。
 	 */
 	async function replayBufferedEvents(id: string): Promise<void> {
 		const buffered = registry.drainBufferedEvents(id);
 		if (buffered.length === 0) return;
 		if (!registry.hasActiveRun(id)) {
-			// 已终局：落盘即完整，直接丢弃防重放；后台终局的 message.end 未走应用路径，
-			// 标题可能仍是 fallback，补一次（内部 early-return 兜底：无内容/已有真标题时无动作）。
-			if (!(buffered as AgentEvent[]).some(ev=>ev.type==='message.end' && ev.payload.localHandoff)) {
+			// 已终局的正文和工具结果已从磁盘恢复。预算拦截没有助手正文，只补错误提示。
+			const events = buffered as AgentEvent[];
+			const budget = events.find(ev => ev.type === 'error' && ev.payload.code === 'CONTEXT_BUDGET');
+			if (budget?.type === 'error' && registry.get(id).status === 'failed') {
+				messages.push({
+					id: newMessageId(), role: 'assistant', segments: [],
+					chatError: formatChatError(budget.payload.code, budget.payload.message),
+				});
+				// 再次切回仍可查看原因，下一轮开始时随旧缓冲清除。
+				registry.bufferEvent(id, budget);
+			}
+			// 正常完成的后台会话可能仍是默认标题，补一次。
+			if (registry.get(id).status === 'done' && !events.some(ev => ev.type === 'error') &&
+				events.some(ev => ev.type === 'message.end' && ev.payload.completed && !ev.payload.localHandoff)) {
 				void maybeGenerateTitle(id);
 			}
 			return;
@@ -793,8 +797,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			() => plugin.createContext(),
 			s.id,
 			maxTokens,
-			estimateMessagesTokens(messages),
+			estimateIdleFallback(messages),
 		);
+		if (sessionId !== s.id || runCtxBySession.has(s.id)) return;
 		plugin.userStatus.patchContextUsage(usage);
 		await plugin.persistence.setLastSessionId(s.id);
 		sessionDirty = false;
@@ -948,7 +953,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					() => plugin.createContext(),
 					id,
 					maxTokens,
-					estimateMessagesTokens(hydrated),
+					estimateIdleFallback(hydrated),
 				);
 				if (live && live !== runCtxBySession.get(id)) {
 					await loadSessionIntoUi(id);
@@ -969,7 +974,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					// 修复:后台派发时 am 尚未进入 Svelte 数组，必须接回代理，即便没有缓冲事件。
 					live.am = messages[messages.length - 1]!;
 					plugin.userStatus.patchContextUsage({
-						usedTokens: live.baselineUsed + live.streamingUsed, maxTokens: live.maxTokens, source: 'streaming',
+						usedTokens: live.postTurnUsedTokens ?? (live.baselineUsed + live.streamingUsed),
+						maxTokens: live.maxTokens,
+						source: live.postTurnUsedTokens == null ? 'streaming' : 'estimate',
 					});
 					const replay = replayBufferedEvents(id);
 					// 视图负责报告回放异常。后台任务只等待回放结束，不能因视图失败而跳过清理。
@@ -1086,7 +1093,12 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 	}
 
 	async function deleteSessionFromMenu(id: string): Promise<void> {
-		if (switching || isRunning) return;
+		if (switching) return;
+		// 目标会话的执行或摘要仍可能写入，删除后会被迟到的保存重新创建。
+		if (registry.hasCompacting(id) || registry.hasActiveRun(id)) {
+			plugin.userNotice.toast(tNow(registry.hasCompacting(id) ? 'chat.workbar.compacting' : 'chat.session.badgeRunning'), 2500);
+			return;
+		}
 		await plugin.persistence.sessions.delete(id);
 		citationDrafts.delete(id);
 		await plugin.attachments.removeSession(id);
@@ -1367,7 +1379,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			return { type: 'preparing' as const, text: $t('chat.workbar.preparing') };
 		}
 		// 关键路径:压缩按会话归属 —— 切到别的会话后不能继续显示「压缩中」。
-		if (isCompacting && compactingSessionId === sessionId) {
+		if (isCompacting) {
 			return { type: 'compacting' as const, text: $t('chat.workbar.compacting') };
 		}
 		return null;
@@ -1578,23 +1590,23 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		return ctx.tokenCount();
 	}
 
-	async function runCompactInChat(opts: { auto: boolean }) {
+	async function runCompactInChat(opts: { auto: boolean; controller?: AbortController }, targetSessionId = sessionId) {
 		// 关键路径:防止 slash + StatusDrawer 与自动压并发;压缩门控按目标会话判定。
-		const targetSessionId = sessionId;
-		if (registry.hasActiveRun(targetSessionId) || registry.hasCompacting(targetSessionId)) return;
+		// 等待位晋升时只有排队票据，尚无生成任务，仍需执行发送前压缩。
+		if (registry.hasCompacting(targetSessionId) || registry.get(targetSessionId).status === 'running') return;
+		if (!opts.auto && registry.hasActiveRun(targetSessionId)) return;
 
-		isCompacting = true;
-		// 局部快照用于比对;同名状态只负责让 UI 知道「哪个会话在压」,不在闭包里改它。
-		compactingSessionId = targetSessionId;
 		registry.markCompacting(targetSessionId);
-		const controller = new AbortController();
-		compactAbort = controller;
+		const controller = opts.controller ?? new AbortController();
 		compactControllers.set(targetSessionId, controller);
 		const runningId = newMessageId();
-		messages = [
-			...messages,
-			{ id: runningId, role: 'compact', compactPhase: 'running', segments: [] },
-		];
+		if (sessionId === targetSessionId) {
+			isCompacting = true;
+			messages = [
+				...messages,
+				{ id: runningId, role: 'compact', compactPhase: 'running', segments: [] },
+			];
+		}
 
 		try {
 			const ctx = plugin.createContext();
@@ -1615,6 +1627,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				}
 				return;
 			}
+			compactCircuit.succeed(targetSessionId);
+			plugin.breadcrumbs?.mark('compact.result', targetSessionId, 'ok');
 			// 关键路径:切场后只写 persistence,不把旧场 hydrate 进新场 UI
 			if (sessionId !== targetSessionId) return;
 			await ctx.load(targetSessionId);
@@ -1628,8 +1642,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			if (!opts.auto) {
 				new Notice(tNow('chat.compacted'), 2500);
 			}
-			compactCircuit.succeed(targetSessionId);
-			plugin.breadcrumbs?.mark('compact.result', targetSessionId, 'ok');
 			plugin.userStatus.patchContextUsage({
 				usedTokens: ctx.tokenCount(),
 				maxTokens: getEffectiveChatModelMaxTokens(plugin.settings),
@@ -1663,14 +1675,10 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				}, 2500);
 			}
 		} finally {
-			// 关键路径:只复位属主会话的忙态镜像 —— 后启动的压缩盖掉槽位时,先结束者不得清零仍在压的会话。
-			if (compactingSessionId === targetSessionId) {
-				isCompacting = false;
-				compactingSessionId = null;
-			}
-			if (compactAbort === controller) compactAbort = null;
+			if (sessionId === targetSessionId) isCompacting = false;
 			compactControllers.delete(targetSessionId);
 			registry.unmarkCompacting(targetSessionId);
+			if (controller.signal.aborted) pendingPump.delete(targetSessionId);
 			// 关键路径:压缩窗口结束，重泵挂起的派发。
 			for (const sid of [...pendingPump]) {
 				pendingPump.delete(sid);
@@ -1697,9 +1705,18 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		targetSessionId?: string;
 		/** 派发认领票据（队首条目 id）；守卫通过后凭此移除队首，期间被停止/清空则无声结束。 */
 		queuedId?: string;
-		/** 晋升发送：名额已由 pump/终局预留，跳过入队分支与 park 判定，强制 running 开跑。 */
+		/** 晋升发送跳过重复入队，认领队首前再确认并发名额。 */
 		promoted?: boolean;
 	};
+
+	/** 工具结果、推理、图片均已按本步实际出站内容投影，不能继续累加上一步的增量。 */
+	function resetRequestUsage(ctx: RunEventCtx, estimatedTokens: number) {
+		ctx.baselineUsed = estimatedTokens;
+		ctx.streamingUsed = 0;
+		plugin.userStatus.patchContextUsage({
+			usedTokens: estimatedTokens, maxTokens: ctx.maxTokens, attachmentTokens: 0, source: 'streaming',
+		});
+	}
 
 	/**
 	 * Agent 事件消费体 — 由 sendMessage 消费循环与切回重放共用。
@@ -1715,7 +1732,8 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				if (event.payload.sessionId !== ctx.targetSessionId) break;
 				const compactedTokens = await rehydrateCompactMarkersInUi(ctx);
 				if (compactedTokens === undefined || ctx.targetSessionId !== sessionId || abortController !== ctx.ac) break;
-				ctx.baselineUsed = compactedTokens + ctx.attachmentTokens;
+				// 溢出后重试时，用户消息和图片引用已在投影中。
+				ctx.baselineUsed = compactedTokens;
 				ctx.streamingUsed = 0;
 				plugin.userStatus.patchContextUsage({ usedTokens: ctx.baselineUsed, source: 'estimate' });
 				scrollToBottom();
@@ -1723,6 +1741,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			}
 			case 'message.request':
 				llmRequestInFlight = ctx.requestInFlight = true;
+				if (event.payload.estimatedTokens != null) {
+					resetRequestUsage(ctx, event.payload.estimatedTokens);
+				}
 				break;
 			case 'message.delta':
 				llmRequestInFlight = ctx.requestInFlight = false;
@@ -1788,7 +1809,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					stepCompletionTokens,
 				} = event.payload;
 				ctx.postTurnUsedTokens = tokens;
-				ctx.turnCompleted = completed === true;
+				ctx.turnCompleted = completed === true && !event.payload.localHandoff;
 				const apiUsed = resolveApiUsedTokens(event.payload);
 				if (apiUsed != null || stepPromptTokens != null || stepCompletionTokens != null) {
 					ctx.am.tokenUsage = {
@@ -1797,18 +1818,17 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					};
 				}
 				plugin.userStatus.patchContextUsage({
-					usedTokens: apiUsed ?? tokens,
+					usedTokens: tokens,
 					maxTokens: ctx.maxTokens,
 					attachmentTokens: 0,
-					source: apiUsed == null ? 'estimate' : 'api',
+					source: 'estimate',
 				});
 				sessionDirty = true;
-				if (!event.payload.localHandoff) void maybeGenerateTitle();
+				if (ctx.turnCompleted && !ctx.turnFailed && !ctx.ac.signal.aborted) void maybeGenerateTitle();
 				void refreshSessionIndex();
 				break;
 			}
 			case 'error':
-				ctx.turnFailed = true;
 				llmRequestInFlight = ctx.requestInFlight = false;
 				handleAgentError(ctx.am, event.payload.code, event.payload.message, ctx.lastToolName);
 				break;
@@ -1831,7 +1851,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			pendingPump.add(sid);
 			return;
 		}
-		// 晋升发送：名额由 pump 的 claimed 或终局自留空位保证；极窄竞态下瞬时超 cap 可接受、无丢失（认领序列化）。
+		// 异步准备期间名额可能变化，提交时还会复查。
 		void sendMessage({ text: head.text, queuedAttachments: head.attachments, queuedCitations: head.citations, targetSessionId: sid, queuedId: head.id, promoted: true });
 	}
 
@@ -1997,6 +2017,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					fileName: a.fileName,
 					mimeType: a.mimeType,
 					base64: a.base64,
+					estimatedTokens: a.estimatedTokens,
 				}));
 		// 关键路径:按目标会话判定入队（派发必须查 target，不能查当前视图）。
 		// 晋升发送跳过本分支（名额已预留，直接开跑）。
@@ -2039,7 +2060,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		}
 
 		const maxTokens = getEffectiveChatModelMaxTokens(plugin.settings);
-		const attachmentTokens = get(attachmentStore).reduce((s, a) => s + a.estimatedTokens, 0);
+		const attachmentTokens = currentAttachments.reduce((s, a) => s + (a.estimatedTokens ?? FALLBACK_IMAGE_TOKENS), 0);
 
 		// 关键路径:发送前先压 — 尚未 push 本条 user,符合 spec
 		let preCtx = plugin.createContext();
@@ -2061,7 +2082,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			percentage: preSendPercentage,
 			circuitOpen: compactCircuit.isOpen(targetSessionId),
 			// 关键路径:派发送走目标会话的 registry 状态判定；前景调用保持原 mirror 行为。
-			isRunning: dispatched ? registry.hasActiveRun(targetSessionId) : isRunning,
+			isRunning: dispatched ? registry.get(targetSessionId).status === 'running' : isRunning,
 			isCompacting: dispatched ? registry.hasCompacting(targetSessionId) : isCompacting,
 		});
 		plugin.breadcrumbs?.mark(
@@ -2072,7 +2093,10 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		let compactPathTaken = false;
 		if (willPreSendCompact) {
 			plugin.breadcrumbs?.mark('send.compact', targetSessionId);
-			await runCompactInChat({ auto: true });
+			// 发送前取消压缩也取消本次派发，输入、附件或未认领队首仍留给用户。
+			const controller = new AbortController();
+			await runCompactInChat({ auto: true, controller }, targetSessionId);
+			if (controller.signal.aborted) return;
 			compactPathTaken = true;
 		}
 		// 关键路径:compact 写在另一份 ContextManager 上;同 id load 是 no-op,旧 preCtx 看不到 marker
@@ -2125,7 +2149,16 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		// 关键路径:派发认领提交点 — 全部守卫通过后才移除队首；
 		// 期间被停止/清空则无声结束，不开跑（消息已不在队里，不重泵）。
 		if (opts?.queuedId) {
-			if (registry.peekQueue(targetSessionId)?.needsReview) return;
+			const head = registry.peekQueue(targetSessionId);
+			if (!head || head.id !== opts.queuedId || head.needsReview) return;
+			// 压缩或复核引用会让出执行权。名额已被占用时，保留原队首等待下一次派发。
+			if (registry.runningCount() >= maxConcurrentSessions(plugin.settings)) {
+				if (!registry.hasActiveRun(targetSessionId)) {
+					registry.startRun(targetSessionId, 'waiting', null);
+					syncCurrentRunUi();
+				}
+				return;
+			}
 			const claimed = registry.removeQueuedMessage(targetSessionId, opts.queuedId);
 			if (!claimed || claimed.needsReview) return;
 			// 关键路径:队首认领移除队列 — 刷新队列区/行徽（后续 startRun 会再刷一次，幂等）。
@@ -2176,8 +2209,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		if (!dispatched) plugin.userStatus.clearAttachments();
 		// 关键路径:先挂 abortController 再翻 isRunning，避免停钮已显示但 abort 仍为 null
 		const ac = new AbortController();
-		// 关键路径:晋升发送名额已由 pump/终局预留，直接 running 开跑；
-		// 极窄竞态下瞬时超 cap 可接受、无丢失（认领提交点序列化）。
+		// 晋升发送已在认领队首前同步复核名额。
 		const placement = opts?.promoted ? 'running' : decidePlacement(registry.runningCount(), maxConcurrentSessions(plugin.settings));
 		// 关键路径:上轮后台终局已落盘，不能将其残留事件重放到队列中的下一轮。
 		registry.drainBufferedEvents(targetSessionId);
@@ -2221,7 +2253,6 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			goalSteps: 0,
 			requestInFlight: false,
 			maxTokens,
-			attachmentTokens,
 			baselineUsed,
 			streamingUsed: 0,
 			lastToolName: undefined,
@@ -2235,12 +2266,14 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		if (!isBackgroundSend) forceScrollToBottom();
 
 		let referencesDispatched = false;
+		let requestStep = 0;
 		try {
 			// 关键路径(S-VISION v1.3):发送前 write-once 落盘,ask 只传 KB 级引用;
 			// base64 来自入队前拷贝的 currentAttachments,不读 pending 队列(队列已清空)
 			const refs: AttachmentRef[] = [];
 			for (const att of currentAttachments) {
-				refs.push(await plugin.attachments.save(targetSessionId, att));
+				const ref = await plugin.attachments.save(targetSessionId, att);
+				refs.push({ ...ref, estimatedTokens: att.estimatedTokens ?? FALLBACK_IMAGE_TOKENS });
 			}
 			const events = plugin.ask(
 				targetSessionId,
@@ -2254,8 +2287,21 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					resolveReferences: citations?.length ? async()=>{
 						if (!await plugin.knowledgeLaunch.validDraft(targetSessionId,citations)) return;
 						if (ac.signal.aborted || !registry.isRunTokenCurrent(targetSessionId,runId)) return;
-						referencesDispatched = true;
 						return citations.map(c=>c.markdown).join('\n\n');
+					} : undefined,
+					// 复核通过后仍可能因超窗被拦下，真正派发时才消费引用草稿。
+					onReferencesDispatched: citations?.length ? (estimatedTokens) => {
+						referencesDispatched = true;
+						const step = requestStep;
+						const update = () => {
+							if (!registry.isRunTokenCurrent(targetSessionId, runId)) return;
+							if (targetSessionId === sessionId) resetRequestUsage(ctx, estimatedTokens);
+							else registry.bufferEvent(targetSessionId, {
+								type: 'message.request', payload: { step, estimatedTokens },
+							} satisfies AgentEvent);
+						};
+						if (ctx.replaying) void ctx.replaying.then(update);
+						else update();
 					} : undefined,
 					onRetryWait: (state) => {
 						if (targetSessionId === sessionId && abortController === ac) handleRetryWait(state);
@@ -2268,6 +2314,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 				// 修复:切回时先消费积压的工具调用，再处理新结果。
 				if (ctx.replaying) await ctx.replaying;
 				if (!registry.isRunTokenCurrent(targetSessionId, runId)) break;
+				if (event.type === 'message.request') requestStep = event.payload.step;
+				// 失败属于本轮执行，不能依赖前台视图消费事件。
+				if (event.type === 'error') ctx.turnFailed = true;
 				if (targetSessionId !== sessionId) {
 					registry.bufferEvent(targetSessionId, event);
 					continue;
@@ -2325,8 +2374,18 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 			}
 		}
 
-		if (!registry.isRunTokenCurrent(targetSessionId, runId)) return;
-		if (ctx.postTurnUsedTokens === undefined || targetSessionId !== sessionId || switching) return;
+		// finishRun 已收回运行令牌。仅同一轮、同一可见会话可以回写，不覆盖新一轮。
+		const finished = registry.get(targetSessionId);
+		if (finished.runId !== runId || targetSessionId !== sessionId || switching) return;
+		if (ctx.postTurnUsedTokens === undefined) {
+			// 停止或异常时可能收不到 message.end，撤回尚未进入下轮的流式估算。
+			plugin.userStatus.patchContextUsage({
+				usedTokens: preCtx.tokenCount(), maxTokens, attachmentTokens: 0, source: 'estimate',
+			});
+			return;
+		}
+		// 有后续排队消息时交给该条的发送前检查，避免两次摘要。
+		if (finished.status !== 'done' || finished.queue.length > 0) return;
 
 		// 轮后判断看已落盘历史的出站投影，API 用量只反映刚完成的请求。
 		const postTurnPercentage =
@@ -2344,7 +2403,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 		);
 		if (willPostTurnCompact) {
 			plugin.breadcrumbs?.mark('send.compact', targetSessionId);
-			await runCompactInChat({ auto: true });
+			await runCompactInChat({ auto: true }, targetSessionId);
 		}
 	}
 
@@ -2888,7 +2947,7 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					class:ratel-input-shell--goal-paused={goalStrip.kind === 'paused'}
 					class:ratel-beam={chatMotionOn && goalChrome.beam}
 				>
-					<button class="ratel-plus-btn" type="button" onclick={triggerFileInput} aria-label={$t('chat.input.addImage')} disabled={isRunning}>+</button>
+					<button class="ratel-plus-btn" type="button" onclick={triggerFileInput} aria-label={$t('chat.input.addImage')} disabled={isRunning || isCompacting}>+</button>
 					<input bind:this={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" onchange={handleFileSelect} style="display:none;" />
 					<div
 						class="ratel-input-field"
@@ -2922,9 +2981,9 @@ import { goalRevision as goalRevisionStore } from '../goal/goal-revision';
 					</div>
 					<ClickSpark enabled={chatMotionOn} tick={sendSparkTick}>
 						{#snippet children()}
-							<GlareHover enabled={chatMotionOn && !isRunning}>
+							<GlareHover enabled={chatMotionOn && !isRunning && !isCompacting}>
 								{#snippet children()}
-									{#if isRunning}
+									{#if isRunning || isCompacting}
 										<button
 											class="ratel-send ratel-stop"
 											type="button"

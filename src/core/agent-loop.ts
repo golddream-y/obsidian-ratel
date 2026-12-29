@@ -27,8 +27,10 @@ import {
 } from './loop-stability';
 import { tNow } from '../i18n';
 import { getToolArgsIssue, formatToolArgsModelError } from './tool-args';
-import { measureOutbound } from './outbound-measure';
-import { recordUsageCalibration } from './usage-calibration';
+import { fitRequestBudget } from './request-budget';
+import { projectToolArgsFailures } from './tool-args-history';
+import { DEFAULT_CONTEXT_LENGTH_PRESET, presetToTokens } from '../ui/tokens/context-length-presets';
+import { recordUsageCalibration, usageCalibrationRatio } from './usage-calibration';
 import { staleAgentsDirs, touchedNotePaths } from '../tools/note-agents';
 
 /**
@@ -204,13 +206,13 @@ export async function* agentLoop(
 			const toolCalls: ToolCall[] = [];
 			let finishReason: string | null = null;
 			let streamAborted = false;
+			let omittedGuidance: ReadonlySet<NonNullable<ChatMessage['noteAgents']>> | undefined;
 
 			try {
 				// 让 LLM 流式产出;逐步把 text 投递给 UI,toolCall 全部收集(支持一轮多工具)。
 				// 关键路径:signal 穿透到 HTTP 层 — abort 时销毁 socket,首字节 pending 期也能立即停止
 				// 关键路径(S-VISION v1.3):出站前把引用解析回 base64 —— 仅内存瞬态副本,
 				// session 内消息保持 KB 级引用不被污染;store 未注入时原样直通。
-				onBreadcrumb?.('llm.request', step);
 				let sawFirstDelta = false;
 				// 取同一份工具清单，确保问答指引也能看到当前会话临时提供的能力。
 				const definitions = tools.definitions();
@@ -229,9 +231,8 @@ export async function* agentLoop(
 				if (shouldAppendWrapUp(step, effectiveMaxSteps)) {
 					chatMessages = [...chatMessages, { role: 'system', content: tNow('loop.wrapUp') }];
 				}
-				// 关键路径(S-RUN-STATUS-PHASES):消息数组已组装完、请求即将出站。
-				// 意图分类那次小 LLM 调用不发此事件 — 它语义上属于「本地准备」。
-				yield { type: 'message.request', payload: { step } };
+				// 授权引用必须在最后一次界面让出后才解析，校验与派发之间不能再 yield。
+				if (req.resolveReferences) yield { type: 'message.request', payload: { step } };
 				lastUsage = undefined;
 				// 引用不能跟随记忆、意图分类或附件保存提前外发。多步调用逐次复查。
 				if (req.resolveReferences) {
@@ -243,18 +244,41 @@ export async function* agentLoop(
 						break;
 					}
 					chatMessages = overlayLastUserContent(chatMessages, req.message + '\n\n' + references);
-					if (pendingUser) {
-						ctx.addUserMessage(req.message, req.attachments);
-						pendingUser = undefined;
-						// 不在校验与请求之间等待磁盘。与最终保存串行，早期写入失败仍由 finally 再保存。
-						pendingSave = ctx.save().catch(() => devLogger.warn('agent', '引用消息首次保存失败，将在本轮结束时重试'));
-					}
+				}
+				// 每个工具步骤都检查最终请求，包括工具定义、图片、临时材料与续写提示。
+				const budget = fitRequestBudget(projectToolArgsFailures(chatMessages), definitions,
+					req.contextWindow ?? presetToTokens(DEFAULT_CONTEXT_LENGTH_PRESET),
+					usageCalibrationRatio(ctx.sessionId), ctx.toolGuidance);
+				if (!budget.fits) {
+					localHandoff = !!pendingUser;
+					// 本地裁剪已用尽，不能进入服务端首步溢出的压缩重试分支。
+					yield { type: 'error', payload: { code: 'CONTEXT_BUDGET', message: tNow('loop.contextBudget') } };
+					loopExitedViaBreak = true;
+					break;
+				}
+				chatMessages = budget.messages;
+				omittedGuidance = budget.omittedGuidance;
+				if (!req.resolveReferences) {
+					yield { type: 'message.request', payload: { step, estimatedTokens: budget.estimated } };
 				}
 				if (usedTemporary && scoped && (!await scoped.check().catch(() => false) || signal?.aborted)) {
 					yield { type:'error', payload:{code:signal?.aborted ? 'CANCELLED':'LLM_ERROR',message:tNow('knowledge.expired')} };
 					loopExitedViaBreak = true;
 					break;
 				}
+				if (signal?.aborted) {
+					yield { type: 'error', payload: { code: 'CANCELLED', message: '用户取消' } };
+					loopExitedViaBreak = true;
+					break;
+				}
+				if (pendingUser) {
+					ctx.addUserMessage(req.message, req.attachments);
+					pendingUser = undefined;
+					// 校验通过才提交原稿。不在校验与请求之间等待磁盘。
+					pendingSave = ctx.save().catch(() => devLogger.warn('agent', '引用消息首次保存失败，将在本轮结束时重试'));
+				}
+				if (req.resolveReferences) req.onReferencesDispatched?.(budget.estimated);
+				onBreadcrumb?.('llm.request', step);
 				const stream = llm.chat({
 					messages: chatMessages,
 					...(usedTemporary && {singleAttempt:true}),
@@ -299,7 +323,7 @@ export async function* agentLoop(
 						lastUsage = delta.usage;
 						recordUsageCalibration(
 							ctx.sessionId,
-							measureOutbound(chatMessages, definitions).total,
+							budget.measured,
 							delta.usage.promptTokens,
 						);
 					}
@@ -413,8 +437,8 @@ export async function* agentLoop(
 				break;
 			}
 
-			// 关键路径:本轮思考全文在拆分多条 tool_calls 时复用到每条 assistant 消息 —
-			// DeepSeek thinking 模式要求含 tool_calls 的 assistant 都带回 reasoning_content。
+			// 批次以追加位置标识，避免供应商在不同步骤复用 toolCallId 时误合并。
+			const batchId = 'step:' + ctx.getTranscript().length;
 			const turnReasoning = accumulatedReasoning || undefined;
 			sawTool = true;
 
@@ -441,7 +465,7 @@ export async function* agentLoop(
 				if (argsIssue) {
 					const message = temporary ? tNow('notice.toolRejected') : formatToolArgsModelError(tc.name, argsIssue);
 					yield { type: 'tool.result', payload: { name: tc.name, result: `Error: ${message}`, argsIssue:temporary ? undefined : argsIssue } };
-					ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary);
+					ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary, batchId);
 					ctx.addToolResult(tc.id, `Error: ${message}`);
 					accumulatedText = '';
 					continue;
@@ -454,7 +478,7 @@ export async function* agentLoop(
 					} catch (err) {
 						const message = temporary ? tNow('notice.toolRejected') : err instanceof Error ? err.message : String(err);
 						yield { type: 'error', payload: { code: 'TOOL_DENIED', message } };
-						ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary);
+						ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary, batchId);
 						ctx.addToolResult(tc.id, `Error: ${message}`);
 						accumulatedText = '';
 						continue;
@@ -466,7 +490,7 @@ export async function* agentLoop(
 				if (!preDecision.allowed) {
 					const message = temporary ? tNow('notice.toolRejected') : `工具调用被拒绝: ${preDecision.reason ?? '未知原因'}`;
 					yield { type: 'error', payload: { code: 'TOOL_DENIED', message } };
-					ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary);
+					ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary, batchId);
 					ctx.addToolResult(tc.id, `Error: ${message}`);
 					accumulatedText = '';
 					continue;
@@ -475,7 +499,7 @@ export async function* agentLoop(
 				const touched = touchedNotePaths(tc);
 				let block: { dirs: string[]; text: string } | undefined;
 				if (!signal?.aborted) {
-					block = await ctx.loadNoteAgents(touched);
+					block = await ctx.loadNoteAgents(touched, omittedGuidance);
 				}
 				if (signal?.aborted) {
 					yield { type: 'error', payload: { code: 'CANCELLED', message: '用户取消' } };
@@ -575,7 +599,7 @@ export async function* agentLoop(
 				// 第一个工具携带 accumulatedText(模型在工具调用前的文本),后续工具 text 为空,
 				// 避免在上下文中重复插入相同文本。
 				// 安全路径:turnReasoning 整轮复用,满足 thinking 模式 tool 轮回传契约。
-				ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary);
+				ctx.addAssistantToolCall(checkedCall, accumulatedText, turnReasoning, temporary, batchId);
 				const stale = toolFailed ? undefined : staleAgentsDirs(touched);
 				ctx.addToolResult(tc.id, JSON.stringify(result), {
 					...(block ? { noteAgents: block } : {}),

@@ -114,6 +114,18 @@ describe('microcompactMessages', () => {
 });
 
 describe('offloadStalePayload', () => {
+	it('下一轮保留序列化失败的写入正文，复用调用 ID 时只标注成功的那条结果', () => {
+		const failure = JSON.stringify('Error: 拒绝');
+		const out = offloadStalePayload([
+			asstTool('same', 'write_note', { content: '成功' }), tool('same', 'ok'),
+			asstTool('same', 'write_note', { content: '失败' }), tool('same', failure),
+		], true);
+		expect(out[0]?.toolArgs?.content).toBeUndefined();
+		expect(out[1]?.content).toContain('正文已在笔记中');
+		expect(out[2]?.toolArgs?.content).toBe('失败');
+		expect(out[3]?.content).toBe(failure);
+	});
+
 	it('offloadStalePayload - 上轮思考过程 - 不再回传，本轮保留', () => {
 		const first = { role: 'user' as const, content: '先写' };
 		const out = offloadStalePayload([

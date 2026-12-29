@@ -11,6 +11,7 @@ import * as http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import type { LLMClient, ChatRequest, ChatDelta, ToolCall } from '../ports/llm';
+import { dedupeToolReasoning, groupToolCalls } from '../core/tool-batches';
 import { parseToolArguments } from '../core/tool-args';
 import { projectToolArgsFailures } from '../core/tool-args-history';
 import { sanitizeToolMessageOrder } from '../core/tool-message-align';
@@ -556,17 +557,17 @@ export class OpenAICompatLLM implements LLMClient {
 		req: ChatRequest,
 		overrides?: { omitThinking?: boolean },
 	): Record<string, unknown> {
-		const safeMessages = sanitizeToolMessageOrder(projectToolArgsFailures(req.messages));
-		const messages: Record<string, unknown>[] = safeMessages.map((m) => {
+		const safeMessages = sanitizeToolMessageOrder(projectToolArgsFailures(dedupeToolReasoning(req.messages)));
+		const messages: Record<string, unknown>[] = groupToolCalls(safeMessages).map(({ message: m, calls }) => {
 			const msg: Record<string, unknown> = { role: m.role, content: m.content };
-			if (m.role === 'assistant' && m.toolCallId) {
+			if (calls?.length) {
 				// OpenAI 协议要求 content 与 tool_calls 同时存在;空内容置 null。
 				msg.content = m.content || null;
-				msg.tool_calls = [{
-					id: m.toolCallId,
+				msg.tool_calls = calls.map(call => ({
+					id: call.toolCallId,
 					type: 'function',
-					function: { name: m.toolName ?? '', arguments: JSON.stringify(m.toolArgs ?? {}) },
-				}];
+					function: { name: call.toolName ?? '', arguments: JSON.stringify(call.toolArgs ?? {}) },
+				}));
 			}
 			// 安全路径:thinking 模式 + tool_calls 时缺 reasoning_content 会 400
 			if (m.role === 'assistant' && m.reasoning) {

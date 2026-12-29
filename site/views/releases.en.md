@@ -2,6 +2,14 @@
 
 [Full release notes and earlier releases in Chinese](https://github.com/golddream-y/obsidian-ratel/blob/main/CHANGELOG.md)
 
+## [2.1.1] - 2026-12-29
+
+### Fixed
+
+- **Fixed inflated context estimates in long chats.** Ratel counts and sends reasoning once when a step calls several tools. When a reply ends or you reopen a chat, the status bar estimates how much context the next turn will carry over.
+- **Restored automatic compression checks after replies.** If compression starts before you send a message, you can stop it and keep the unsent draft in the input box.
+- **Prevented repeated tool calls when context exceeds the limit.** Each request reserves room for a reply. If required content still exceeds the limit, Ratel stops sending requests and shows the reason even when you return to a background chat.
+
 ## [2.1.0] - 2026-12-29
 
 ### Changed

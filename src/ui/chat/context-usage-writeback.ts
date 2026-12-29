@@ -1,6 +1,6 @@
 /**
  * @file src/ui/chat/context-usage-writeback.ts
- * @description message.end 真值 token 取舍 — 窗口占用看最后一步
+ * @description message.end 最后一步的 API 用量，仅用于消息统计
  * @module ui/chat/context-usage-writeback
  */
 
@@ -14,13 +14,13 @@ export type MessageEndPayload = {
 };
 
 /**
- * 从 message.end 取当前上下文窗口占用。
+ * 从 message.end 取最后一次请求的实际用量。
  *
- * 每一步的 prompt 都含当时的整段历史。各步相加是这一轮的消耗，不是窗口有多满。
- * 最后一步的输入加上该步输出，才是这一轮结束时窗口里的量。
+ * 每一步的 prompt 都含当时的整段历史。下一轮可能不再携带推理等内容，
+ * 状态栏和压缩判断统一使用 tokens 提供的下一轮出站投影。
  *
  * @param payload - message.end 的 payload
- * @returns 窗口占用；最后一步未报告用量时返回 undefined（调用方使用估算）
+ * @returns 最后一步未报告用量时返回 undefined
  */
 export function resolveApiUsedTokens(payload: MessageEndPayload): number | undefined {
 	if (payload.promptTokens != null && payload.completionTokens != null) {

@@ -1709,6 +1709,47 @@ describe('agentLoop', () => {
 });
 
 describe('agentLoop note-agents', () => {
+	it('最终预算移出携带目录约束的旧轮，同目录下次读取会重新加载', async () => {
+		const ctx = new ContextManager(createMockPersistence(), undefined, 8000);
+		await ctx.load('drop-old');
+		ctx.addUserMessage('上一轮', [{ id:'large', mimeType:'image/png', estimatedTokens:4000 }]);
+		ctx.addAssistantToolCall({ id:'old', name:'read_note', args:{path:'Work/a.md'} }, '');
+		ctx.addToolResult('old', 'ok', { noteAgents:{ dirs:['Work'], text:'旧约束' } });
+		ctx.setNoteAgentsReader(async dir => dir === 'Work' ? '重新加载约束' : null);
+		const toolCall = { id: 'new', name: 'read_note', args: { path: 'Work/b.md' } };
+		const llm = createMockLLM([[{ text: '', toolCall }], [{ text: '完成'.repeat(120) }]]);
+		const chat = vi.spyOn(llm, 'chat');
+		const tools = new ToolRegistry();
+		tools.register({
+			definition: { name: 'read_note', description: 'read', parameters: {} },
+			execute: async () => 'ok',
+		});
+		for await (const _ of agentLoop({ sessionId: 'drop-old', message: '读', contextWindow: 4096 },
+			ctx, llm, tools, new HookRegistry())) { /* drain */ }
+		expect(chat.mock.calls[0]?.[0].messages.some(m=>m.content.includes('旧约束'))).toBe(false);
+		expect(chat.mock.calls[1]?.[0].messages.some(m=>m.content.includes('重新加载约束'))).toBe(true);
+	});
+
+	it('预算裁剪大结果时保留目录约束，原始记录不变', async () => {
+		const ctx = new ContextManager(createMockPersistence(), undefined, 8000);
+		ctx.setNoteAgentsReader(async dir => dir === 'Work' ? '必须核对来源' : null);
+		const toolCall = { id: 'call_1', name: 'read_note', args: { path: 'Work/a.md' } };
+		const llm = createMockLLM([[{ text: '', toolCall }], [{ text: '完成'.repeat(120) }]]);
+		const chat = vi.spyOn(llm, 'chat');
+		const tools = new ToolRegistry();
+		tools.register({
+			definition: { name: 'read_note', description: 'read', parameters: {} },
+			execute: async () => 'x'.repeat(16000),
+		});
+		for await (const _ of agentLoop({ sessionId: 'large-note', message: '读', contextWindow: 4096 },
+			ctx, llm, tools, new HookRegistry())) { /* drain */ }
+		const result = chat.mock.calls[1]?.[0].messages.find(m => m.role === 'tool');
+		expect(result?.content).toMatch(/^\[truncated\] chars=16002/);
+		expect(result?.content).toContain('必须核对来源');
+		expect(result?.noteAgents).toBeUndefined();
+		expect(ctx.getTranscript().find(m => m.role === 'tool')?.content).toHaveLength(16002);
+	});
+
 	it('agentLoop - read_note 碰到新目录 - 块在下一次请求里且 tool.result 不含块', async () => {
 		const persistence = createMockPersistence();
 		const ctx = new ContextManager(persistence, undefined, 8000);
@@ -1877,21 +1918,99 @@ describe('带入梳理草稿',()=>{
 		const chat=vi.spyOn(llm,'chat');
 		const classify=vi.fn(async()=>'direct' as const);
 		let atRequest=false;
+		const dispatched = vi.fn();
 		const resolveReferences=vi.fn(async()=>allowed && atRequest ? '本轮限定证据' : undefined);
 		for await (const event of agentLoop({
-			sessionId:'review',message:'只保留用户原稿',resolveReferences,
+			sessionId:'review',message:'只保留用户原稿',resolveReferences,onReferencesDispatched:dispatched,
 		},ctx,llm,new ToolRegistry(),new HookRegistry(),undefined,classify)) {
 			if (event.type==='message.request') atRequest=true;
 		}
 		expect(resolveReferences).toHaveBeenCalledTimes(1);
 		expect(classify).not.toHaveBeenCalled();
 		expect(chat).toHaveBeenCalledTimes(allowed?1:0);
+		expect(dispatched).toHaveBeenCalledTimes(allowed?1:0);
 		if (allowed) {
+			expect(dispatched.mock.calls[0]?.[0]).toBeGreaterThan(0);
 			expect(chat.mock.calls[0]![0].messages.at(-1)?.content).toBe('只保留用户原稿\n\n本轮限定证据');
 			expect(sessions.get('review')?.messages[0]?.content).toBe('只保留用户原稿');
 			expect(JSON.stringify(sessions.get('review'))).not.toContain('本轮限定证据');
 		} else {
 			expect(sessions.has('review')).toBe(false);
 		}
+	});
+});
+
+describe('逐步请求预算', () => {
+	function setup() {
+		const ctx = new ContextManager(createMockPersistence(), undefined, 8000);
+		const tools = new ToolRegistry();
+		const execute = vi.fn(async () => 'ok');
+		tools.register({ definition: { name: 'sample', description: '示例', parameters: {} }, execute });
+		return { ctx, tools, execute };
+	}
+
+	it('同一步调用四个工具 - 只保留一份推理 - 下一轮不再带上推理', async () => {
+		const { ctx, tools } = setup();
+		const reasoning = 'x'.repeat(40000);
+		const llm = createMockLLM([[
+			{ text: '', reasoning },
+			...['a','b','c','d'].map(id => ({ text: '', toolCall: { id, name: 'sample', args: {} } })),
+		], [{ text: '已完成'.repeat(80), finishReason: 'stop' }]]);
+		const chat = vi.spyOn(llm, 'chat');
+		const events: AgentEvent[] = [];
+		for await (const e of agentLoop({ sessionId: 'batch-four', message: '测试', contextWindow: 20000 },
+			ctx, llm, tools, new HookRegistry())) events.push(e);
+		expect(chat).toHaveBeenCalledTimes(2);
+		for (const messages of [ctx.getTranscript(), chat.mock.calls[1]![0].messages]) {
+			const calls = messages.filter(m => m.role === 'assistant' && m.toolCallId);
+			expect(calls.map(m => m.reasoning).filter(Boolean)).toEqual([reasoning]);
+			expect(calls[0]?.toolBatchId).toBeTruthy();
+			expect(new Set(calls.map(m => m.toolBatchId)).size).toBe(1);
+			expect(messages.filter(m => m.role === 'tool').map(m => m.toolCallId)).toEqual(['a','b','c','d']);
+		}
+		const requests = events.filter(e => e.type === 'message.request');
+		expect(requests[1]?.payload.estimatedTokens).toBeGreaterThan(10000);
+		expect(requests[1]?.payload.estimatedTokens).toBeLessThan(15000);
+		expect(events.find(e => e.type === 'message.end')?.payload.tokens).toBeLessThan(4000);
+	});
+
+	it('在请求事件暂停期间取消，不再派发模型请求', async () => {
+		const { ctx, tools } = setup();
+		const llm = createMockLLM([]);
+		const chat = vi.spyOn(llm,'chat');
+		const controller = new AbortController();
+		for await (const e of agentLoop({ sessionId:'abort-request', message:'测试' },
+			ctx, llm, tools, new HookRegistry(), controller.signal)) {
+			if (e.type === 'message.request') controller.abort();
+		}
+		expect(chat).not.toHaveBeenCalled();
+	});
+
+	it('工具执行后推理超出预算 - 不发出超限请求且不重试工具', async () => {
+		const { ctx, tools, execute } = setup();
+		const llm = createMockLLM([[{ text: '', reasoning: 'x'.repeat(20000), toolCall: { id:'a', name:'sample', args:{} } }]]);
+		const chat = vi.spyOn(llm,'chat');
+		const events: AgentEvent[] = [];
+		for await (const e of agentLoop({ sessionId:'large-step', message:'测试', contextWindow:4096 },
+			ctx, llm, tools, new HookRegistry())) events.push(e);
+		expect(chat).toHaveBeenCalledOnce();
+		expect(execute).toHaveBeenCalledOnce();
+		expect(events.find(e => e.type === 'error')?.payload.code).toBe('CONTEXT_BUDGET');
+		expect(ctx.getTranscript().at(-1)?.role).toBe('tool');
+	});
+
+	it('授权引用替换后超过窗口 - 发送前拦下且不保存引用', async () => {
+		const { ctx, tools } = setup();
+		const llm = createMockLLM([]);
+		const chat = vi.spyOn(llm, 'chat');
+		const events: AgentEvent[] = [];
+		const dispatched = vi.fn();
+		for await (const e of agentLoop({ sessionId:'large-ref', message:'测试', contextWindow:4096, onReferencesDispatched:dispatched,
+			resolveReferences:async ()=>'x'.repeat(20000) },ctx,llm,tools,new HookRegistry())) events.push(e);
+		expect(chat).not.toHaveBeenCalled();
+		expect(events.find(e => e.type === 'error')?.payload.code).toBe('CONTEXT_BUDGET');
+		expect(ctx.getTranscript()).toEqual([]);
+		expect(events.find(e => e.type === 'message.end')?.payload.localHandoff).toBe(true);
+		expect(dispatched).not.toHaveBeenCalled();
 	});
 });

@@ -16,19 +16,20 @@ import { getToolArgsIssue,formatToolArgsModelError } from './tool-args';
  *   const safeHistory = projectToolArgsFailures(session.messages);
  */
 export function projectToolArgsFailures(messages: readonly ChatMessage[]): ChatMessage[] {
-	const failedIds=new Set<string>();
-	for(const m of messages) {
-		if(m.role==='assistant'&&m.toolCallId&&getToolArgsIssue(m.toolArgs??{},m.toolArgsIssue)) failedIds.add(m.toolCallId);
-	}
-	return messages.flatMap(m => {
-		// 关键路径:失败调用与结果必须同时移出协议，否则产生孤立 tool 或伪造业务参数。
-		if(m.role==='tool'&&m.toolCallId&&failedIds.has(m.toolCallId)) return [];
-		if(m.role!=='assistant'||!m.toolCallId||!failedIds.has(m.toolCallId)) return [m];
-		const issue=getToolArgsIssue(m.toolArgs??{},m.toolArgsIssue);
-		if(!issue) return [m];
-		const { toolCallId,toolName,toolArgs,toolArgsIssue,...rest }=m;
-		void toolCallId; void toolArgs; void toolArgsIssue;
+	const out: ChatMessage[] = [];
+	for (let i = 0; i < messages.length; i++) {
+		const m = messages[i]!;
+		const issue = m.role === 'assistant' && m.toolCallId && getToolArgsIssue(m.toolArgs ?? {}, m.toolArgsIssue);
+		if (!issue) {
+			out.push(m);
+			continue;
+		}
+		// 供应商可跨步复用 ID，只跳过当前调用紧随的配对结果。
+		const result = messages[i + 1];
+		if (result?.role === 'tool' && result.toolCallId === m.toolCallId) i++;
+		const { toolCallId: _id, toolName, toolArgs: _args, toolArgsIssue: _issue, ...rest } = m;
 		const feedback=`[工具调用未执行] ${formatToolArgsModelError(toolName??'unknown',issue)}`;
-		return [{ ...rest,content: [m.content,feedback].filter(Boolean).join('\n') }];
-	});
+		out.push({ ...rest, content: [m.content, feedback].filter(Boolean).join('\n') });
+	}
+	return out;
 }

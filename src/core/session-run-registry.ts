@@ -16,7 +16,7 @@ export interface QueuedMessage {
 	enqueuedAt: number;
 	citations?: KnowledgeCitation[];
 	needsReview?: boolean;
-	attachments?: { fileName: string; mimeType: string; base64: string }[];
+	attachments?: { fileName: string; mimeType: string; base64: string; estimatedTokens?: number }[];
 }
 
 export interface SessionRunState {

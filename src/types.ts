@@ -34,11 +34,12 @@ export type { IndexActivity } from './core/index-persistence-types';
 export type AgentEvent =
 	| { type: 'message.start'; payload: { role: 'user' | 'assistant' } }
 	// 关键路径(S-RUN-STATUS-PHASES):主 LLM 请求出站标记 — UI 据此把「在途等待」与「本地准备」分成两段
-	| { type: 'message.request'; payload: { step: number } }
+	| { type: 'message.request'; payload: { step: number; estimatedTokens?: number } }
 	| { type: 'message.delta'; payload: { text: string; reasoning?: string } }
 	| {
 			type: 'message.end';
 			payload: {
+				/** 下一轮预计继承的上下文，与接口报告的最后一步用量及累计用量分别记录。 */
 				tokens: number;
 				/** 末步正常给出回答，可继续执行轮后操作。 */
 				completed?: boolean;
@@ -221,6 +222,8 @@ export type WorkerResponse =
  * 关键路径:`sessionId` 关联到 Persistence 存储,主循环据此加载历史消息。
  */
 export interface UserChatRequest {
+	/** 本轮模型窗口，供每次真实请求派发前复核。 */
+	contextWindow?: number;
 	sessionId: string;
 	/** 写入 transcript / UI 的用户原文 */
 	message: string;
@@ -231,6 +234,8 @@ export interface UserChatRequest {
 	modelMessage?: string;
 	/** 每次实际派发前才读取允许出站的引用，不进入历史、意图分类或记忆检索。 */
 	resolveReferences?: () => Promise<string | undefined>;
+	/** 引用通过授权和预算检查后，同步告知本步派发估值。 */
+	onReferencesDispatched?: (estimatedTokens: number) => void;
 	/** 图片附件(S-VISION)— ChatView 从 pendingAttachments$ 取,随消息进 agent-loop */
 	attachments?: AttachmentRef[];
 	/**

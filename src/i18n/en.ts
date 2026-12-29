@@ -1375,6 +1375,7 @@ export const en: Strings = {
   'loop.emptyReply': 'The model returned nothing this step. You can send again.',
   'loop.stepLimit': 'This turn ran out of steps. You can ask me to continue.',
   'loop.privateRequestFailed': 'The model request failed. Server details were omitted to protect material read this turn.',
+  'loop.contextBudget': 'This request exceeds the context budget. Sending stopped. Compact the conversation or reduce the scope of the task.',
   'loop.toolTimeout': 'This tool timed out and returned nothing.',
   'error.tool.hostAccessOff': 'Access outside the vault is off. Turn on “Allow access outside the vault” in settings first.',
   'error.tool.hostPathInsideVault': 'This path is inside the current vault. Use the in-vault tools instead.',

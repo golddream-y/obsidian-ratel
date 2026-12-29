@@ -1053,6 +1053,7 @@ export interface ErrorStrings {
   'loop.emptyReply': string;
   'loop.stepLimit': string;
   'loop.privateRequestFailed': string;
+  'loop.contextBudget': string;
   'loop.toolTimeout': string;
   'error.tool.hostAccessOff': string;
   'error.tool.hostPathInsideVault': string;

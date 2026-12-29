@@ -6,6 +6,21 @@
  */
 
 import type { ContextManager } from '../../core/context-manager';
+import { estimateTokens } from '../tokens/token-estimator';
+import type { Message } from './message-stream/types';
+
+/** 读不到出站投影时，只计最近一次压缩之后的可见正文，避免重算历史推理。 */
+export function estimateIdleFallback(messages: readonly Message[]): number {
+	let used = 0;
+	for (let i = messages.length - 1; i >= 0; i--) {
+		const message = messages[i]!;
+		if (message.role === 'compact' && message.compactPhase === 'done') break;
+		for (const segment of message.segments) {
+			if (segment.type === 'text') used += estimateTokens(segment.text);
+		}
+	}
+	return used;
+}
 
 /** patchContextUsage 用的占用快照 */
 export interface SessionContextUsagePatch {

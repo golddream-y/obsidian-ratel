@@ -7,6 +7,9 @@
 
 import { estimateTokens } from '../ui/tokens/token-estimator';
 
+/** 旧图片引用没有尺寸信息，按一张常规图片粗估，不扫描 base64。 */
+export const FALLBACK_IMAGE_TOKENS = 765;
+
 /** 出站 payload 各分项 token 估算 */
 export interface OutboundMeasure {
 	content: number;
@@ -50,7 +53,7 @@ export function measureOutbound(
 			toolArgsSum += estimateTokens(JSON.stringify(m.toolArgs));
 		}
 		for (const a of m.attachments ?? []) {
-			attachments += a.estimatedTokens ?? 0;
+			attachments += a.estimatedTokens && a.estimatedTokens > 0 ? a.estimatedTokens : FALLBACK_IMAGE_TOKENS;
 		}
 	}
 
