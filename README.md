@@ -87,10 +87,13 @@ Local embeddings need an initial download of the model and runtime assets. Open 
 
 **Review tool permissions before first use. Built-in tools default to Allow, including writing, deleting notes, and changing plugins. Safe mode also permits tools set to Allow.** To require confirmation, set the relevant tools to Ask in **Settings → Ratel → Memory & permissions** and use Safe mode. [Permission details](docs/user-guide.en.md#7-control-permissions-and-data-sharing)
 
+**Updating Ratel.** When the Ratel website lists a newer stable release, the chat header shows an up arrow and the version number. Select it to open Obsidian's **Settings → Community plugins**, then select **Check for updates**. If Obsidian offers an update for Ratel, you decide when to install it. Ratel won't install it automatically.
+
 ## Control your data and changes
 
 - **Local storage:** indexes, chats, and memory stay on this machine. No telemetry. Embeddings are local by default; remote chat still receives the content needed for the task.
 - **Model calls:** chat and its context go to your configured chat endpoint. Remote embedding or reranking, if enabled, sends the relevant text to those endpoints.
+- **Release checks.** Three seconds after you first open chat, Ratel sends a GET request for the [public release list](https://golddream-y.github.io/obsidian-ratel/api/manifest.json). The check uses no model and sends no notes, chats, vault name, installed version, or device ID. While chat is open, Ratel reuses successful results for 6 hours and waits at least 30 minutes after a failure before retrying. It can check again after a restart.
 - **Optional connections:** local models and runtime assets are downloaded initially. Enabled MCP tools connect to their servers. Plugin installation and updates access the official catalog and the selected plugin's GitHub release. The skill store reads the published skill index from `raw.githubusercontent.com` and, only when you install or update a skill, fetches that package's metadata and tarball from `registry.npmjs.org`; there is no background refresh.
 - **Recorded changes:** plugin installation, updates, removal, and configuration changes keep change records and recovery backups. Ask Ratel to inspect the history and restore a specific change.
 - **Host access:** reading or importing outside files and running local commands are off by default. Enable access manually; tool permissions still apply. Danger mode skips confirmation. A tool set to Deny stays blocked.

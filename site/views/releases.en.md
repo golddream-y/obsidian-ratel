@@ -2,6 +2,12 @@
 
 [Full release notes and earlier releases in Chinese](https://github.com/golddream-y/obsidian-ratel/blob/main/CHANGELOG.md)
 
+## [Unreleased]
+
+### Added
+
+- **New Ratel releases appear in the chat header.** When the website lists a newer stable release, select its version number to open Obsidian's Community plugins settings and check for an update.
+
 ## [2.1.1] - 2026-12-29
 
 ### Fixed

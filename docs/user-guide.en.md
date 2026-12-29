@@ -46,6 +46,15 @@ Open chat using the 🦡 ribbon icon. Choose a topic you know exists in your vau
 
 Click a citation or expand the source list to open the original notes. Check relevance and accuracy. Finding relevant notes and opening their sources completes your first use. If nothing matches, try words from the notes or select a known note with `@` before asking.
 
+### Update Ratel
+
+When the Ratel website lists a newer stable release, an up arrow and version number appear on the left of the chat header. You can keep chatting. Ratel won't install the update automatically.
+
+1. Click the version number or focus it with the keyboard and press Enter. If the settings page doesn't open, go to **Settings → Community plugins** in Obsidian.
+2. Select **Check for updates**. If **Update** appears next to Ratel, select it to install the update.
+
+Obsidian may take time to offer a release listed on the website. If you don't see an update yet, check again later. Closing settings leaves the reminder in place until Ratel loads that version or a newer one.
+
 ## 2. Find, understand, and organize notes
 
 ### Find and read
@@ -273,7 +282,10 @@ Absolute paths copied from your file manager can be pasted into the input but ar
 | Remote embeddings or reranking | When enabled, relevant note text or candidate passages go to those endpoints. |
 | First local embedding setup | Model download from ModelScope; WASM runtime download from jsDelivr. |
 | MCP | Connections to enabled servers and tool-call parameters; boundaries depend on the server. |
+| Ratel release checks | Ratel sends a GET request for the [public release list](https://golddream-y.github.io/obsidian-ratel/api/manifest.json) and compares versions locally. The check doesn't call a model, read notes or chats, or send your vault name, installed version, or device ID. |
 | Plugin installation and updates | Official community catalog and the selected plugin's GitHub release. |
+
+Ratel checks for a new release 3 seconds after you first open chat. All chat panes in the same vault share the result. While chat is open, Ratel checks again 6 hours after a successful check and waits at least 30 minutes before retrying a failed check. Closing all chat panes pauses checks. Reopening chat reuses any recent result. Restarting Obsidian allows a fresh check.
 
 Chat model keys entered in model settings are automatically synced to Obsidian Keychain for encrypted storage, not written to Ratel's `data.json`. The assistant does not fill them in. Local embeddings do not make remote chat offline. Local Ollama with downloaded embedding assets and no external tools can process work on this machine.
 
