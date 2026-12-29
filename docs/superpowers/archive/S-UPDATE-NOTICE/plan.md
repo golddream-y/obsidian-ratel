@@ -2,7 +2,7 @@
 
 > 使用 subagent-driven-development 分工实施，逐项测试，先审需求符合性再审代码质量。
 
-**目标**　在聊天顶栏提供轻量提醒并引导至第三方插件设置。见[设计](../specs/2026-12-29-plugin-update-notice.md)和 [REQ-2-UPD-001](../../prd/2.0/plugin-update-notice.md)。
+**目标**　在聊天顶栏提供轻量提醒并引导至第三方插件设置。见[设计](spec.md)和 [REQ-2-UPD-001](../../../prd/2.0/plugin-update-notice.md)。
 
 **架构**　插件持有更新服务，聊天组件只订阅结果和触发导航。纯版本判断及调度独立于 Obsidian，适配器负责官网请求与设置入口。采用 TypeScript、Svelte 5、Obsidian API、Vitest、esbuild。
 
@@ -49,7 +49,7 @@ onMount(() => plugin.updateNotice?.subscribe(version => { updateVersion = versio
 - 全量测试 4,254 项通过，29 项跳过。补充 Esc 收起提示的交互后，复跑提醒、聊天和欢迎区共 72 项，全部通过。类型检查无错误，保留 9 条既有 Svelte 警告。ESLint 和生产构建通过。
 - 使用聊天组件和宿主样式进行隔离渲染，在 320、360、454 像素共 9 组中英文、深浅色与会话状态下检查了按钮点击区域、键盘操作、提示收起和长标题布局。
 - 官网检查 36 项通过，本地预览 101 项检查通过。核对了中英文指南和未发布日志。
-- 开发预览库的三个插件文件均链接到本工作树。设置跳转在模拟宿主验证，尚未重载真实 Obsidian 实测关闭设置后回到原会话。未合并或发布。
+- 开发预览库的三个插件文件均链接到本工作树。设置跳转在模拟宿主验证，尚未重载真实 Obsidian 实测关闭设置后回到原会话。后续合并和验证结果见[执行日志](execution-log.md)。
 
 ## 连续失败重试复测
 

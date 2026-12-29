@@ -1,14 +1,14 @@
 # Ratel 新版本提醒
 
-[REQ-2-UPD-001](../../prd/2.0/plugin-update-notice.md) 已确认，尚无公开 Issue。见[实施计划](../plans/2026-12-29-plugin-update-notice.md)。
+[REQ-2-UPD-001](../../../prd/2.0/plugin-update-notice.md) 已确认，尚无公开 Issue。见[实施计划](plan.md)。
 
 ## 背景和目标
 
-用户希望在聊天时发现新版本，自行决定何时更新。保留[安静升级](2026-12-29-quiet-upgrades.md)的工作区约束。新会话和已有会话共用一个更新入口，不再显示 `graph-native`。
+用户希望在聊天时发现新版本，自行决定何时更新。保留[安静升级](../../specs/2026-12-29-quiet-upgrades.md)的工作区约束。新会话和已有会话共用一个更新入口，不再显示 `graph-native`。
 
 ## 数据来源和判断
 
-官网在正式版发布后同步[版本清单](../../../site/reference/api/manifest.json)。开发分支可能提前改版本，宿主更新缓存也没有公开读取契约。因此以官网公布的稳定版为准，能否安装由 Obsidian 检查。只向固定地址 `https://golddream-y.github.io/obsidian-ratel/api/manifest.json` 发送 GET，不加查询参数、身份信息或库内容，不调用模型、插件安装工具或技能目录。
+官网在正式版发布后同步[版本清单](../../../../site/reference/api/manifest.json)。开发分支可能提前改版本，宿主更新缓存也没有公开读取契约。因此以官网公布的稳定版为准，能否安装由 Obsidian 检查。只向固定地址 `https://golddream-y.github.io/obsidian-ratel/api/manifest.json` 发送 GET，不加查询参数、身份信息或库内容，不调用模型、插件安装工具或技能目录。
 
 只认结构版本 1、插件 ID 为 `ratel-vault`、在正式版本列表内的 `latestStable`。本机及目标均须是合法的三段数字正式版，按主、次、补丁版本依次比较。忽略预览、本机同版或更新、格式错误及非成功响应。
 

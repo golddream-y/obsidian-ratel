@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "pluginId": "ratel-vault",
+  "pluginVersion": "2.1.2",
+  "sourceCommit": "f089d956d5a0da2a08773974559c194587e16023",
+  "catalog": "tools.json",
+  "guide": "authoring.md",
+  "examples": "examples/search-and-read.json",
+  "verification": "verification.json",
+  "remoteExecution": false,
+  "vector": {
+    "catalog": "vector/tools.json",
+    "guide": "vector/authoring.md"
+  }
+}
