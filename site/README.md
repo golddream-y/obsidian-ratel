@@ -41,3 +41,9 @@ node site/smoke.mjs https://golddream-y.github.io/obsidian-ratel/
 ```
 
 浏览器复验中英文指南、商店、引用和开发链接。若发现异常，关闭发布变量，再重新部署上一份已验证产物或恢复原分支来源。网站上线和回滚均不打插件标签。
+
+## 插件与官网联合发布
+
+常规插件发布同步部署官网。先构建插件和官网，在仓库根目录执行 `npm run check:release -- --online`。内置 ratel-config 跟随插件，官方技能保留各自的 npm 版本和最低兼容版本。在线检查读取 npm 与索引登记的仓库，对照技能源码、索引、固定版本安装包和手动下载 ZIP。
+
+正式标签发布后，按[发版流程](../.agents/skills/releasing-obsidian-plugin/SKILL.md)登记新 API 快照并重放示例。执行 `npm --prefix site run check`、`npm run check:release -- --published --online`，部署后执行 `node site/smoke.mjs https://golddream-y.github.io/obsidian-ratel/`。本地检查可省略 `--online`，此时不核验 npm 远端内容。

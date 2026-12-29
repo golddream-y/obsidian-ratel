@@ -15,6 +15,8 @@ jobs:
             artifact-metadata: write
         steps:
             - uses: actions/checkout@v6
+              with:
+                  fetch-depth: 0
 
             - name: Use Node.js
               uses: actions/setup-node@v6
@@ -34,6 +36,12 @@ jobs:
                   npm install --no-fund --no-audit
                   node esbuild.config.mjs production
                   test -f dist/main.js
+
+            - name: Verify website, built-in skill and official downloads
+              run: |
+                  npm ci --prefix site --ignore-scripts --no-fund --no-audit
+                  npm --prefix site run check
+                  npm run check:release
 
             # 安全路径:0.1.2 曾误传与 0.1.1 相同的 main.js(仍含 deprecated display()),
             # 被 Obsidian plugin checker 静默拦截。门禁保证 release 产物不含 this.display()。

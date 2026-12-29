@@ -6,6 +6,7 @@ import { parse } from 'parse5';
 const root = new URL('../dist/', import.meta.url);
 const base = '/obsidian-ratel/';
 const read = (path) => readFileSync(new URL(path, root), 'utf8');
+const stable = JSON.parse(readFileSync(new URL('../reference/api/manifest.json', import.meta.url))).versions.at(-1).pluginVersion;
 const list = () => readdirSync(root, { recursive: true });
 const attr = (el, name) => el.attrs?.find((a) => a.name === name)?.value;
 function* walk(el) {
@@ -53,7 +54,6 @@ test('首页 - 直达 Obsidian 商店，三个场景共用可暂停的演示', (
 });
 
 test('开发指南 - 向量分析在主文档，旧页面回到同一章节，机器接口仍可单独读取', () => {
-	const stable = '2.0.0';
 	const preview = '1.7.1-km.5';
 	const catalog = JSON.parse(read('api/manifest.json'));
 	assert.equal(catalog.latestStable, stable);
@@ -265,7 +265,7 @@ test('静态页面无外部资源请求，所有站内链接、资源和锚点�
 				if (el.tagName === 'link' && attr(el, 'rel') === 'canonical') {
 					const canonical = file.replace('user-guide.en.html', 'user-guide.html').replace(/index\.html$/, '')
 						.replace(/skills\/builtin\/(install-diary-plugins|diary-month-ledger)\/$/, 'skills/$1/')
-						.replace(/developers\/2\.0\.0\/$/, 'developers/');
+						.replace('developers/' + stable + '/', 'developers/');
 					assert.equal(raw, 'https://golddream-y.github.io' + base + canonical);
 					continue;
 				}
@@ -293,7 +293,7 @@ test('双语页面 - 首次访问英文 - 中文切换指向同一页且不复�
 		assert.equal(attr(en.find(el => el.tagName === 'html'), 'lang'), 'en', path);
 		const route = path.replace('user-guide.en.html','user-guide.html').replace(/index\.html$/, '')
 			.replace(/^skills\/builtin\/(install-diary-plugins|diary-month-ledger)\/$/, 'skills/$1/')
-			.replace(/^developers\/2\.0\.0\/$/, 'developers/');
+			.replace('developers/' + stable + '/', 'developers/');
 		assert.equal(attr(alt,'href'), base+'zh/'+route, path);
 		const zh = elements('zh/'+(route.endsWith('/') || !route ? route+'index.html' : route));
 		assert.equal(attr(zh.find(el => el.tagName === 'html'), 'lang'), 'zh-CN', path);

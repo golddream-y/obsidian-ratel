@@ -40,7 +40,7 @@ description: >-
 
 1. 编辑仓库根 `CHANGELOG.md`。官网直接读取这份文件生成中文日志 `/obsidian-ratel/zh/changelog/`。同步更新 `site/views/releases.en.md` 中的英文摘要，生成默认英文日志 `/obsidian-ratel/changelog/`。两份 Markdown 同步新增或转正 `## [Unreleased]`，已发布版本的标题和日期一致。不要手改 `site/dist`。若官网转换后丢失信息，同步调整渲染逻辑和回归测试。
 2. 在仓库根运行 `npm --prefix site run check`（首次先运行 `npm ci --prefix site --ignore-scripts`）。核对 `site/dist/changelog/index.html` 和 `site/dist/zh/changelog/index.html` 中最新条目的标题、分类、内容与顺序。官网只在更新日志展示产品版本号。未发布内容标为「尚未发布」。发布后核对目录和正文的版本号与 Markdown 一致，正文同时显示发布日期，同日发布的版本各自保留。首页、手册、技能商店、开发者中心和分享指南不写产品版本号。保留兼容锚点和机器接口所需版本字段。
-3. 工具接口有变化时运行 `node site/reference/replay.mjs --preview` 核对开发者中心。启动 `node site/preview.mjs` 后运行 `node site/smoke.mjs http://127.0.0.1:4173/obsidian-ratel/`，检查更新日志与商店下载。若将内置技能改为下载，发布插件前还须核实线上 `skills/downloads/*.zip` 链接可用，未就绪时明确提示阻塞。区分本地预览与线上发布，官网部署按单独授权执行。
+3. 正式 API 按已发布标签重放，见阶段 B。启动 `node site/preview.mjs` 后运行 `node site/smoke.mjs http://127.0.0.1:4173/obsidian-ratel/`，检查更新日志与商店下载。若将内置技能改为下载，发布插件前还须核实线上 `skills/downloads/*.zip` 链接可用，未就绪时明确提示阻塞。区分本地预览与线上发布，常规插件发布包含官网同步部署。
 
 参照物是**上一 tag 里用户已经拿到的能力**，不是本分支开发时间线。
 
@@ -94,6 +94,9 @@ description: >-
 - 隐私：`git grep` 本机路径 / 密钥。changelog 里 `/Users/…` 占位可以。
 - 预览可选：只链 Obsidian Sandbox，禁止动日常主库。
 
+- 联合检查：先完成插件生产构建和官网 check，再运行 `npm run check:release -- --online`。核对插件、锁文件、最低宿主版本、内置 ratel-config、双语日志、官网快照和技能索引。在线模式校验 npm 固定版本、完整性和实际安装文件与官网 ZIP、源码是否一致。
+- 官方技能独立发版。内容未变就保留原版本及已验证的最低 Ratel 版本。内容有变时核对新包版本、npm 发布结果和索引后再上线，不覆盖已发布版本。检查命令只读远端，不替代发布。
+
 ### A6. 发版说明确认（硬闸）
 
 以仓库根 `CHANGELOG.md` 的本版段落为唯一发版文案。GitHub Release 只使用对应标签的本版原文，完整版本历史保留在仓库和官网。
@@ -101,16 +104,19 @@ description: >-
 1. 核对标签、清单版本和本版标题一致。运行 `node scripts/release-changelog.mjs X.Y.Z` 提取本版段落，检查正文非空、无重复条目、无误入的历史章节。提取失败或版本不一致时停止发布。
 2. 在对话中原样贴出本版标题、日期、分类和条目。说明官网与 Markdown 的核对结果，分别标明本地构建和线上状态。自动检查结果仅供参考。
 3. 等待用户确认本版文案。若用户修改文字，重新执行 A2 和本节核对，再次原样贴出修订版。
-4. 确认文案和授权发布是两个决定。进入阶段 B 仍需用户明确说「发」。官网部署另行确认。
+4. 确认文案和授权发布是两个决定。进入阶段 B 仍需用户明确说「发」。用户确认发布即包含官网、双语日志、开发者中心和技能目录同步，不再另问是否一起发。用户明确限制范围时按其指令执行。
 
 ## 阶段 B — 用户说「发」之后
 
 1. 提交：`release: X.Y.Z — <changelog 那句用户能看懂的话>`
 2. fast-forward `develop` 和 `main`
-3. **如本次升级依赖新增的官网下载包**，先按[站点维护说明](../../../site/README.md)核对部署授权，在未打标签时推送获准的分支，完成官网部署。用同一提交执行线上 smoke，并验证下载包能解压、加载。站点未就绪或未获部署授权时，保留插件标签待发。若线上已具备本次需要的全部资源，只需核验。
+3. **如本次升级依赖新增的官网下载包**，先按[站点维护说明](../../../site/README.md)在未打标签时推送获准的分支，完成官网部署。用同一提交执行线上 smoke，并验证下载包能解压、加载。站点未就绪时，保留插件标签待发。若线上已具备本次需要的全部资源，只需核验。
 4. 核对发布提交后执行 `git tag X.Y.Z` 和 `git push origin main develop <feat-branch> X.Y.Z`。已推送分支时只推标签。
 5. 等 workflow `Release Obsidian plugin` 绿
 6. 核对 Release：非 draft；核对正文与本版更新日志相同；附件只有 `main.js`、`manifest.json`、`styles.css`
+
+7. 即使工具定义未变也更新官网机器接口。以正式标签的提交新增 `site/reference/api/<版本>/`，同步清单、latestStable、来源提交、验证链接和 `site/reference/verify.mjs` 的审核记录。保留历史目录。运行 `node site/reference/replay.mjs` 重放该标签，核实新版本的工具定义和示例后再提交。
+8. 运行 `npm --prefix site run check` 和 `npm run check:release -- --published --online`。快进发布分支，等官网部署完成，运行 `node site/smoke.mjs https://golddream-y.github.io/obsidian-ratel/`。检查实际部署的标签、日志、技能索引和附件。插件和官网分别记录成功或失败，重试官网不得改动已发标签。
 
 不包含社区商店 PR。CI 绿了 BRAT 就能拉该 tag。
 

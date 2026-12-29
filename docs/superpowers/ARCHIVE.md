@@ -11,14 +11,14 @@
 
 > **统计口径**:「条」= 下方按月索引表的**数据行数**(同一 spec 多次归档按多行计);「目录」= `archive/` 下的目录个数。两者分别统计,不相加。
 
-**按月归档记录数**(共 105 条,95 个目录)
+**按月归档记录数**(共 106 条,96 个目录)
 
 ```mermaid
 xychart-beta
     title "按月归档记录数"
     x-axis ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11", "2026-12"]
     y-axis "记录数" 0 --> 25
-    bar [17, 23, 25, 19, 12, 1, 8]
+    bar [17, 23, 25, 19, 12, 1, 9]
 ```
 
 **归档形态分布**
@@ -27,7 +27,7 @@ xychart-beta
 
 ```mermaid
 pie showData title 归档形态分布
-    "完成归档" : 91
+    "完成归档" : 92
     "Abandoned(未实施/中途废弃)" : 3
     "Superseded(被取代)" : 11
 ```
@@ -46,6 +46,7 @@ pie showData title 归档形态分布
 | S-KM-04-SKILL | [archive/S-KM-04-SKILL/](archive/S-KM-04-SKILL/) | 12-29 | Superseded。保留独立分发，专用授权与单组预算由[通用工具](archive/S-KM-04-AUTO/)取代。 |
 | S-KM-04-AUTO | [archive/S-KM-04-AUTO/](archive/S-KM-04-AUTO/) | 12-29 | 对话工具随 [2.0.0](https://github.com/golddream-y/obsidian-ratel/releases/tag/2.0.0) 发布。[知识挖掘](https://golddream-y.github.io/obsidian-ratel/skills/knowledge-mining/)已独立上架。 |
 | S-WEB-01 | [archive/S-WEB-01/](archive/S-WEB-01/) | 12-29 | [官网](https://golddream-y.github.io/obsidian-ratel/)已部署，已核对使用指南、版本历史、开发者中心和三份官方技能下载。 |
+| S-EXTENSIONS | [archive/S-EXTENSIONS/](archive/S-EXTENSIONS/) | 12-29 | 技能与连接器、双语官网、运行中会话恢复。随 2.1.0 发布（`eaf3580`） |
 
 ## 2026-11
 

@@ -2,7 +2,7 @@
 
 ## 目标与架构
 
-实现[交互设计](../specs/2026-12-29-extensions.md)。沿用 TypeScript、Svelte 5、Obsidian Modal 和静态站点生成器。官网、管理界面和会话恢复可独立验证。
+实现[交互设计](spec.md)。沿用 TypeScript、Svelte 5、Obsidian Modal 和静态站点生成器。官网、管理界面和会话恢复可独立验证。
 
 ## 文件与步骤
 

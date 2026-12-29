@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "pluginId": "ratel-vault",
-  "latestStable": "2.0.0",
+  "latestStable": "2.1.0",
   "versions": [
     {
       "pluginVersion": "1.7.0",
@@ -10,6 +10,10 @@
     {
       "pluginVersion": "2.0.0",
       "manifest": "2.0.0/manifest.json"
+    },
+    {
+      "pluginVersion": "2.1.0",
+      "manifest": "2.1.0/manifest.json"
     }
   ],
   "previews": [

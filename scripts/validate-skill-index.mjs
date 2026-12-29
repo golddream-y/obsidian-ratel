@@ -154,6 +154,20 @@ async function main() {
 					continue;
 				}
 				const extracted = module.extractAndValidateSkillPackage(bytes, entry);
+				// 联合发版时核对 npm 实际安装的内容，避免仅有版本号一致。
+				if (ARGS.includes('--compare-site') && entry.channel === 'official' && entry.status === 'active') {
+					const { unzipSync } = createRequire(path.join(REPO_ROOT, 'site/package.json'))('fflate');
+					const zip = unzipSync(await readFile(path.join(REPO_ROOT, 'site/dist/skills/downloads', entry.name + '.zip')));
+					const files = new Map(extracted.files);
+					const pkg = JSON.parse(Buffer.from(files.get('package.json')).toString('utf8'));
+					if (pkg.ratel.minAppVersion !== entry.minAppVersion) fail(entry.name, 'npm 与索引的最低 Ratel 版本不一致');
+					files.delete('package.json');
+					if (files.size !== Object.keys(zip).length) fail(entry.name, 'npm 和官网下载包的文件数不同');
+					for (const [name, content] of files) {
+						const file = zip[entry.name + '/' + name];
+						if (!file || !Buffer.from(content).equals(file)) fail(entry.name, 'npm 与官网内容不一致: ' + name);
+					}
+				}
 				const skillMd = extracted.files.get('SKILL.md') ?? new Uint8Array();
 				if (skillMd.byteLength > MAX_INSTRUCTIONS_BYTES) {
 					fail(entry.name, `SKILL.md 超过 ${MAX_INSTRUCTIONS_BYTES} 字节`);
