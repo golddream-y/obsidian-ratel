@@ -264,8 +264,7 @@ export interface SettingsStrings {
   'settings.toolPermissions.page.name': string;
   'settings.toolPermissions.page.desc': string;
   'settings.toolPermissions.mcpSection': string;
-  'settings.mcp.openManage': string;
-  'settings.mcp.openManage.desc': string;
+  'settings.extensions.desc': string;
   'settings.toolPermissions.search_vault': string;
   'settings.toolPermissions.vector_overview': string;
   'settings.toolPermissions.vector_relations': string;
@@ -724,6 +723,17 @@ export interface ModalStrings {
   'modal.operationFailed': string;
   'modal.mcpManage.title': string;
   'modal.mcpManage.installedHeading': string;
+  'modal.mcpManage.summary': string;
+  'modal.mcpManage.disabled': string;
+  'modal.mcpManage.search': string;
+  'modal.mcpManage.issues': string;
+  'modal.mcpManage.none': string;
+  'modal.mcpManage.httpHint': string;
+  'modal.mcpManage.stdioHint': string;
+  'modal.mcpManage.jsonHint': string;
+  'modal.mcpManage.more': string;
+  'modal.mcpManage.timedOut': string;
+  'modal.mcpManage.refused': string;
   'modal.mcpManage.empty': string;
   'modal.mcpManage.emptyHint': string;
   'modal.mcpManage.addSection': string;
@@ -832,8 +842,8 @@ export interface StatusStrings {
   'status.drawer.memory': string;
   'status.drawer.goal': string;
   'status.drawer.sponsor': string;
-  'status.drawer.mcp': string;
-  'status.drawer.skill': string;
+  'status.drawer.website': string;
+  'status.drawer.extensions': string;
   'status.indexLabel.ready': string;
   'status.indexLabel.scanning': string;
   'status.indexLabel.queued': string;
@@ -1898,6 +1908,26 @@ export interface SkillStoreStrings {
 	'skillStore.pending.reason.modified': string;
 	'skillStore.pending.reason.deleteFailed': string;
 	'skillStore.installNote.coveredWarning': string;
+  'skillStore.ext.connections': string;
+  'skillStore.ext.onlyEnabled': string;
+  'skillStore.ext.help': string;
+  'skillStore.ext.checked': string;
+  'skillStore.ext.vault': string;
+  'skillStore.ext.mining': string;
+  'skillStore.ext.diary': string;
+  'skillStore.ext.setup': string;
+  'skillStore.ext.config': string;
+  'skillStore.ext.search': string;
+  'skillStore.ext.all': string;
+  'skillStore.ext.update': string;
+  'skillStore.ext.off': string;
+  'skillStore.ext.none': string;
+  'skillStore.ext.settings': string;
+  'skillStore.ext.servers': string;
+  'skillStore.ext.offline': string;
+  'skillStore.ext.online': string;
+  'skillStore.ext.back': string;
+  'skillStore.ext.issues': string;
 }
 
 // ==================== 合并 ====================

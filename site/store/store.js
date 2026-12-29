@@ -7,6 +7,7 @@ const store = document.querySelector('.store-page');
 const controls = store?.querySelector('.store-controls');
 
 if (controls) {
+	const en = document.documentElement.lang === 'en';
 	const search = controls.querySelector('input');
 	const channels = controls.querySelectorAll('[data-filter]');
 	const empty = store.querySelector('.store-empty');
@@ -35,8 +36,8 @@ if (controls) {
 		if (empty) empty.hidden = channel !== 'all' || Boolean(words[0]);
 		const blank = !words[0] && channel !== 'all';
 		none.hidden = count !== 0;
-		none.querySelector('p').textContent = blank ? '该分类暂无上架技能。' : '没有符合条件的技能。';
-		live.textContent = count ? `找到 ${count} 项技能` : none.querySelector('p').textContent;
+		none.querySelector('p').textContent = en ? (blank ? 'No skills in this category.' : 'No matching skills.') : blank ? '该分类暂无上架技能。' : '没有符合条件的技能。';
+		live.textContent = count ? en ? `${count} matching skill${count === 1 ? '' : 's'}` : `找到 ${count} 项技能` : none.querySelector('p').textContent;
 	}
 
 	for (const button of channels) {

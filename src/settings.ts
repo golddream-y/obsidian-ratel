@@ -5,6 +5,7 @@
  * @depends obsidian, ./main
  */
 
+import { RATEL_WEBSITE } from './website';
 import {
 	App,
 	PluginSettingTab,
@@ -708,7 +709,7 @@ export class RatelVaultSettingTab extends PluginSettingTab {
 								btn.onclick = () => {
 									this.activeSettingsTab = tab.id;
 									// 立即切换按钮态,避免等整页重绘才变
-									for (const child of Array.from(bar.children)) {
+									for (const child of Array.from(bar.querySelectorAll('[role="tab"]'))) {
 										const isActive = child === btn;
 										child.classList.toggle('ratel-diag-tab-active', isActive);
 										child.setAttribute('aria-selected', isActive ? 'true' : 'false');
@@ -717,6 +718,11 @@ export class RatelVaultSettingTab extends PluginSettingTab {
 									this.refreshDomState();
 								};
 							}
+							bar.createEl('a', {
+								text: tNow('status.drawer.website') + ' ↗',
+								cls: 'ratel-settings-website',
+								attr: { href: RATEL_WEBSITE, target: '_blank', rel: 'noopener noreferrer' },
+							});
 						},
 					},
 				],
@@ -989,10 +995,10 @@ export class RatelVaultSettingTab extends PluginSettingTab {
 				visible: agentVisible,
 				items: [
 					{
-						name: tNow('settings.mcp.openManage'),
-						desc: tNow('settings.mcp.openManage.desc'),
+						name: tNow('status.drawer.extensions'),
+						desc: tNow('settings.extensions.desc'),
 						action: () => {
-							this.plugin.openMcpManageModal();
+							this.plugin.openSkillManageModal();
 						},
 					},
 				],

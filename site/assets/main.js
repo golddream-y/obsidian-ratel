@@ -1,8 +1,26 @@
 (() => {
 	const root = document.documentElement;
+	const language = document.querySelector('.language');
+	function syncLink() {
+		language.search = location.search;
+		// 早期版本只保留中文原文，切回英文时回到更新日志目录。
+		const legacy = language.pathname.endsWith('/changelog/') && /^#0\d+$/.test(location.hash);
+		language.hash = legacy && language.hreflang === 'en' ? '' : location.hash;
+	}
+	syncLink();
+	window.addEventListener('hashchange', syncLink);
+	language.addEventListener('click', () => {
+		syncLink();
+		try {
+			localStorage.setItem('ratel-language', language.hreflang);
+		} catch {
+			/* 无存储权限时按链接直接导航。 */
+		}
+	});
 	const mode = document.querySelector('.mode');
 	function label() {
-		mode.setAttribute('aria-label', root.classList.contains('dark') ? '切换至浅色' : '切换至深色');
+		const dark = root.classList.contains('dark');
+		mode.setAttribute('aria-label', root.lang === 'en' ? (dark ? 'Switch to light mode' : 'Switch to dark mode') : dark ? '切换至浅色' : '切换至深色');
 	}
 	label();
 	mode.onclick = () => {

@@ -136,7 +136,7 @@ test('官方技能 - 商店与手动安装共用一个详情页，保留包信�
 	const name = 'knowledge-mining';
 	const item = { ...fixture, name, package: '@ratel-works/obsidian-skill-' + name };
 	const detail = (entry) => pages([entry]).find(p => p.path === 'skills/' + name + '/index.html').html;
-	for (const value of ['知识挖掘', '技能 → 商店', 'skills/downloads/knowledge-mining.zip', item.package, item.integrity]) {
+	for (const value of ['知识挖掘', '技能 · 连接器 → 技能商店', 'skills/downloads/knowledge-mining.zip', item.package, item.integrity]) {
 		assert.ok(detail(item).includes(value), value);
 	}
 	for (const change of [{status: 'deprecated'}, {channel: 'recommended'}, {package: '@other/mining'}]) {

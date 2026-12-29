@@ -181,8 +181,7 @@ import { adaptStoreResponse } from './adapters/skill-request';
 import { KnowledgeLaunch } from './ui/knowledge/launch';
 import { ReportLinks } from './ui/knowledge/report-links';
 import { chatVectorTools } from './ui/knowledge/vector-host';
-import { McpManageModal, shouldCreateMcpManageModal } from './ui/mcp/McpManageModal';
-import { SkillManageModal, shouldCreateSkillManageModal } from './ui/skills/SkillManageModal';
+import { SkillManageModal } from './ui/skills/SkillManageModal';
 import { requestMcpSpawnConfirmation } from './ui/mcp/mcp-spawn-confirm-modal';
 import { applyBadgerEmojiToElement, patchAllChatLeafIcons } from './utils/badger-icon';
 import { get, type Readable } from 'svelte/store';
@@ -440,9 +439,7 @@ export default class RatelVaultPlugin extends Plugin {
 	reportLinks!: ReportLinks;
 	/** 目标管理 Modal 单例 — 已打开则忽略再次 open */
 	private goalManageModal: GoalManageModal | null = null;
-	/** MCP 管理 Modal 单例 — 已打开则忽略再次 open */
-	private mcpManageModal: McpManageModal | null = null;
-	/** Skill 管理 Modal 单例(S-SKILL-UX;已打开则忽略重复打开) */
+	/** 扩展面板单例，技能和 MCP 共用。 */
 	private skillManageModal: SkillManageModal | null = null;
 	/** Skill 脚本沙箱(P-SKILL-2/ADR-017)— onunload 时 terminateAll 击杀活跃脚本 Worker */
 	private skillScriptSandbox: SkillScriptSandbox | null = null;
@@ -1696,7 +1693,6 @@ export default class RatelVaultPlugin extends Plugin {
 		this.reportLinks?.close();
 		this.knowledgeLaunch?.close();
 		this.memoryModal?.close();
-		this.mcpManageModal?.close();
 		this.skillManageModal?.close();
 		// 关键路径:断开全部 MCP Client（stdio kill / HTTP session）
 		void this.mcpHost?.dispose();
@@ -3535,29 +3531,12 @@ export default class RatelVaultPlugin extends Plugin {
 		modal.open();
 	}
 
-	/**
-	 * 打开 MCP 管理 Modal(单例)。
-	 *
-	 * 关键路径:已打开则忽略,避免叠多个管理窗。
-	 */
-	openMcpManageModal(): void {
-		if (!shouldCreateMcpManageModal(this.mcpManageModal)) return;
-		const modal = new McpManageModal(this.app, this);
-		this.mcpManageModal = modal;
-		modal.onClosed = () => {
-			if (this.mcpManageModal === modal) this.mcpManageModal = null;
-		};
-		modal.open();
-	}
-
-	/**
-	 * 打开技能管理 Modal(单例,S-SKILL-UX — 状态抽屉「技能」入口)。
-	 *
-	 * 关键路径:已打开则忽略,避免叠多个管理窗。
-	 */
-	openSkillManageModal(): void {
-		if (!shouldCreateSkillManageModal(this.skillManageModal)) return;
-		const modal = new SkillManageModal(this.app, this);
+	openSkillManageModal(tab: 'installed' | 'store' | 'mcp' = 'installed'): void {
+		if (this.skillManageModal) {
+			this.skillManageModal.showTab(tab);
+			return;
+		}
+		const modal = new SkillManageModal(this.app, this, tab);
 		this.skillManageModal = modal;
 		modal.onClosed = () => {
 			if (this.skillManageModal === modal) this.skillManageModal = null;

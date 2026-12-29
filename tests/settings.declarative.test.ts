@@ -33,6 +33,14 @@ describe('RatelVaultSettingTab 嵌套 key 读取与声明式定义', () => {
 		tab = new RatelVaultSettingTab(app, plugin);
 	});
 
+	it('设置页 - 点击技能 · 连接器 - 打开统一管理面板', () => {
+		plugin.openSkillManageModal = vi.fn();
+		const items = tab.getSettingDefinitions().flatMap(group => 'items' in group ? group.items : []);
+		const entry = items.find(item => item && 'name' in item && item.name === '技能 · 连接器');
+		if (entry && 'action' in entry && typeof entry.action === 'function') entry.action({} as HTMLElement, 0);
+		expect(plugin.openSkillManageModal).toHaveBeenCalledOnce();
+	});
+
 	it('getControlValue - 嵌套 toolPermissions key - 返回嵌套对象的值', () => {
 		plugin.settings.toolPermissions.search_vault = 'deny';
 		expect(tab.getControlValue('toolPermissions.search_vault')).toBe('deny');

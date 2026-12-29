@@ -167,7 +167,7 @@
 	if (link) {
 		copy(document.querySelector('[data-copy-guide]'), link.href, link);
 		if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') {
-			document.querySelector('.share small').textContent = '当前链接仅在本机可用。';
+			document.querySelector('.share small').textContent = en ? 'This link only works on this device.' : '当前链接仅在本机可用。';
 		}
 	}
 	for (const pre of document.querySelectorAll('.reading pre')) {

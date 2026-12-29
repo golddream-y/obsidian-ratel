@@ -1,11 +1,11 @@
 /**
- * @file src/ui/mcp/McpManageModal.ts
- * @description MCP 安装与管理 Modal（抽屉主入口）
- * @module ui/mcp/McpManageModal
+ * @file src/ui/mcp/McpManagePanel.ts
+ * @description MCP 服务管理视图（扩展面板内嵌）
+ * @module ui/mcp/McpManagePanel
  * @depends obsidian, ../../i18n, ../../core/mcp-config, ../../secrets/ratel-secrets, ../../ports/mcp
  */
 
-import { App, Modal, Notice, Setting, TextAreaComponent } from 'obsidian';
+import { App, ButtonComponent, Menu, setIcon, Notice, Setting, TextAreaComponent } from 'obsidian';
 import type RatelVaultPlugin from '../../main';
 import { tNow } from '../../i18n';
 import type { McpServerConfig, McpServerStatus } from '../../ports/mcp';
@@ -18,59 +18,44 @@ import { devLogger } from '../../logging/dev-logger';
 type McpManageView = 'list' | 'add-http' | 'add-stdio' | 'import-json';
 
 /**
- * 是否应新建 Modal — 已有实例则 false。
- *
- * @param current - 插件持有的当前单例引用
- */
-export function shouldCreateMcpManageModal(current: McpManageModal | null): boolean {
-	return current === null;
-}
-
-/**
- * MCP 服务器安装 / 管理 Modal。
+ * MCP 服务器安装 / 管理面板。
  *
  * 设计要点:
  * - 打开默认进「已装列表」（可空），不直接进添加表单
  * - 添加 / 编辑 / 粘贴 JSON 均为次级动作；编辑时锁定 server id
- * - 启停用开关；「刷新」强制重连；变更后 saveSettings 会 await mcpHost.sync 再刷新列表
+ * - 启停用开关；「重连」只作用于已启用的服务；变更后 saveSettings 会 await mcpHost.sync 再刷新列表
  */
-export class McpManageModal extends Modal {
-	/** 关闭时回调,供 plugin 清掉单例引用 */
-	onClosed: (() => void) | null = null;
+export class McpManagePanel {
 	private view: McpManageView = 'list';
 	private draft: Partial<McpServerConfig> = {};
 	private jsonDraft = '';
 	/** 非 null 表示正在编辑已有 Server（id 不可改） */
 	private editingId: string | null = null;
+	private preferredServer?: string;
+	private filter: 'all' | 'online' | 'issues' = 'all';
+	private query = '';
+	private choosing = false;
+	private readonly reconnecting = new Set<string>();
 
 	constructor(
-		app: App,
+		private app: App,
 		private plugin: RatelVaultPlugin,
-	) {
-		super(app);
-	}
+		private contentEl: HTMLElement,
+		private readonly onStatusChange: () => void,
+	) {}
 
-	onOpen(): void {
-		this.titleEl.setText(tNow('modal.mcpManage.title'));
-		// 关键路径:宽度挂在 modalEl（.modal 外框）,挂 contentEl 无法撑开 Obsidian 默认窄弹框。
-		this.modalEl.addClass('ratel-mcp-manage-modal');
-		this.view = 'list';
-		this.draft = {};
-		this.jsonDraft = '';
-		this.editingId = null;
+	/** 切换扩展页时保留未提交的表单草稿。 */
+	mount(container: HTMLElement, preferredServer?: string): void {
+		this.preferredServer = preferredServer;
+		this.contentEl = container;
 		this.renderBody();
-	}
-
-	onClose(): void {
-		this.contentEl.empty();
-		this.onClosed?.();
-		this.onClosed = null;
 	}
 
 	private renderBody(): void {
 		this.contentEl.empty();
 		if (this.view === 'list') {
 			this.renderListView();
+			this.onStatusChange();
 			return;
 		}
 		if (this.view === 'import-json') {
@@ -80,143 +65,182 @@ export class McpManageModal extends Modal {
 		this.renderAddForm(this.view === 'add-http' ? 'http' : 'stdio');
 	}
 
-	/**
-	 * 已装列表页 — 打开 Modal 的默认视图。
-	 */
-	private renderListView(): void {
-		const servers = this.plugin.settings.mcpServers;
-
-		this.contentEl.createEl('h3', {
-			text: tNow('modal.mcpManage.installedHeading').replace(
-				'{count}',
-				String(servers.length),
-			),
-		});
-
-		if (servers.length === 0) {
-			this.contentEl.createEl('p', { text: tNow('modal.mcpManage.empty') });
-			this.contentEl.createEl('p', {
-				cls: 'setting-item-description',
-				text: tNow('modal.mcpManage.emptyHint'),
-			});
-		} else {
-			for (const cfg of servers) {
-				this.renderServerRow(cfg);
-			}
-		}
-
-		this.contentEl.createEl('h3', { text: tNow('modal.mcpManage.addSection') });
-		this.contentEl.createEl('p', {
-			cls: 'setting-item-description',
-			text: tNow('modal.mcpManage.addSectionHint'),
-		});
-
-		new Setting(this.contentEl)
-			.addButton((b) =>
-				b.setButtonText(tNow('modal.mcpManage.addHttp')).onClick(() => {
-					this.view = 'add-http';
-					this.draft = { transport: 'http', enabled: true };
-					this.renderBody();
-				}),
-			)
-			.addButton((b) =>
-				b.setButtonText(tNow('modal.mcpManage.addStdio')).onClick(() => {
-					this.view = 'add-stdio';
-					this.draft = { transport: 'stdio', enabled: true, args: [] };
-					this.renderBody();
-				}),
-			)
-			.addButton((b) =>
-				b.setButtonText(tNow('modal.mcpManage.importJson')).onClick(() => {
-					this.view = 'import-json';
-					this.jsonDraft = '';
-					this.renderBody();
-				}),
-			);
+	private serverStatus(cfg: McpServerConfig): McpServerStatus | 'disabled' {
+		return cfg.enabled ? this.plugin.mcpHost?.getStatus(cfg.id) ?? 'offline' : 'disabled';
 	}
 
-	private renderServerRow(cfg: McpServerConfig): void {
-		const status = this.plugin.mcpHost?.getStatus(cfg.id) ?? 'offline';
-		const statusLabel = statusLabelOf(status);
-		const toolNames = this.listToolNames(cfg.id);
-		const toolsPart =
-			toolNames.length > 0
-				? tNow('modal.mcpManage.toolsCount').replace('{count}', String(toolNames.length))
-				: tNow('modal.mcpManage.toolsNone');
-
-		const row = new Setting(this.contentEl).setDesc(
-			`${cfg.transport} · ${statusLabel} · ${toolsPart}`,
+	private renderListView(): void {
+		// 来自技能详情时优先显示相关服务，保持配置顺序不变。
+		const servers = [...this.plugin.settings.mcpServers].sort((a, b) =>
+			Number(b.id === this.preferredServer) - Number(a.id === this.preferredServer),
 		);
-		// 状态点：在线绿 / 离线·错误红 / 连接中黄
-		row.nameEl.empty();
-		row.nameEl.createSpan({
-			cls: `ratel-mcp-status-dot ratel-mcp-status-${status}`,
-			attr: { 'aria-label': statusLabel },
+		const failed = (cfg: McpServerConfig) => ['error', 'offline'].includes(this.serverStatus(cfg));
+		const online = servers.filter(cfg => this.serverStatus(cfg) === 'online').length;
+		const issues = servers.filter(failed).length;
+		const head = this.contentEl.createDiv({ cls: 'ratel-ext-head' });
+		const title = head.createDiv();
+		title.createEl('h2', { text: tNow('skillStore.ext.servers') });
+		title.createEl('p', { text: servers.length ? tNow('modal.mcpManage.summary', { online, issues }) : tNow('modal.mcpManage.empty') });
+		if (!servers.length) {
+			this.renderChoices(true);
+			return;
+		}
+		const add = new ButtonComponent(head).setClass('ratel-mcp-add').setCta();
+		setIcon(add.buttonEl, 'plus');
+		add.buttonEl.createSpan({text: tNow('modal.mcpManage.addSection')});
+		add.buttonEl.setAttribute('aria-expanded', String(this.choosing));
+		add.onClick(() => {
+			this.choosing = !this.choosing;
+			this.renderBody();
 		});
-		row.nameEl.createSpan({ text: `${cfg.label} (${cfg.id})` });
+		if (this.choosing) this.renderChoices(false);
 
-		row.addToggle((tog) => {
-			tog.setValue(cfg.enabled).onChange(async (v) => {
+		const controls = this.contentEl.createDiv({ cls: 'ratel-mcp-controls' });
+		const search = controls.createDiv({ cls: 'ratel-mcp-search' });
+		setIcon(search.createSpan({attr: {'aria-hidden':'true'}}), 'search');
+		const label = tNow('modal.mcpManage.search');
+		const input = search.createEl('input', {attr:{type:'search', placeholder:label, 'aria-label':label}});
+		input.value = this.query;
+		const list = this.contentEl.createDiv({ cls: 'ratel-mcp-results' });
+		const render = () => {
+			list.empty();
+			const query = this.query.trim().toLowerCase();
+			const matches = servers.filter(cfg => {
+				if (this.filter === 'online' && this.serverStatus(cfg) !== 'online') return false;
+				if (this.filter === 'issues' && !failed(cfg)) return false;
+				return [cfg.id, cfg.label, cfg.transport].some(value => value.toLowerCase().includes(query));
+			});
+			for (const server of matches) this.renderServerRow(server, list);
+			if (!matches.length) list.createEl('p', {cls:'ratel-mcp-none', text:tNow('modal.mcpManage.none')});
+		};
+		input.oninput = () => { this.query = input.value; render(); };
+		const filters = [
+			['all', tNow('skillStore.ext.all')],
+			['online', tNow('modal.mcpManage.status.online')],
+			['issues', tNow('modal.mcpManage.issues', { count: issues })],
+		] as const;
+		const buttons = filters.map(([key, text]) => {
+			const btn = controls.createEl('button', { text, attr: {type:'button', 'aria-pressed':String(this.filter === key)} });
+			btn.onclick = () => {
+				this.filter = key;
+				for (const button of buttons) button.setAttribute('aria-pressed', String(button === btn));
+				render();
+			};
+			return btn;
+		});
+		render();
+	}
+
+	private renderChoices(empty: boolean): void {
+		const box = this.contentEl.createDiv({cls: empty ? 'ratel-mcp-empty' : 'ratel-mcp-choose'});
+		if (empty) {
+			setIcon(box.createDiv({cls:'ratel-mcp-hero',attr:{'aria-hidden':'true'}}), 'plug-zap');
+			box.createEl('h3', {text: tNow('modal.mcpManage.emptyHint')});
+			box.createEl('p', {text: tNow('modal.mcpManage.addSectionHint')});
+		}
+		const grid = box.createDiv({cls:'ratel-mcp-grid'});
+		for (const [view, icon, name, hint] of [
+			['add-http','globe','addHttp','httpHint'],
+			['add-stdio','terminal','addStdio','stdioHint'],
+			['import-json','braces','importJson','jsonHint'],
+		] as const) {
+			const btn = grid.createEl('button', { cls: 'ratel-mcp-choice', attr: {type:'button'} });
+			setIcon(btn.createSpan({attr:{'aria-hidden':'true'}}), icon);
+			btn.createEl('strong', {text: tNow(`modal.mcpManage.${name}`)});
+			btn.createEl('small', {text: tNow(`modal.mcpManage.${hint}`)});
+			btn.onclick = () => {
+				this.choosing = false;
+				this.view = view;
+				this.jsonDraft = '';
+				this.draft = view === 'add-http' ? { transport:'http', enabled:true } : { transport:'stdio', enabled:true, args:[] };
+				this.renderBody();
+			};
+		}
+	}
+
+	private renderServerRow(cfg: McpServerConfig, parent: HTMLElement): void {
+		const status = this.serverStatus(cfg);
+		const tools = this.listToolNames(cfg.id);
+		const transport = cfg.transport === 'http' ? 'HTTP' : 'stdio';
+		const connected = status === 'online';
+		const failed = status === 'offline' || status === 'error';
+		const label = status === 'disabled' ? tNow('modal.mcpManage.disabled') : statusLabelOf(status);
+		const group = parent.createDiv({cls:'ratel-mcp-service'});
+		// 只展示可确定的分类，避免将服务地址或命令参数带入列表。
+		const error = failed ? this.plugin.mcpHost?.getLastError?.(cfg.id) ?? '' : '';
+		const hint = connected ? tNow('modal.mcpManage.toolsCount', { count: tools.length })
+			: /timed? ?out|ETIMEDOUT|超时/i.test(error) ? tNow('modal.mcpManage.timedOut')
+			: /ECONNREFUSED|connection refused/i.test(error) ? tNow('modal.mcpManage.refused') : '';
+		const description = hint ? transport + ' · ' + hint : transport;
+		const row = new Setting(group).setDesc(description);
+		row.settingEl.addClass('ratel-mcp-row');
+		const badge = row.nameEl.createSpan({cls:'ratel-mcp-icon',attr:{'aria-hidden':'true'}});
+		setIcon(badge, cfg.transport === 'http' ? 'globe' : 'terminal');
+		row.nameEl.createSpan({text: cfg.label || cfg.id, attr: {title: cfg.id}});
+		row.nameEl.createSpan({text:label, cls:'ratel-mcp-state ratel-mcp-is-'+status});
+		const details = group.createDiv({cls:'ratel-mcp-details'});
+		details.hidden = true;
+		for (const tool of tools) details.createEl('code', {text:tool});
+		const secretId = mcpSecretId(cfg.id);
+		details.createDiv({ text: `${cfg.id} · ${tNow('modal.mcpManage.secretHint')} ${secretId}${hasMcpSecret(this.app, cfg.id) ? '' : ' (—)'}` });
+
+		const reconnect = async () => {
+			if (!cfg.enabled || this.serverStatus(cfg) === 'connecting' || this.reconnecting.has(cfg.id)) return;
+			this.reconnecting.add(cfg.id);
+			new Notice(tNow('modal.mcpManage.refreshing'));
+			try {
+				await this.plugin.mcpHost.reconnect({ ...cfg });
+				await this.plugin.saveSettings();
+				this.notifyConnectResult(cfg.id);
+			} catch (err) {
+				devLogger.error('mcp', `刷新 ${cfg.id} 失败`, err);
+				new Notice(tNow('modal.mcpManage.refreshFail'));
+			} finally {
+				this.reconnecting.delete(cfg.id);
+				if (this.view === 'list') this.renderBody();
+				else this.onStatusChange();
+			}
+		};
+		if (failed) row.addButton(b => b.setButtonText(tNow('modal.mcpManage.refresh')).setDisabled(this.reconnecting.has(cfg.id)).onClick(async () => {
+			b.setDisabled(true);
+			await reconnect();
+		}));
+		if (connected) row.addButton(b => {
+			b.setButtonText(tNow('modal.mcpManage.toolsList') + ' ' + tools.length);
+			b.buttonEl.setAttribute('aria-expanded', 'false');
+			b.onClick(() => {
+				details.hidden = !details.hidden;
+				b.buttonEl.setAttribute('aria-expanded', String(!details.hidden));
+			});
+		});
+		row.addToggle(tog => {
+			tog.toggleEl.setAttribute('aria-label', cfg.label || cfg.id);
+			tog.setValue(cfg.enabled).onChange(async v => {
 				cfg.enabled = v;
 				await this.plugin.saveSettings();
-				// 开启后 listTools 已在 sync 内完成；关开关等同旧「停止」
 				if (v) this.notifyConnectResult(cfg.id);
-				this.renderBody();
+				if (this.view === 'list') this.renderBody();
+				else this.onStatusChange();
 			});
 		});
-
-		row.addButton((b) =>
-			b.setButtonText(tNow('modal.mcpManage.edit')).onClick(() => {
-				this.beginEdit(cfg);
-			}),
-		);
-
-		row.addButton((b) =>
-			b.setButtonText(tNow('modal.mcpManage.refresh')).onClick(async () => {
-				const enabledCfg = { ...cfg, enabled: true };
-				cfg.enabled = true;
-				new Notice(tNow('modal.mcpManage.refreshing'));
-				try {
-					// 关键路径:先 reconnect 再 saveSettings；saveSettings 会 await sync，但 online+同配置会短路
-					await this.plugin.mcpHost.reconnect(enabledCfg);
-					await this.plugin.saveSettings();
-					this.notifyConnectResult(cfg.id);
-				} catch (err) {
-					devLogger.error('mcp', `刷新 ${cfg.id} 失败`, err);
-					new Notice(tNow('modal.mcpManage.refreshFail'));
-				}
-				this.renderBody();
-			}),
-		);
-
-		row.addButton((b) =>
-			b
-				.setButtonText(tNow('modal.mcpManage.delete'))
-				.setDestructive()
-				.onClick(async () => {
-					this.plugin.settings.mcpServers = this.plugin.settings.mcpServers.filter(
-						(s) => s.id !== cfg.id,
-					);
-					this.plugin.settings.mcpApprovedSpawns =
-						this.plugin.settings.mcpApprovedSpawns.filter((id) => id !== cfg.id);
+		row.addButton(b => {
+			setIcon(b.buttonEl,'ellipsis');
+			b.buttonEl.addClass('ratel-mcp-more');
+			b.buttonEl.setAttribute('aria-label', tNow('modal.mcpManage.more', {name:cfg.label || cfg.id}));
+			b.onClick(event => {
+				const menu = new Menu();
+				menu.addItem(item => item.setTitle(tNow('modal.mcpManage.edit')).setIcon('pencil').onClick(() => this.beginEdit(cfg)));
+				if (connected) menu.addItem(item => item.setTitle(tNow('modal.mcpManage.refresh')).setIcon('refresh-cw').onClick(reconnect));
+				if (!connected) menu.addItem(item => item.setTitle(tNow('modal.mcpManage.secretHint')).setIcon('key-round').onClick(() => { details.hidden = !details.hidden; }));
+				menu.addSeparator();
+				menu.addItem(item => item.setTitle(tNow('modal.mcpManage.delete')).setIcon('trash-2').onClick(async () => {
+					this.plugin.settings.mcpServers = this.plugin.settings.mcpServers.filter(s => s.id !== cfg.id);
+					this.plugin.settings.mcpApprovedSpawns = this.plugin.settings.mcpApprovedSpawns.filter(id => id !== cfg.id);
 					await this.plugin.saveSettings();
 					this.renderBody();
-				}),
-		);
-
-		if (toolNames.length > 0) {
-			this.contentEl.createDiv({
-				cls: 'setting-item-description',
-				text: `${tNow('modal.mcpManage.toolsList')}: ${toolNames.join(', ')}`,
+				}));
+				menu.showAtMouseEvent(event);
 			});
-		}
-
-		const secretId = mcpSecretId(cfg.id);
-		this.contentEl.createDiv({
-			cls: 'setting-item-description',
-			text: `${tNow('modal.mcpManage.secretHint')}: ${secretId}${
-				hasMcpSecret(this.app, cfg.id) ? '' : ' (—)'
-			}`,
 		});
 	}
 

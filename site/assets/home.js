@@ -1,6 +1,14 @@
 const $ = (s) => document.querySelector(s),
 	all = (s) => Array.from(document.querySelectorAll(s));
-const notes = [
+const english = document.documentElement.lang === 'en';
+const notes = english ? [
+	['Review minutes', 'May 16', 'Review', 'Launch date change', 'The team reviewed recordings of the first trial. ',
+	'Five of eight testers missed the import button. We postponed launch to put import on the home screen. ',
+	'Invite the same testers next Friday.', 'Design will revise the empty state. Product will update the instructions.'],
+	['Trial issues', 'May 17', 'Follow-up', 'Import progress lost', 'QA reproduced the issue on a weak connection. ',
+	'Import restarts from scratch. Hold release until resume works. ',
+	'Test retries and duplicate imports.', 'Disconnect during upload and validation using two large files.'],
+] : [
 	[
 		'项目评审纪要',
 		'05.16',
@@ -22,7 +30,35 @@ const notes = [
 		'准备两份大文件，分别在导入和校验阶段断网。',
 	],
 ];
-const examples = [
+const examples = english ? [
+	{
+		ask: 'What should we check next time, given the import delay?',
+		answer: 'Two checks stand out.<br>Watch new users look for the button without hints.[1]<br>Interrupt the network and verify that imports resume.[2]',
+		draft: {
+			name: 'Import checklist', tag: 'Review',
+			sections: [
+				['Can people find it?', 'Give first-time users no hints. Watch where they start. Five people missed the button last time.'],
+				['Can imports resume?', 'Interrupt a long import and reconnect. Check whether progress survives.'],
+			],
+		},
+	},
+	{
+		ask: 'Did an import failure delay launch?',
+		answer: '<b>May 16 decision</b><br>The minutes say five of eight testers missed the button, prompting the delay.[1]<br><b>May 17 follow-up</b><br>The resume bug was recorded a day later.[2] We can’t tell if it affected the earlier decision.',
+	},
+	{
+		ask: 'Draft a batch import test plan using the <button class="mention" data-note="2" aria-label="Open import checklist">@Import checklist</button>.',
+		answer: 'Keep the discovery test[1] and resume test.[2]<br><br>Add a file-by-file check. If A is missing and B appears twice, the count can still be 100.',
+		draft: {
+			name: 'Batch import plan', tag: 'Draft',
+			sections: [
+				['Discovery', 'Ask a new user to import a batch. Record the time and any friction.'],
+				['Recovery', 'Disconnect after some files finish. Reconnect and verify that the rest resume.'],
+				['Check every file', 'Compare the result with the original list. Each file should appear exactly once.'],
+			],
+		},
+	},
+] : [
 	{
 		ask: '上次导入功能延期，哪些经验值得留给下次？',
 		answer: '从两份记录里，我整理出两项检查。<br>一是让新用户自己找入口，避免熟悉产品的人替他们判断。[1]<br>二是模拟网络中断，确认恢复后能接着导入。[2]',
@@ -111,7 +147,7 @@ const scenes = examples.map((ex, index) => {
 				d[5] +
 				'</mark>' +
 				d[6] +
-				'</p><h4>下一步</h4><p>' +
+				(english ? '</p><h4>Next steps</h4><p>' : '</p><h4>下一步</h4><p>') +
 				d[7] +
 				'</p>';
 		}
@@ -121,7 +157,7 @@ const scenes = examples.map((ex, index) => {
 			el.setAttribute('aria-pressed', i === file);
 		});
 		find('.backdraft').hidden = !ex.draft || file === last;
-		if (ex.draft) find('.backdraft span').textContent = '回到' + ex.draft.name;
+		if (ex.draft) find('.backdraft span').textContent = (english ? 'Back to ' : '回到') + ex.draft.name;
 		if (find('.mention')) find('.mention').setAttribute('aria-pressed', file === 2);
 		if (manual) {
 			note.classList.remove('pulse');
@@ -136,7 +172,7 @@ const scenes = examples.map((ex, index) => {
 		(_, word, i) =>
 			'<span class="citing">' +
 			word +
-			'<button class="ref" aria-label="查看引用 ' +
+			'<button class="ref" aria-label="' + (english ? 'View citation ' : '查看引用 ') +
 			i +
 			'" data-note="' +
 			(i - 1) +
@@ -188,7 +224,7 @@ function schedule() {
 	window.clearTimeout(timer);
 	const playing = visible && !paused && !document.hidden && !dlg.open;
 	slides.setAttribute('aria-live', playing ? 'off' : 'polite');
-	rotation.title = paused ? '开始自动切换' : '暂停自动切换';
+	rotation.title = english ? (paused ? 'Play slideshow' : 'Pause slideshow') : paused ? '开始自动切换' : '暂停自动切换';
 	rotation.setAttribute('aria-label', rotation.title);
 	rotation.querySelector('use').setAttribute('href', paused ? '#icon-play' : '#icon-pause');
 	if (playing) timer = window.setTimeout(() => show((active + 1) % scenes.length), interval);

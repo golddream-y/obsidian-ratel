@@ -88,6 +88,7 @@
 	display: none;
 }
 .ratel-settings-tab-strip .ratel-diag-tabs {
+	flex-wrap: wrap;
 	margin-bottom: 8px;
 }
 
@@ -312,21 +313,16 @@
 .ratel-mcp-status-error { background: var(--text-error); }
 .ratel-mcp-status-connecting { background: var(--text-warning); }
 
-/* 外框加宽挂在 modalEl（.modal）;行内按钮多,默认 Modal 偏窄 */
-.modal.ratel-mcp-manage-modal {
-	width: min(90vw, 760px);
-	max-width: min(90vw, 760px);
-}
-
-/* S-SKILL-STORE:技能管理 Modal — v2 单列 + Tab + 同一 Modal 内详情 */
+/* 扩展管理：左侧导航与独立滚动的内容区，窄窗切换为横向标签。 */
 .modal.ratel-skill-manage-modal {
 	--ratel-font-smaller: var(--font-ui-smaller, 11.5px);
 	display: flex;
 	flex-direction: column;
 	box-sizing: border-box;
-	width: min(760px, calc(100vw - 64px));
-	max-width: min(760px, calc(100vw - 64px));
-	max-height: 80vh;
+	width: min(970px, calc(100vw - 28px));
+	max-width: min(970px, calc(100vw - 28px));
+	height: min(670px, 90vh);
+	max-height: 90vh;
 	/* 关键路径:Obsidian 的 .modal 自带内边距,会形成底栏外第三条留白/灰带。 */
 	padding: 0;
 	border-radius: 12px;
@@ -336,7 +332,7 @@
 .ratel-skill-manage-modal .modal-content {
 	display: flex;
 	flex: 1 1 auto;
-	flex-direction: column;
+	flex-direction: row;
 	min-height: 0;
 	padding: 0;
 	overflow: hidden;
@@ -371,9 +367,7 @@
 	display: flex;
 	flex: 0 0 auto;
 	align-items: center;
-	gap: 22px;
-	padding: 0 22px;
-	border-bottom: 1px solid var(--background-modifier-border);
+	gap: 4px;
 	background: transparent;
 }
 
@@ -398,28 +392,6 @@
 	cursor: pointer;
 }
 
-.ratel-skill-manage-modal .ratel-skill-tabs button.ratel-skill-tab:hover {
-	background: transparent;
-	color: var(--text-normal);
-}
-
-.ratel-skill-manage-modal .ratel-skill-tabs button.ratel-skill-tab.is-active {
-	background: transparent;
-	color: var(--text-normal);
-	font-weight: 600;
-}
-
-.ratel-skill-manage-modal .ratel-skill-tabs button.ratel-skill-tab.is-active::after {
-	content: "";
-	position: absolute;
-	right: 0;
-	bottom: -1px;
-	left: 0;
-	height: 2px;
-	border-radius: 2px 2px 0 0;
-	background: var(--interactive-accent);
-}
-
 .ratel-skill-tab-count {
 	display: inline-block;
 	box-sizing: border-box;
@@ -438,12 +410,146 @@
 	text-align: center;
 }
 
+/* 扩展入口、状态与筛选共用主题色。 */
+.ratel-extension-rail {
+	display: flex;
+	flex-direction: column;
+	flex: 0 0 208px;
+	box-sizing: border-box;
+	padding: 24px 13px 14px;
+	gap: 18px;
+	overflow-y: auto;
+	background: var(--background-secondary);
+	border-right: 1px solid var(--background-modifier-border);
+}
+
+.ratel-extension-rail .ratel-skill-tabs,
+.ratel-extension-links {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	align-items: stretch;
+	padding: 0;
+	border: 0;
+}
+
+.ratel-extension-links a,
+.ratel-skill-manage-modal .ratel-extension-links button.ratel-skill-btn,
+.ratel-skill-manage-modal .ratel-extension-rail .ratel-skill-tabs button.ratel-skill-tab {
+	justify-content: flex-start;
+	text-align: left;
+	text-decoration: none;
+	padding: 0 10px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	border-radius: 6px;
+}
+
+.ratel-extension-links a {
+	display: flex;
+	align-items: center;
+	min-height: 30px;
+}
+
+.ratel-extension-links a:hover,
+.ratel-skill-manage-modal .ratel-extension-rail .ratel-skill-tabs button.ratel-skill-tab:hover {
+	background: var(--background-modifier-hover);
+}
+
+.ratel-skill-manage-modal .ratel-extension-rail .ratel-skill-tabs button.ratel-skill-tab.is-active,
+.ratel-skill-manage-modal .ratel-extension-controls button[aria-pressed="true"] {
+	background: var(--background-modifier-active-hover);
+	color: var(--text-accent);
+	font-weight: 600;
+}
+
+.ratel-extension-rail .ratel-skill-tab-count {
+	margin-left: auto;
+	border-radius: 5px;
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+}
+
+.ratel-skill-tab.ratel-service-issue::after {
+	margin-left: auto;
+	content: "";
+	width: 7px;
+	height: 7px;
+	border-radius: 50%;
+	background: var(--text-warning);
+}
+
+.ratel-extension-controls {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 5px;
+	padding: 0 0 16px;
+}
+
+.ratel-extension-controls input.ratel-extension-search {
+	flex: 1 1 150px;
+	min-width: 0;
+	height: 32px;
+	margin-right: 0;
+}
+
+.ratel-skill-manage-modal .ratel-extension-controls button {
+	box-shadow: none;
+	background: transparent;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	padding: 0 9px;
+}
+
+.ratel-skill-manage-modal .ratel-skill-panel,
+.ratel-skill-manage-modal .ratel-skill-detail-view {
+	min-width: 0;
+	width: 100%;
+	overflow-wrap: anywhere;
+}
+
+.ratel-skill-manage-modal .ratel-skill-row-top,
+.ratel-mcp-panel .setting-item-control {
+	flex-wrap: wrap;
+}
+
+.ratel-mcp-panel .setting-item-info {
+	min-width: 0;
+}
+
+@media (max-width: 740px) {
+	.ratel-skill-manage-modal .modal-content {
+		flex-direction: column;
+	}
+	.ratel-extension-rail,
+	.ratel-extension-rail .ratel-skill-tabs,
+	.ratel-extension-links {
+		flex: 0 0 auto;
+		flex-direction: row;
+		white-space: nowrap;
+	}
+	.ratel-extension-rail {
+		overflow-x: auto;
+		padding: 6px;
+		border: 0;
+	}
+	.ratel-skill-manage-modal .ratel-skill-foot,
+	.ratel-skill-manage-modal .ratel-skill-foot-actions,
+	.ratel-mcp-panel .setting-item {
+		flex-wrap: wrap;
+	}
+	.ratel-mcp-panel .setting-item-info {
+		flex-basis: 100%;
+	}
+}
+
 /* ==================== 内容区 ==================== */
 
 .ratel-skill-panel {
 	flex: 1 1 auto;
 	min-height: 0;
-	padding: 4px 22px 16px;
+	padding: 0 30px 16px;
 	overflow-y: auto;
 	scrollbar-width: thin;
 }
@@ -480,9 +586,12 @@
 /* ==================== 行卡片:三层 / 70px ==================== */
 
 .ratel-skill-row {
+	display: flex;
+	align-items: center;
+	gap: 14px;
 	position: relative;
 	box-sizing: border-box;
-	min-height: 70px;
+	min-height: 86px;
 	margin: 0 -12px;
 	padding: 12px;
 	border-radius: var(--radius-m);
@@ -504,6 +613,7 @@
 }
 
 .ratel-skill-row-main {
+	flex: 1 1 auto;
 	display: flex;
 	flex-direction: column;
 	min-width: 0;
@@ -745,9 +855,9 @@
 	color: var(--text-normal);
 }
 
-/* 行内 ⋯ 默认隐藏,行 hover / 键盘 focus-within / 菜单展开时才出现。 */
+/* 行内菜单始终可见。 */
 .ratel-skill-row .ratel-skill-more {
-	opacity: 0;
+	opacity: 1;
 	transition: opacity .12s ease;
 }
 
@@ -1266,8 +1376,8 @@
 	justify-content: space-between;
 	box-sizing: border-box;
 	gap: 12px;
-	min-height: 48px;
-	padding: 0 18px;
+	min-height: 56px;
+	padding: 0 22px;
 	border-top: 1px solid var(--background-modifier-border);
 	background: var(--background-primary);
 	font-size: var(--ratel-font-smaller);
@@ -2047,3 +2157,474 @@ svg.ratel-spin {
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
 }
+
+.ratel-settings-tab-strip .ratel-settings-website {
+	margin-inline-start: auto;
+	align-self: center;
+	white-space: nowrap;
+	font-size: var(--font-ui-small);
+	color: var(--text-muted);
+}
+.ratel-settings-tab-strip .ratel-settings-website:hover {
+	color: var(--text-accent);
+}
+
+/* 扩展窗口的标题在导航区，右侧只滚动当前列表。 */
+.ratel-skill-manage-modal .modal-header,
+.ratel-skill-manage-modal .modal-title {
+	display: none;
+}
+
+.ratel-skill-manage-modal .modal-close-button {
+	top: 24px;
+	right: 27px;
+	width: 32px;
+	height: 32px;
+	z-index: 3;
+}
+
+.ratel-ext-column {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+}
+
+.ratel-ext-head {
+	display: flex;
+	justify-content: space-between;
+	align-items: flex-start;
+	flex-wrap: wrap;
+	gap: 8px;
+	padding: 24px 42px 20px 0;
+}
+
+.ratel-ext-column > .ratel-ext-head {
+	margin-inline: 30px;
+}
+
+.ratel-ext-head h2 {
+	font-size: 21px;
+	line-height: 32px;
+	letter-spacing: -.02em;
+	font-weight: 650;
+	margin: 0;
+}
+
+.ratel-ext-head p {
+	margin: 4px 0 0;
+	font-size: 13px;
+	line-height: 19px;
+	color: var(--text-muted);
+}
+
+.ratel-ext-head button,
+.ratel-ext-actions button.ratel-skill-btn {
+	display: inline-flex;
+	align-items: center;
+	gap: 7px;
+	min-height: 32px;
+	box-shadow: none;
+}
+
+.ratel-ext-brand, .ratel-ext-label {
+	display: flex;
+	align-items: center;
+	gap: 10px;
+	padding-inline: 12px;
+}
+
+.ratel-ext-brand {
+	padding-inline: 8px;
+	gap: 6px;
+	font-size: 15px;
+	font-weight: 650;
+	line-height: 28px;
+}
+
+.ratel-ext-label {
+	height: 28px;
+	font-size: 12px;
+	font-weight: 550;
+	color: var(--text-muted);
+}
+
+.ratel-ext-label:not(:first-child) { margin-top: 17px; }
+.ratel-ext-icon {
+	display: inline-flex;
+	align-items: center;
+	order: -1;
+	--icon-size: 16px;
+}
+.ratel-ext-brand .ratel-ext-icon { --icon-size: 19px; }
+.ratel-ext-head .ratel-ext-icon { --icon-size: 14px; }
+.ratel-extension-rail .ratel-skill-tabs { margin-top: 6px; }
+.ratel-extension-rail .ratel-extension-links {
+	margin-top: auto;
+	padding-top: 12px;
+	border-top: 1px solid var(--background-modifier-border);
+}
+.ratel-skill-manage-modal .ratel-extension-rail .ratel-skill-tabs button.ratel-skill-tab,
+.ratel-extension-links a,
+.ratel-skill-manage-modal .ratel-extension-links button.ratel-skill-btn {
+	display: flex;
+	align-items: center;
+	height: 40px;
+	gap: 10px;
+	padding: 0 12px;
+	font-size: 14px;
+}
+.ratel-ext-search {
+	position: relative;
+	flex: 1 1 180px;
+	min-width: 0;
+}
+.ratel-ext-search .ratel-ext-icon {
+	position: absolute;
+	inset-inline-start: 11px;
+	top: 10px;
+	pointer-events: none;
+	color: var(--text-muted);
+	z-index: 1;
+}
+.ratel-skill-manage-modal .ratel-ext-search input.ratel-extension-search {
+	width: 100%;
+	height: 36px;
+	border-radius: 7px;
+	padding-inline-start: 36px;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	font-size: 13px;
+}
+.ratel-skill-manage-modal .ratel-extension-controls button {
+	color: var(--text-muted);
+	height: 32px;
+	border: 0;
+	border-radius: 6px;
+}
+.ratel-ext-symbol {
+	display: grid;
+	place-items: center;
+	flex: 0 0 40px;
+	height: 40px;
+	border-radius: 8px;
+	color: var(--color-green);
+	background: color-mix(in srgb, currentColor 10%, transparent);
+	--icon-size: 20px;
+}
+.ratel-ext-network { color: var(--color-purple); }
+.ratel-ext-calendar-check { color: var(--color-blue); }
+.ratel-ext-calendar-plus { color: var(--color-orange); }
+.ratel-ext-sliders-horizontal { color: var(--text-muted); }
+.ratel-ext-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 14px; }
+.ratel-skill-row .ratel-skill-name { font-size: 14px; overflow-wrap: anywhere; }
+.ratel-skill-row .ratel-skill-meta { flex-wrap: wrap; color: var(--text-muted); font-size: 12px; }
+#ratel-skill-panel-installed .ratel-skill-meta span:not(:first-child) { display: none; }
+.ratel-skill-row .ratel-skill-desc { font-size: 13px; line-height: 20px; margin-top: 4px; }
+.ratel-skill-row .ratel-skill-tag:is(.is-personal,.is-official,.is-builtin) {
+	font-size: 11px;
+	font-weight: 400;
+	line-height: 19px;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	color: var(--text-muted);
+	border-radius: 5px;
+}
+.ratel-skill-foot a, .ratel-skill-foot-actions span {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--text-muted);
+	text-decoration: none;
+}
+.ratel-skill-foot a:hover { color: var(--text-accent); }
+.ratel-skill-manage-modal.is-detail .modal-close-button { top: 10px; right: 12px; }
+.ratel-skill-manage-modal.is-detail .ratel-skill-detail-head { padding-right: 52px; }
+
+@media (max-width: 740px) {
+	.ratel-extension-rail .ratel-ext-brand,
+	.ratel-extension-rail .ratel-ext-label,
+	.ratel-extension-rail .ratel-extension-links { display: none; }
+	.ratel-extension-rail .ratel-skill-tabs { margin: 0; }
+	.ratel-skill-manage-modal .modal-close-button { top: 8px; right: 6px; }
+	.ratel-skill-manage-modal .ratel-extension-rail { margin-right: 40px; }
+	.ratel-ext-head { padding: 14px 0; }
+	.ratel-ext-column > .ratel-ext-head { margin-inline: 16px; }
+	.ratel-ext-column .ratel-skill-panel { padding-inline: 16px; }
+	.ratel-ext-actions { gap: 8px; }
+}
+@media (max-width: 530px) {
+	.ratel-ext-actions { flex-wrap: wrap; width: 100%; justify-content: flex-end; }
+	.ratel-skill-row { flex-wrap: wrap; }
+	.ratel-skill-row .ratel-skill-row-main { flex-basis: 60%; }
+	.ratel-ext-search { flex-basis: 100%; }
+	.ratel-skill-foot-hint { display: none; }
+	.ratel-ext-column .ratel-skill-foot { padding-inline: 10px; }
+}
+
+.ratel-skill-manage-modal button.ratel-ext-issue {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	padding: 0;
+	height: auto;
+	margin-top: 4px;
+	box-shadow: none;
+	border: none;
+	background: transparent;
+	font-size: 12px;
+	color: var(--text-warning);
+}
+.ratel-skill-manage-modal button.ratel-ext-issue:hover { text-decoration: underline; }
+/* 扩展 · MCP 服务 */
+.ratel-mcp-panel {
+	min-height: 100%;
+	display: flex;
+	flex-direction: column;
+}
+
+.ratel-mcp-panel button.ratel-mcp-add {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 0 12px;
+	height: 32px;
+	border-radius: 6px;
+	box-shadow: none;
+	font-size: 12px;
+}
+.ratel-mcp-add svg { width: 14px; height: 14px; }
+
+.ratel-mcp-empty {
+	flex: 1;
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	padding: 26px 0 68px;
+	text-align: center;
+}
+.ratel-mcp-hero {
+	display: grid;
+	place-items: center;
+	width: 56px;
+	height: 56px;
+	border-radius: 16px;
+	background: var(--background-modifier-active-hover);
+	color: var(--text-accent);
+}
+.ratel-mcp-hero svg { width: 28px; height: 28px; }
+.ratel-mcp-empty h3 {
+	font-size: 18px;
+	font-weight: 600;
+	margin: 18px 0 6px;
+}
+.ratel-mcp-empty p, .ratel-mcp-none {
+	font-size: 13px;
+	line-height: 1.6;
+	margin: 0;
+	color: var(--text-muted);
+}
+.ratel-mcp-none { padding: 30px 0; text-align: center; }
+.ratel-mcp-grid {
+	display: grid;
+	grid-template-columns: repeat(3, minmax(0, 1fr));
+	gap: 12px;
+	width: min(100%, 564px);
+	margin: 26px auto 0;
+}
+.ratel-mcp-choose .ratel-mcp-grid { width: 100%; margin: 0 0 20px; }
+.ratel-mcp-panel button.ratel-mcp-choice {
+	display: grid;
+	align-content: start;
+	justify-items: start;
+	justify-content: stretch;
+	gap: 5px;
+	padding: 16px;
+	min-width: 0;
+	height: auto;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 10px;
+	color: var(--text-normal);
+	background: var(--background-primary);
+	box-shadow: none;
+	font-size: 14px;
+	text-align: left;
+	white-space: normal;
+	cursor: pointer;
+}
+.ratel-mcp-panel button.ratel-mcp-choice:hover,
+.ratel-mcp-panel button.ratel-mcp-choice:focus-visible {
+	border-color: var(--interactive-accent);
+	background: var(--background-modifier-hover);
+}
+.ratel-mcp-choice span, .ratel-mcp-icon {
+	display: grid;
+	place-items: center;
+	background: var(--background-modifier-active-hover);
+	color: var(--text-accent);
+}
+.ratel-mcp-choice span { width: 32px; height: 32px; margin-bottom: 8px; border-radius: 8px; }
+.ratel-mcp-choice:nth-child(2) span, .ratel-mcp-icon:has(.lucide-terminal) {
+	background: rgba(var(--color-green-rgb), .1);
+	color: var(--color-green);
+}
+.ratel-mcp-choice:nth-child(3) span {
+	background: rgba(var(--color-blue-rgb), .1);
+	color: var(--color-blue);
+}
+.ratel-mcp-choice small { line-height: 1.4; color: var(--text-muted); font-size: 12px; }
+.ratel-mcp-choice svg { width: 18px; height: 18px; }
+
+.ratel-mcp-controls, .ratel-mcp-search {
+	display: flex;
+	align-items: center;
+	min-width: 0;
+}
+.ratel-mcp-controls { gap: 4px; flex-wrap: wrap; margin-bottom: 16px; }
+.ratel-mcp-search {
+	gap: 10px;
+	flex: 1 1 150px;
+	height: 35px;
+	padding: 0 10px;
+	margin-right: 8px;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: 6px;
+	color: var(--text-muted);
+}
+.ratel-mcp-search:focus-within { border-color: var(--interactive-accent); }
+.ratel-mcp-search svg { display: block; width: 16px; height: 16px; }
+.ratel-mcp-panel .ratel-mcp-search input[type="search"] {
+	flex: 1 1 auto;
+	width: 100%;
+	min-width: 0;
+	font-size: 13px;
+	border: none;
+	box-shadow: none;
+	padding: 0;
+	background: transparent;
+}
+.ratel-mcp-panel .ratel-mcp-controls button,
+.ratel-mcp-panel .ratel-mcp-row button.ratel-mcp-more {
+	height: 32px;
+	padding: 0 8px;
+	border: 0;
+	box-shadow: none;
+	color: var(--text-muted);
+	background: transparent;
+	font-size: 13px;
+}
+.ratel-mcp-panel .ratel-mcp-controls button:hover,
+.ratel-mcp-panel .ratel-mcp-row button.ratel-mcp-more:hover { background: var(--background-modifier-hover); }
+.ratel-mcp-panel .ratel-mcp-controls button[aria-pressed="true"] {
+	color: var(--text-accent);
+	background: var(--background-modifier-active-hover);
+	font-weight: 600;
+}
+
+.ratel-mcp-service + .ratel-mcp-service { border-top: 1px solid var(--background-modifier-border); }
+.modal.ratel-skill-manage-modal .ratel-mcp-service .setting-item.ratel-mcp-row:first-child {
+	position: relative;
+	border: none;
+	min-height: 85px;
+	padding: 14px 0 14px 54px;
+}
+.ratel-mcp-row .setting-item-name {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	flex-wrap: wrap;
+	font-size: 15px;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+.ratel-mcp-row .setting-item-description { margin-top: 6px; font-size: 13px; }
+.ratel-mcp-icon {
+	position: absolute;
+	inset-inline-start: 0;
+	top: 50%;
+	transform: translateY(-50%);
+	width: 40px;
+	height: 40px;
+	border-radius: 10px;
+}
+.ratel-mcp-icon svg { width: 21px; height: 21px; }
+.ratel-mcp-state {
+	display: inline-flex;
+	align-items: center;
+	gap: 5px;
+	color: var(--text-muted);
+	font-size: 12px;
+	font-weight: 400;
+}
+.ratel-mcp-state::before {
+	content: "";
+	width: 6px;
+	height: 6px;
+	border-radius: 50%;
+	background: currentColor;
+}
+.ratel-mcp-state.ratel-mcp-is-online { color: var(--text-success); }
+.ratel-mcp-state:is(.ratel-mcp-is-error,.ratel-mcp-is-offline) { color: var(--text-error); }
+.ratel-mcp-row .setting-item-control { gap: 16px; }
+.ratel-mcp-panel .ratel-mcp-row button:not(.ratel-mcp-more) {
+	height: 32px;
+	box-shadow: none;
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	font-size: 13px;
+}
+.ratel-mcp-panel .ratel-mcp-row button:not(.ratel-mcp-more):hover { background: var(--background-modifier-hover); }
+.ratel-mcp-panel .ratel-mcp-row button.ratel-mcp-more { padding: 0 4px; }
+.ratel-mcp-details {
+	margin: 0 0 16px 54px;
+	font-size: 12px;
+	color: var(--text-muted);
+	overflow-wrap: anywhere;
+}
+.ratel-mcp-details code { display: inline-block; margin: 0 8px 8px 0; }
+
+@media (max-width: 680px) {
+	.ratel-mcp-grid { grid-template-columns: 1fr; }
+	.ratel-mcp-panel button.ratel-mcp-choice {
+		grid-template-columns: 36px 1fr;
+		column-gap: 10px;
+		padding: 12px;
+	}
+	.ratel-mcp-choice span { grid-row: 1 / 3; align-self: center; margin-bottom: 0; }
+	.ratel-mcp-icon { top: 16px; transform: none; }
+	.ratel-mcp-row .setting-item-control { justify-content: flex-start; margin-top: 8px; }
+	.ratel-mcp-search { flex-basis: 100%; margin: 0 0 6px; }
+	.ratel-mcp-empty { padding: 12px 0 20px; }
+}
+
+/* 仅替换宿主的尺寸变量，由 Obsidian 处理开关位移。 */
+.ratel-skill-manage-modal .checkbox-container {
+	--toggle-width: 32px;
+	--toggle-thumb-width: 14px;
+	--toggle-thumb-height: 14px;
+	--toggle-border-width: 2px;
+}
+.ratel-skill-manage-modal .ratel-official-skills-link {
+	font-size: 12px;
+	text-decoration: none;
+	color: var(--text-muted);
+}
+.ratel-skill-manage-modal .ratel-official-skills-link:hover { color: var(--text-accent); }
+.ratel-ext-actions button.ratel-skill-btn { max-width: 100%; white-space: normal; height: auto; }
+.ratel-ext-actions { max-width: 100%; }
+.ratel-skill-manage-modal .ratel-skill-row button.ratel-ext-issue { justify-content: flex-start; }
+@media (max-width: 530px) {
+	.ratel-extension-rail .ratel-ext-icon { display: none; }
+	.ratel-skill-manage-modal .ratel-extension-rail .ratel-skill-tabs button.ratel-skill-tab {
+		font-size: 12px;
+		padding-inline: 6px;
+		gap: 4px;
+	}
+}
+
+.ratel-skill-manage-modal .ratel-skill-foot,
+.ratel-skill-manage-modal button.ratel-skill-more,
+.ratel-mcp-panel .ratel-mcp-row button.ratel-mcp-more { color: var(--text-muted); }

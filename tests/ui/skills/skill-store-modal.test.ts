@@ -212,8 +212,12 @@ vi.mock('obsidian', () => {
 	}
 
 	class Setting {
+		settingEl = new El();
+		nameEl = new El();
 		private row = { name: '', desc: '' };
-		constructor(_container: unknown) {
+		constructor(_container: FakeEl) {
+			_container.children.push(this.settingEl);
+			this.settingEl.children.push(this.nameEl);
 			ui.rows.push(this.row);
 		}
 		setName(name: string): this {
@@ -233,6 +237,7 @@ vi.mock('obsidian', () => {
 		}
 		addToggle(callback: (toggle: unknown) => void): this {
 			const toggle = {
+				toggleEl: new El(),
 				setValue: () => toggle,
 				onChange: () => toggle,
 			};
@@ -280,6 +285,7 @@ vi.mock('obsidian', () => {
 		Setting,
 		Notice,
 		TFile,
+		setIcon: vi.fn(),
 		ButtonComponent: Button,
 		ToggleComponent: Toggle,
 		App: class {},
@@ -348,7 +354,7 @@ function cssBlock(css: string, selector: string): string {
 function makePlugin(skills: Skill[]) {
 	return {
 		manifest: { version: '1.6.0' },
-		settings: { skillEnabled: {} as Record<string, boolean>, trustedScripts: [] as string[] },
+		settings: { mcpServers: [], skillEnabled: {} as Record<string, boolean>, trustedScripts: [] as string[] },
 		skillRegistry: {
 			getAll: () => skills,
 			get: (name: string) => skills.find((skill) => skill.manifest.name === name),
@@ -467,6 +473,70 @@ function makeEntry(name = 'daily-ledger', version = '1.2.0') {
 }
 
 describe('技能管理 Modal 交互回归', () => {
+	it('从 MCP 进入扩展 - 默认展示服务列表 - 不请求技能索引', () => {
+		const plugin = makePlugin([]);
+		const modal = new SkillManageModal({} as never, plugin as never, 'mcp');
+		modal.open();
+		expect(findAllByClass(modal.contentEl as unknown as FakeEl, 'ratel-skill-tab')[2]?.attrs['aria-selected']).toBe('true');
+		expect(plugin.skillIndex.load).not.toHaveBeenCalled();
+		modal.showTab('installed');
+		expect(plugin.skillIndex.load).toHaveBeenCalledOnce();
+	});
+
+	it.each([false, true])('明确引用 MCP 的技能 - 提前返回 %s - 恢复详情滚动和最新状态', async (early) => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([{ ...VAULT_SKILL, instructions: '使用 mcp__docs__search' }]);
+		let status = 'offline';
+		let finish!: () => void;
+		const connected = new Promise<void>(resolve => { finish = resolve; });
+		const reconnect = vi.fn(async () => { await connected; status = 'online'; });
+		Object.assign(plugin.settings, { mcpServers: [{ id: 'docs', label: '资料', enabled: true, transport: 'http' }] });
+		Object.assign(plugin, { mcpHost: { getStatus: () => status, reconnect } });
+		const modal = openModal(plugin, { secretStorage: { getSecret: () => null } });
+		const content = modal.contentEl as unknown as FakeEl;
+		findAllByClass(content, 'ratel-skill-row')[0]!.onclick?.();
+		await waitForDetailFiles(modal, 'my-skill');
+		findAllByClass(content, 'ratel-skill-detail-body')[0]!.scrollTop = 53;
+		await [...ui.buttons].reverse().find(b => b.text === '资料 不可用 · 查看服务')!.click();
+		expect(reconnect).not.toHaveBeenCalled();
+		const pending = findButton('重连')!.click();
+		expect(reconnect).toHaveBeenCalledOnce();
+		const back = findButton('← 返回「my-skill」')!;
+		if (early) {
+			await back.click();
+			await waitForDetailFiles(modal, 'my-skill');
+			expect(findButton('资料 已连接 · 查看服务')).toBeUndefined();
+		}
+		finish();
+		await pending;
+		if (!early) await back.click();
+		expect(findButton('资料 已连接 · 查看服务')).toBeDefined();
+		expect(findAllByClass(content, 'ratel-skill-detail-body')[0]!.scrollTop).toBe(53);
+	});
+
+	it('我的技能 - 只显示可更新项 - 行内更新先确认并保留当前页', async () => {
+		const plugin = makePlugin([GLOBAL_SKILL, BUILTIN_SKILL]);
+		const modal = openModal(plugin);
+		const entry = makeEntry();
+		Object.assign(modal, {
+			indexResult: { index: { skills: [entry] } },
+			storeViews: [{ ...makeView(entry.name), update: 'update', entry }],
+		});
+		const content = modal.contentEl as unknown as FakeEl;
+		(modal as unknown as { renderBody(): void }).renderBody();
+		expect(findAllByClass(content, 'ratel-skill-tab-count')[0]?.textContent).toBe('1');
+		const updates = findAllByClass(content, 'ratel-filter-update')[0];
+		expect(updates).toBeDefined();
+		updates!.onclick?.();
+		expect(findAllByClass(content, 'ratel-skill-row')).toHaveLength(1);
+		const action = [...ui.buttons].reverse().find(b => b.buttonEl.classList.contains('is-primary') && b.text === '更新到 v1.2.0');
+		expect(action).toBeDefined();
+		await action!.click();
+		expect(plugin.skillInstaller.install).not.toHaveBeenCalled();
+		expect(findAllByClass(content, 'ratel-skill-tab')[0]?.attrs['aria-selected']).toBe('true');
+		ui.modals.at(-1)?.close();
+	});
+
 	it('删除二次确认 - ⋯ 菜单两击 - 整栏重建后重置', async () => {
 		ui.buttons.length = 0;
 		const plugin = makePlugin([VAULT_SKILL]);
@@ -763,7 +833,7 @@ describe('技能管理 Modal 交互回归', () => {
 		expect(findButton('重试')).toBeTruthy();
 	});
 
-	it('默认已安装 - Tab 计数只算生效技能 - 孤儿与待清理单独分区', () => {
+	it('我的技能 - 无可更新技能时不显示计数 - 孤儿与待清理单独分区', () => {
 		ui.buttons.length = 0;
 		const second = {
 			...VAULT_SKILL,
@@ -781,10 +851,21 @@ describe('技能管理 Modal 交互回归', () => {
 			(modal as unknown as { contentEl: FakeEl }).contentEl,
 			'ratel-skill-tab-count',
 		);
-		expect(counts[0]?.textContent).toBe('2');
+		expect(counts).toHaveLength(0);
 		const texts = collectText((modal as unknown as { contentEl: FakeEl }).contentEl);
 		expect(texts).toContain('清单孤儿');
 		expect(texts).toContain('待清理');
+	});
+
+	it('搜索我的技能 - 中文显示名和命令名都能匹配内置技能', () => {
+		const modal = openModal(makePlugin([BUILTIN_SKILL]));
+		const content = modal.contentEl as unknown as FakeEl;
+		const input = findAllByClass(content, 'ratel-extension-search')[0] as unknown as HTMLInputElement;
+		for (const query of ['Ratel 配置助手', 'ratel-config']) {
+			input.value = query;
+			input.oninput?.(new Event('input'));
+			expect(findAllByClass(content, 'ratel-skill-name')[0]?.textContent).toBe('Ratel 配置助手');
+		}
 	});
 
 	it('行卡片 - 名称/描述/元信息三层 - 不再有查看全文', () => {
@@ -1248,31 +1329,33 @@ describe('技能管理 Modal 交互回归', () => {
 	it('Header 副标题 - 只留计数与启用数 - 不再写优先级', () => {
 		ui.buttons.length = 0;
 		const modal = openModal(makePlugin([VAULT_SKILL]));
-		const titleTexts = collectText((modal as unknown as { titleEl: FakeEl }).titleEl);
+		const titleTexts = collectText(findAllByClass(modal.contentEl as unknown as FakeEl, 'ratel-ext-head')[0]!);
 		expect(titleTexts).toContain('共 1 个技能 · 1 个已启用');
 		expect(titleTexts.some((text) => text.includes('优先级'))).toBe(false);
 	});
 
-	it('Tab 结构 - 两个原生 button - 计数徽标独立 span', () => {
+	it('Tab 结构 - 三个原生 button - 无更新不显示计数徽标', () => {
 		ui.buttons.length = 0;
 		const modal = openModal(makePlugin([VAULT_SKILL, BUILTIN_SKILL]));
 		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
 		const tabs = findAllByClass(contentEl, 'ratel-skill-tab');
-		expect(tabs).toHaveLength(2);
+		expect(tabs).toHaveLength(3);
 		expect(tabs.every((tab) => tab.tag === 'button')).toBe(true);
-		expect(findAllByClass(contentEl, 'ratel-skill-tab-count')).toHaveLength(1);
-		expect(findAllByClass((modal as unknown as { modalEl: FakeEl }).modalEl, 'ratel-skill-foot')).toHaveLength(1);
+		expect(findAllByClass(contentEl, 'ratel-skill-tab-count')).toHaveLength(0);
+		expect(findAllByClass(contentEl, 'ratel-skill-foot')).toHaveLength(1);
+		expect(findAllByClass(contentEl, 'ratel-ext-head')).toHaveLength(1);
+		expect(findAllByClass(contentEl, 'ratel-ext-brand')).toHaveLength(1);
+		expect(findAllByClass(contentEl, 'ratel-ext-symbol')).toHaveLength(2);
 	});
 
-	it('列表按个人 / 内置分区 - 内置来源徽标只在分区头出现一次', () => {
+	it('列表以行内徽标区分来源，避免重复的分区标题', () => {
 		ui.buttons.length = 0;
 		const modal = openModal(makePlugin([VAULT_SKILL, BUILTIN_SKILL]));
 		const contentEl = (modal as unknown as { contentEl: FakeEl }).contentEl;
 		const titles = findAllByClass(contentEl, 'ratel-skill-section-title').map((el) => el.textContent);
-		expect(titles).toContain('个人');
-		expect(titles).toContain('内置');
+		expect(titles).toEqual([]);
 		const tags = findAllByClass(contentEl, 'ratel-skill-tag').map((el) => el.textContent);
-		expect(tags.filter((text) => text === '内置')).toHaveLength(0);
+		expect(tags.filter((text) => text === '内置')).toHaveLength(1);
 	});
 
 	it('详情元数据 - 只留来源/版本/激活 - 无值不显示使用/策略/警告 - 无完整路径', () => {
@@ -1381,7 +1464,7 @@ describe('技能管理 Modal 交互回归', () => {
 describe('技能商店 v2 样式契约', () => {
 	const css = readFileSync(path.join(process.cwd(), 'styles.css'), 'utf8');
 
-	it('Tab - 36px 透明底 - active 仅 2px 下划线 - count 18px', () => {
+	it('扩展导航 - 36px 透明底 - 选中项使用主题强调色 - count 18px', () => {
 		const tabs = cssBlock(css, '.ratel-skill-tabs {');
 		expect(tabs).toContain('background: transparent');
 
@@ -1395,10 +1478,10 @@ describe('技能商店 v2 样式契约', () => {
 
 		const active = cssBlock(
 			css,
-			'.ratel-skill-manage-modal .ratel-skill-tabs button.ratel-skill-tab.is-active::after {',
+			'.ratel-skill-manage-modal .ratel-extension-rail .ratel-skill-tabs button.ratel-skill-tab.is-active,',
 		);
-		expect(active).toContain('height: 2px');
-		expect(active).toContain('background: var(--interactive-accent)');
+		expect(active).toContain('color: var(--text-accent)');
+		expect(active).toContain('background: var(--background-modifier-active-hover)');
 
 		const count = cssBlock(css, '.ratel-skill-tab-count {');
 		expect(count).toContain('height: 18px');
@@ -1415,9 +1498,9 @@ describe('技能商店 v2 样式契约', () => {
 		}
 	});
 
-	it('行内 ⋯ - 默认透明 - hover / focus-within 才显示', () => {
+	it('行内 ⋯ - 始终可见 - hover / focus-within 不移位', () => {
 		const hidden = cssBlock(css, '.ratel-skill-row .ratel-skill-more {');
-		expect(hidden).toContain('opacity: 0');
+		expect(hidden).toContain('opacity: 1');
 
 		const hover = cssBlock(css, '.ratel-skill-row:hover .ratel-skill-more');
 		expect(hover).toContain('opacity: 1');
@@ -1437,17 +1520,17 @@ describe('技能商店 v2 样式契约', () => {
 		expect(sub).toContain('font-size: 13px');
 
 		const modal = cssBlock(css, '.modal.ratel-skill-manage-modal {');
-		expect(modal).toContain('max-height: 80vh');
+		expect(modal).toContain('max-height: 90vh');
 		expect(modal).toContain('padding: 0');
 
 		const foot = cssBlock(css, '\n.ratel-skill-foot {');
-		expect(foot).toContain('min-height: 48px');
-		expect(foot).toContain('padding: 0 18px');
+		expect(foot).toContain('min-height: 56px');
+		expect(foot).toContain('padding: 0 22px');
 		expect(foot).toContain('background: var(--background-primary)');
 		expect(foot).not.toContain('--background-secondary');
 
 		const row = cssBlock(css, '.ratel-skill-row {');
-		expect(row).toContain('min-height: 70px');
+		expect(row).toContain('min-height: 86px');
 		expect(row).toContain('padding: 12px');
 	});
 
@@ -1505,5 +1588,39 @@ describe('商店确认弹窗', () => {
 		const modal = ui.modals[ui.modals.length - 1]!;
 		expect(await clickByText(modal.contentEl, '安装')).toBe(true);
 		await expect(promise).resolves.toBe(true);
+	});
+});
+
+describe('MCP 服务列表', () => {
+	it('未接入时直接显示三种连接方式，不显示旧列表说明', () => {
+		ui.buttons.length = 0;
+		const modal = new SkillManageModal({} as never, makePlugin([]) as never, 'mcp');
+		modal.open();
+		const content = modal.contentEl as unknown as FakeEl;
+		expect(findAllByClass(content, 'ratel-mcp-empty')).toHaveLength(1);
+		expect(findAllByClass(content, 'ratel-mcp-choice')).toHaveLength(3);
+		expect(collectText(content).join('')).not.toContain('已安装（0）');
+	});
+
+	it('已连接、异常与停用分开计数，可筛选服务并展开工具', async () => {
+		ui.buttons.length = 0;
+		const plugin = makePlugin([]);
+		Object.assign(plugin.settings, { mcpServers: ['git','doc','time'].map(id => ({
+			id, label: id, transport: 'http', enabled: id !== 'time',
+		})) });
+		Object.assign(plugin, { mcpHost: { getStatus: (id: string) => id === 'git' ? 'online' : 'offline', getLastError: () => 'ETIMEDOUT internal' },
+			tools: { definitions: () => [{name:'mcp__git__search'}] } });
+		const modal = new SkillManageModal({secretStorage:{getSecret:()=>null}} as never, plugin as never, 'mcp');
+		modal.open();
+		const content = modal.contentEl as unknown as FakeEl;
+		expect(collectText(content)).toContain('1 个已连接 · 1 个连接失败');
+		expect(findAllByClass(content, 'ratel-mcp-service')).toHaveLength(3);
+		await findButton('工具 1')!.click();
+		expect(collectText(content)).toContain('search');
+		await clickByText(content, '异常 1');
+		expect(findAllByClass(content, 'ratel-mcp-service')).toHaveLength(1);
+		expect(collectText(content)).toContain('doc');
+		expect(ui.rows.some(r => r.desc === 'HTTP · 连接超时')).toBe(true);
+		expect(collectText(content)).not.toContain('time');
 	});
 });

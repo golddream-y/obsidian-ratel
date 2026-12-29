@@ -13,14 +13,14 @@ function releaseNotes(source, options) {
 			dates.set(name, date);
 			return '## ' + name;
 		})
-		.replace(/^### (\w+)$/gm, (s, k) => (categories[k] ? '### ' + categories[k] : s));
+		.replace(/^### (\w+)$/gm, (s, k) => (options.lang !== 'en' && categories[k] ? '### ' + categories[k] : s));
 	const { html, headings } = renderMarkdown(markdown, options);
 	const byId = new Map();
 	for (const entry of headings.filter((h) => h.level === 2)) {
 		const date = dates.get(entry.text);
 		if (!date && entry.text !== 'Unreleased') throw new Error('无法识别更新日志标题 ' + entry.text);
 		entry.early = entry.text.startsWith('0.');
-		entry.text = date ? 'v' + entry.text : '尚未发布';
+		entry.text = date ? 'v' + entry.text : options.lang === 'en' ? 'Unreleased' : '尚未发布';
 		const time = date ? `<time datetime="${date}">${date}</time>` : '';
 		byId.set(entry.id, `<a href="#${esc(entry.id)}">${esc(entry.text)}</a>${time}`);
 	}
@@ -33,11 +33,11 @@ function releaseNotes(source, options) {
 function legacyReleases(content) {
 	return `<details class="legacy-releases"><summary><span>展开</span><span>收起</span> 1.0 之前的版本</summary>${content}</details>`;
 }
-function shareGuide({ base, api }, version) {
-	const url = base + 'api/' + (version === api ? '' : version + '/') + 'authoring.md';
+function shareGuide({ base, api }, version, en) {
+	const url = base + 'api/' + (version === api ? '' : version + '/') + (en ? 'authoring.en.md' : 'authoring.md');
 	return `<section class="share">
-    <div class="share-top"><strong>把指南和需求发给 AI</strong><button class="btn primary" data-copy-guide>${icon('copy')}<span>复制链接</span></button></div>
-    <p class="share-top"><a class="guide-url" href="${url}">查看 Markdown</a></p>
+    <div class="share-top"><strong>${en ? 'Share this guide and your task with AI' : '把指南和需求发给 AI'}</strong><button class="btn primary" data-copy-guide>${icon('copy')}<span>${en ? 'Copy link' : '复制链接'}</span></button></div>
+    <p class="share-top"><a class="guide-url" href="${url}">${en ? 'View Markdown' : '查看 Markdown'}</a></p>
     <small role="status"></small></section>`;
 }
 
@@ -50,13 +50,13 @@ export function book({ path, title, description, source, sourcePath, active, lan
 	let body = source;
 	// 首页的章节列表由左侧的同一组标题代替。保留所有原始章节及其直达地址。
 	if (userGuide)
-		body = source.split('\n\n').slice(0, 3).join('\n\n') + '\n\n' + source.slice(source.indexOf('## '));
-	const options = { sourcePath, base, version };
+		body = source.split('\n\n').filter((_, i) => i !== 1).slice(0, 2).join('\n\n') + '\n\n' + source.slice(source.indexOf('## '));
+	const options = { sourcePath, base, version, lang };
 	let { html, headings } = log ? releaseNotes(body, options) : renderMarkdown(body, options);
-	if (dev) html = html.replace('</h1>', '</h1>' + shareGuide(cfg, version));
+	if (dev) html = html.replace('</h1>', '</h1>' + shareGuide(cfg, version, isEn));
 	// 只装饰通用指南中紧跟标题的列表，分享给 AI 的 Markdown 仍是步骤的唯一来源。
 	if (dev && version === cfg.api)
-		html = html.replace(/(<h2 id="从编写到上架">[^<]+<\/h2>\s*)<ol>/, '$1<ol class="skill-flow" role="list">');
+		html = html.replace(/(<h2 id="(?:从编写到上架|publishing-a-skill)">[^<]+<\/h2>\s*)<ol>/, '$1<ol class="skill-flow" role="list">');
 	const mainSections = headings.filter((h) => h.level === 2);
 	const chapters = mainSections.map(({ id, text }, i) => {
 		const label = text.replace(/^\d+\. /, '');
@@ -77,8 +77,8 @@ export function book({ path, title, description, source, sourcePath, active, lan
 	const resources = dev
 		? ''
 		: `<div class="resources"><a href="${base}developers/">${isEn ? 'Developer guide' : '开发者中心'} ${icon('arr')}</a><a href="${base}skills/">${isEn ? 'Skills' : '技能商店'} ${icon('arr')}</a></div>`;
-	const placeholder = isEn ? 'Search this guide' : log ? '搜索版本、日期或内容' : '搜索文档';
-	const name = isEn ? 'User guide' : log ? '版本目录' : dev ? '开发者中心' : userGuide ? '使用指南' : '场景安装';
+	const placeholder = isEn ? (log ? 'Search releases' : 'Search this guide') : log ? '搜索版本、日期或内容' : '搜索文档';
+	const name = isEn ? (log ? 'Releases' : dev ? 'Developers' : userGuide ? 'User guide' : 'Setup skills') : log ? '版本目录' : dev ? '开发者中心' : userGuide ? '使用指南' : '场景安装';
 	const action = isEn ? 'Contents' : '目录';
 	const content = `<div class="book ${log ? 'history' : ''}">
     <aside class="book-side">
@@ -92,7 +92,7 @@ export function book({ path, title, description, source, sourcePath, active, lan
     </aside>
     <article class="reading">${html}
       <div class="end-links"><a href="#home">${isEn ? 'Back to top' : '回到顶部'} ↑</a>
-      <a href="${base}${dev ? 'skills/' : 'developers/'}">${dev ? '技能商店' : isEn ? 'Developer guide' : '开发者中心'} →</a></div>
+      <a href="${base}${dev ? 'skills/' : 'developers/'}">${dev ? (isEn ? 'Skill Store' : '技能商店') : isEn ? 'Developer guide' : '开发者中心'} →</a></div>
     </article>
   </div>`;
 	return { path, active, lang, title, description, html: content, styles: ['books'], scripts: ['books'] };

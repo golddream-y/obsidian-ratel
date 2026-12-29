@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layout, repo } from './views/layout.mjs';
+import { localize } from './views/localize.mjs';
 import { book } from './views/books.mjs';
 import { storePages } from './store/render.mjs';
 import { writeSkillDownloads } from './store/downloads.mjs';
@@ -38,8 +39,26 @@ function emit(path, contents) {
 function copy(from, to = from) {
 	emit(to, readFileSync(resolve(here, from)));
 }
-function page(data) {
-	emit(data.path, layout(data, cfg));
+// 按对应章节保留双向锚点，兼容历史分享链接。
+function withAlternateAnchors(data, other) {
+	if (!['manual', 'developers'].includes(data.active)) return data;
+	const headings = /<h([23]) id="([^"]+)">/g;
+	const targets = [...other.html.matchAll(headings)];
+	let i = 0;
+	const html = data.html.replace(headings, (tag, depth, id) => {
+		const to = targets[i++];
+		if (!to || depth !== to[1]) throw Error('中英文章节不匹配 ' + data.path + ' ' + id);
+		return id === to[2] ? tag : tag + '<span class="anchor-alias" id="' + to[2] + '"></span>';
+	});
+	return { ...data, html };
+}
+function page(data, english = data, aliases = []) {
+	for (const lang of ['en', 'zh-CN']) {
+		const prefix = lang === 'en' ? '' : 'zh/';
+		const html = localize(layout({ ...(lang === 'en' ? withAlternateAnchors(english, data) : withAlternateAnchors(data, english)), lang }, cfg), { base, lang });
+		for (const path of [data.path, ...aliases]) emit(prefix + path, html);
+		if (lang === 'en' && data.path === 'user-guide.html') emit('user-guide.en.html', html);
+	}
 }
 
 // 清理上轮构建产物，避免下架内容残留在产物中。
@@ -64,51 +83,39 @@ page({
 	html: source('views/home.html').replaceAll('{{base}}', base),
 	scripts: ['home'],
 });
-const guides = [
-	['user-guide', '使用指南', '安装 Ratel、设置模型、检索笔记和规划日常任务。'],
-	['user-guide.en', 'User guide', 'Install Ratel, configure a model and work with your notes.', 'en'],
-	['contributing/scene-skill', '场景安装技能', '为 Obsidian 配置场景所需的插件、权限和模板。'],
-];
-for (const [slug, title, description, lang] of guides) {
+function manual(path, title, description, slug, lang = 'zh-CN') {
 	const sourcePath = 'docs/' + slug + '.md';
-	page(
-		book(
-			{
-				path: slug + '.html',
-				active: 'manual',
-				title,
-				description,
-				lang,
-				source: source('../' + sourcePath),
-				sourcePath,
-			},
-			cfg,
-		),
-	);
+	const body = lang === 'en' && slug.startsWith('contributing/') ? source('views/scene.en.md') : source('../' + sourcePath);
+	return book({ path, active: 'manual', title, description, lang, source: body, sourcePath }, cfg);
 }
 page(
-	book(
-		{
-			path: 'changelog/index.html',
-			active: 'releases',
-			title: '更新日志',
-			description: '按版本查看 Ratel 的发布日期、功能、改进和修复，了解尚未发布的变化。',
-			source: source('../CHANGELOG.md'),
-			sourcePath: 'CHANGELOG.md',
-		},
-		cfg,
-	),
+	manual('user-guide.html', '使用指南', '安装 Ratel、设置模型、检索笔记和规划日常任务。', 'user-guide'),
+	manual('user-guide.html', 'User guide', 'Install Ratel, configure a model and work with your notes.', 'user-guide.en', 'en'),
 );
+const scene = 'contributing/scene-skill';
+page(
+	manual(scene+'.html', '场景安装技能', '为 Obsidian 配置场景所需的插件、权限和模板。', scene),
+	manual(scene+'.html', 'Setup skills', 'Configure plugins, permissions and templates for Obsidian.', scene, 'en'),
+);
+const log = {
+	path: 'changelog/index.html',
+	active: 'releases',
+	title: '更新日志',
+	description: '按版本查看 Ratel 的发布日期、功能、改进和修复，了解尚未发布的变化。',
+	source: source('../CHANGELOG.md'),
+	sourcePath: 'CHANGELOG.md',
+};
+page(book(log, cfg), book({
+	...log, lang: 'en', title: 'Changelog', description: 'Ratel releases, features and fixes.',
+	source: source('views/releases.en.md'),
+}, cfg));
 
 const index = source('../docs/skill-index.json');
 emit('skill-index.json', index);
 for (const entry of storePages({ index: JSON.parse(index), base })) {
-	const html = layout({ ...entry, active: 'skills', scripts: ['store'], styles: ['store'] }, cfg);
-	emit(entry.path, html);
-	// 兼容已分享的日记详情地址，只在对应的官方技能仍可使用时生成。
-	if (/^skills\/(install-diary-plugins|diary-month-ledger)\/index\.html$/.test(entry.path)) {
-		emit(entry.path.replace('skills/', 'skills/builtin/'), html);
-	}
+	const aliases = /^skills\/(install-diary-plugins|diary-month-ledger)\/index\.html$/.test(entry.path)
+		? [entry.path.replace('skills/', 'skills/builtin/')] : [];
+	page({ ...entry, active: 'skills', scripts: ['store'], styles: ['store'] }, undefined, aliases);
 }
 writeSkillDownloads(out, JSON.parse(index).skills);
 for (const path of ['llms.txt', 'api/manifest.json']) copy('reference/' + path, path);
@@ -152,18 +159,24 @@ for (const ver of preview ? [...versions, preview] : versions) {
 		emit('api/authoring.md', guide);
 		copy('reference/' + dir + 'tools.json', 'api/tools.json');
 	}
-	const html = layout(book({
-		// 历史资料保留可读地址，搜索引擎统一收录当前开发者中心。
-		path: 'developers/index.html',
+	const dev = {
+		// 历史开发指南与当前指南均保持中英文内容对应。
+		path,
 		active: 'developers',
 		title: 'Skill 开发指南',
 		description: '为 Ratel 编写 Skill，选择合适的工具、核对原文并验证结果。',
 		source: guide,
 		sourcePath,
 		version: ver,
-	}, cfg), cfg);
-	emit(path, html);
-	if (current) emit(legacy, html);
+	};
+	const content = source('views/developers.en.md');
+	const english = manifest.vector ? content : content.replace('[Explore the index](#vector-analysis)', '[Explore the index](https://golddream-y.github.io/obsidian-ratel/developers/#vector-analysis)').replace(/## Vector analysis[\s\S]*?(?=## Verification)/, '');
+	emit(dir+'authoring.en.md', english);
+	if (current) emit('api/authoring.en.md', english);
+	page(book(dev, cfg), book({
+		...dev, lang: 'en', title: 'Skill developer guide',
+		description: 'Write, verify and publish a skill for Ratel.', source: english,
+	}, cfg), current ? [legacy] : []);
 }
 function notice(path, title, description, links) {
 	page({

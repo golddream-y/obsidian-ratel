@@ -206,7 +206,7 @@ When rounds run out, add rounds to that goal or stop for now. The default round 
 
 ### Chats and images
 
-The title button at the top right opens history to restore, create, or delete chats. The adjacent edit button changes the title manually or requests an AI title. Switching during generation no longer interrupts it; the session keeps running in the background and you can switch back to check progress or stop it. Sending in a running session queues the message for execution in order. Stop only interrupts the current session. Closing the sidebar or restarting restores the last chat and ends background tasks.
+The title button at the top right opens history to restore, create, or delete chats. The adjacent edit button changes the title manually or requests an AI title. Tasks keep running when you switch chats. Return to see earlier tool calls, steps completed in the background and current progress. Sending in a running session queues the message for execution in order. Stop only interrupts the current session. Closing the sidebar or restarting restores the last chat and ends background tasks.
 
 `/new` starts a chat. `/compact` compresses context sent to the model while keeping visible chat history. Automatic compression near the context limit is enabled by default and can be disabled in Chat model settings. Save important conventions in memory and use goals to retain completion criteria for longer work.
 
@@ -216,11 +216,13 @@ Attach images in the input alongside text. They go to the current chat model, wh
 
 A skill is a reusable method. Ratel includes only the configuration assistant, `/ratel-config`. Diary setup, daily planning and knowledge mining are separate official downloads.
 
-To install your own skill, place its folder containing `SKILL.md` under the vault's `.ratel/skills/`, or under `.ratel/skills/` in your user home directory, then reload the plugin. A vault skill takes precedence over a global skill with the same name. The Skills panel in the status drawer shows sources and supports enabling, disabling, editing, and deleting. Built-in skills are updated with the plugin and cannot be edited directly.
+To install your own skill, place its folder containing `SKILL.md` under the vault's `.ratel/skills/`, or under `.ratel/skills/` in your user home directory, then reload the plugin. A vault skill takes precedence over a global skill with the same name. The **Skills · Connectors → My skills** page in the status drawer shows sources and supports enabling, disabling, editing, and deleting. Built-in skills are updated with the plugin and cannot be edited directly.
 
-The Skills panel also includes a store. Its right column lists official and recommended skills from the index. Installed skills go to `.ratel/skills/` in your user home directory and share the global source with manually installed skills. Versions are pinned by the index, downloads are verified against the index sha512, and npm lifecycle scripts are never run; non-compliant packages are rejected entirely. Recommended skills are marked “unaudited, unsigned” and are not endorsed by Ratel; the first script run still asks for trust. The plugin reads the index and contacts `registry.npmjs.org` only when you open the store or choose “Check for updates”; there is no background refresh. If the network fails, a disk cache is shown with its fetch date, otherwise an offline message appears. If the managed manifest `state.json` is corrupt, the panel offers “Repair manifest”: the original file is backed up as `state.json.corrupt-<timestamp>`, then an empty manifest is written and no skill folder is deleted. After repair, store-managed skills become “manually installed”; delete their folders and reinstall to restore store management.
+Open **Skills · Connectors → Skill store** to browse official and recommended skills. Update store installations directly in **My skills** and confirm the version. If a backup exists, use the actions menu to roll back. Update manual installations yourself. Open the Ratel website from the status drawer or plugin settings. The site opens in English on your first visit and lets you switch to Simplified Chinese.
 
-Download a ZIP from the [website skill store](https://golddream-y.github.io/obsidian-ratel/skills/). Unzip it, move the entire folder containing `SKILL.md` into `.ratel/skills/` in your vault, then select Rescan in Skills. Preserve any local changes first. Update these downloads manually. If diary commands disappear after an upgrade, install them this way. Your notes and ledger stay in place.
+Installed skills go to `.ratel/skills/` in your user home directory and share the global source with manually installed skills. Versions are pinned by the index, downloads are verified against the index sha512, and npm lifecycle scripts are never run; non-compliant packages are rejected entirely. Recommended skills are marked “unaudited, unsigned” and are not endorsed by Ratel; the first script run still asks for trust. Ratel checks the GitHub index on demand when you open My skills or the Skill store, or select Check for updates. It downloads packages from `registry.npmjs.org` when you install or update a skill. If the network fails, a disk cache is shown with its fetch date, otherwise an offline message appears. If the managed manifest `state.json` is corrupt, the panel offers “Repair manifest”: the original file is backed up as `state.json.corrupt-<timestamp>`, then an empty manifest is written and no skill folder is deleted. After repair, store-managed skills become “manually installed”; delete their folders and reinstall to restore store management.
+
+Download a ZIP from the [website skill store](https://golddream-y.github.io/obsidian-ratel/skills/). Unzip it, move the entire folder containing `SKILL.md` into `.ratel/skills/` in your vault, then select Rescan in Skills · Connectors → My skills. Preserve any local changes first. Update these downloads manually. If diary commands disappear after an upgrade, install them this way. Your notes and ledger stay in place.
 
 Skills can include text in `references/` and JavaScript in `scripts/`. Scripts run in a restricted vm context with no default network access or external module loading, and cannot access Obsidian's configuration directory. Enabling host access does not loosen this restriction. Node's vm is not a hard security boundary—only run scripts you trust. First execution asks for trust: allow and remember, allow once, or reject.
 
@@ -228,7 +230,7 @@ Scripts without progress time out after 30 seconds by default. Long tasks report
 
 ### Connect MCP
 
-Open **MCP** management from the status drawer. Add an HTTP or local-command server, or import Claude / Cursor JSON configuration. Review the source, command, and data destination before enabling. Local-command servers may start processes; remote tools send parameters to their servers.
+Open **Skills · Connectors → Connectors** from the status drawer. Add an HTTP or local-command server, or import Claude / Cursor JSON configuration. Review the source, command, and data destination before enabling. Local-command servers may start processes; remote tools send parameters to their servers.
 
 Enabled tools appear in chat and follow their individual permissions. External tools ask by default. Auto mode retains the rules for high-impact tools; Danger mode skips confirmation. To use web search, configure a server providing it. If a connection fails or no tools appear, wait for enabling to finish, then refresh to reconnect.
 
@@ -268,6 +270,16 @@ Absolute paths copied from your file manager can be pasted into the input but ar
 | Plugin installation and updates | Official community catalog and the selected plugin's GitHub release. |
 
 Chat model keys entered in model settings are automatically synced to Obsidian Keychain for encrypted storage, not written to Ratel's `data.json`. The assistant does not fill them in. Local embeddings do not make remote chat offline. Local Ollama with downloaded embedding assets and no external tools can process work on this machine.
+
+### Indexing threads and progress
+
+Under **Settings → Ratel → Note index**, leave **Run index writes on a worker thread** enabled to keep the editor responsive while Ratel splits notes and saves the index. Turn it off only for troubleshooting. Indexing on the main thread may slow down typing and navigation.
+
+The index panel shows **GPU inference** when local embeddings use WebGPU. If a compatible GPU is unavailable or initialization fails, Ratel uses the CPU. Switching between these backends keeps your existing index.
+
+When you reopen Obsidian, Ratel checks completed notes against their saved content records. This check reuses vectors for unchanged notes. A migration from an older, incompatible index layout can require a one-time rebuild.
+
+Expand the status bar to see the current stage and time per chunk. A single long note can contain hundreds of chunks. If a note fails, Ratel continues with the rest and retries the failed note up to three times before logging the failure.
 
 ### After you turn off automatic indexing
 

@@ -36,7 +36,8 @@ test('每个栏目都有独立地址，首页只保留三个场景弹窗', () =>
 	}
 	assert.equal(elements('index.html').filter((e) => e.tagName === 'template').length, 3);
 	assert.doesNotMatch(read('index.html'), /互动示例|虚构笔记|#start|#market|#guide-1/);
-	assert.match(read('index.html'), /知识沉淀、消费与生产/);
+	assert.match(read('index.html'), /Capture, use, create/);
+	assert.match(read('zh/index.html'), /知识沉淀、消费与生产/);
 });
 test('首页 - 直达 Obsidian 商店，三个场景共用可暂停的演示', () => {
 	const els = elements('index.html');
@@ -47,7 +48,7 @@ test('首页 - 直达 Obsidian 商店，三个场景共用可暂停的演示', (
 	const tabs = els.filter(e => attr(e, 'class') === 'tab');
 	assert.equal(tabs.length, 3);
 	assert.equal(tabs.filter(e => attr(e, 'aria-pressed') === 'true').length, 1);
-	assert.ok(els.some(e => e.tagName === 'button' && attr(e, 'aria-label') === '暂停自动切换'));
+	assert.ok(els.some(e => e.tagName === 'button' && attr(e, 'aria-label') === 'Pause slideshow'));
 	assert.ok(els.some(e => attr(e, 'id') === 'note' && attr(e, 'aria-live') === 'off'));
 });
 
@@ -65,7 +66,7 @@ test('开发指南 - 向量分析在主文档，旧页面回到同一章节，�
 	assert.equal(read('api/authoring.md'), read('api/' + stable + '/authoring.md'));
 	assert.ok(read('api/1.7.0/manifest.json').includes('1.7.0'));
 	assert.ok(!catalog.versions.some((v) => v.pluginVersion === preview));
-	const path = 'developers/index.html';
+	const path = 'zh/developers/index.html';
 	const guide = read('api/authoring.md');
 	const els = elements(path);
 	const article = [...walk(els.find((e) => e.tagName === 'article'))];
@@ -87,7 +88,7 @@ test('开发指南 - 向量分析在主文档，旧页面回到同一章节，�
 		assert.equal(read('api/' + prefix + 'tools.json'), read('api/' + stable + '/' + prefix + 'tools.json'));
 	}
 	assert.equal(read('api/vector/authoring.md'), read('api/' + stable + '/vector/authoring.md'));
-	assert.equal(read('developers/' + stable + '/index.html'), read(path));
+	assert.equal(read('zh/developers/' + stable + '/index.html'), read(path));
 	for (const slug of ['vector', preview]) {
 		const alias = elements('developers/' + slug + '/index.html');
 		assert.ok(alias.some(e => attr(e, 'http-equiv') === 'refresh' && attr(e, 'content') === '0;url=' + base + 'developers/#向量分析'));
@@ -98,7 +99,7 @@ test('开发指南 - 向量分析在主文档，旧页面回到同一章节，�
 		['authoring.md', 'manifest.json', 'tools.json'].map((p) => dir + p));
 });
 test('更新日志 - 早期记录默认折叠 - 目录和正文保留全部旧链接', () => {
-	const elementsInLog = elements('changelog/index.html');
+	const elementsInLog = elements('zh/changelog/index.html');
 	const archives = elementsInLog.filter((el) => attr(el, 'class') === 'legacy-releases');
 	assert.equal(archives.length, 2);
 	for (const group of archives) {
@@ -143,7 +144,12 @@ test('官网构建 - 保留旧站入口 - 只发布核准的文件与内容', ()
 		read('skill-index.json'),
 		readFileSync(new URL('../../docs/skill-index.json', import.meta.url), 'utf8'),
 	);
-	assert.doesNotMatch(read('changelog/index.html'), /Unreleased/);
+	assert.doesNotMatch(read('zh/changelog/index.html'), />Unreleased</);
+	const history = elements('changelog/index.html');
+	const rootLog = readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8');
+	const versions = [...rootLog.matchAll(/^## \[((?!0\.)[\d.]+)\] - ([\d-]+)$/gm)].map(([,version,date]) => 'v'+version+date);
+	if (/^## \[Unreleased\]\s+(?!## )\S/m.test(rootLog)) versions.unshift('Unreleased');
+	assert.deepEqual(history.filter(e => e.tagName === 'h2').map(visible), versions);
 	assert.doesNotMatch(read('user-guide.html'), /跨主题发现|知识梳理/);
 	assert.ok(!list().some((f) => /^(?:docs|src|superpowers|prd|research|\.git|node_modules)\b|\.mjs$/.test(f)));
 });
@@ -153,7 +159,7 @@ function visible(node) {
 
 test('更新日志 - 目录与标题使用根目录记录的版本号 - 保留日期和同日发布记录', () => {
 	const source = readFileSync(new URL('../../CHANGELOG.md', import.meta.url), 'utf8');
-	const history = elements('changelog/index.html');
+	const history = elements('zh/changelog/index.html');
 	const releases = history.filter((el) => el.tagName === 'h2');
 	const published = [...source.matchAll(/^## \[(.+?)\] - (\d{4}-\d{2}-\d{2})$/gm)];
 	const pending = source.match(/^## \[Unreleased\]\s*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1]?.trim();
@@ -177,7 +183,7 @@ test('更新日志 - 目录与标题使用根目录记录的版本号 - 保留�
 
 test('官网可见文案 - 只有更新日志展示产品版本号 - 其他页面与分享指南不显示', () => {
 	const version = /\b\d+\.\d+\.\d+\b|\bv\d+\.\d+\b|(?:Ratel|Obsidian|Apache) \d+\.\d+/iu;
-	for (const path of list().filter((name) => name.endsWith('.html') && name !== 'changelog/index.html')) {
+	for (const path of list().filter((name) => name.endsWith('.html') && !name.endsWith('changelog/index.html'))) {
 		const doc = parse(read(path));
 		const labels = [...walk(doc)].flatMap((el) => ['title', 'content', 'placeholder', 'alt', 'aria-label'].map((key) => attr(el, key)));
 		const copy = visible(doc) + '\n' + labels.join('\n');
@@ -189,7 +195,7 @@ test('官网可见文案 - 只有更新日志展示产品版本号 - 其他页�
 });
 
 test('官方技能 - 中英文手册和场景专题 - 日记标注需安装且指向商店', () => {
-	for (const file of ['user-guide.html', 'user-guide.en.html', 'contributing/scene-skill.html']) {
+	for (const file of ['user-guide.html', 'user-guide.en.html', 'contributing/scene-skill.html', 'zh/user-guide.html', 'zh/contributing/scene-skill.html']) {
 		const html = read(file);
 		assert.match(html, /install-diary-plugins/);
 		assert.match(html, /diary-month-ledger/);
@@ -221,7 +227,7 @@ test('知识挖掘 - 各页面和手册命令表均使用首版说明', () => {
 
 test('开发者中心 - 从编写到上架 - 官网流程图与分享给 AI 的指南使用同一套步骤', () => {
 	const guide = read('api/authoring.md');
-	const els = elements('developers/index.html');
+	const els = elements('zh/developers/index.html');
 	const flow = els.find(el => el.tagName === 'ol' && attr(el, 'class') === 'skill-flow');
 	assert.ok(flow, '缺少上架流程图');
 	const steps = flow.childNodes.filter(el => el.tagName === 'li');
@@ -231,7 +237,7 @@ test('开发者中心 - 从编写到上架 - 官网流程图与分享给 AI 的�
 		assert.ok(guide.includes('**' + title + '**'));
 	}
 	assert.ok(els.some(el => attr(el, 'id') === '从编写到上架'));
-	assert.match(read('skills/index.html'), /developers\/#从编写到上架/);
+	assert.match(read('zh/skills/index.html'), /developers\/#从编写到上架/);
 	for (const term of ['npm', 'GitHub', 'dist.integrity', 'ratel.minAppVersion', '8 KiB', 'skill-submission.yml', 'publish-skill.md']) {
 		assert.ok(guide.includes(term), term);
 	}
@@ -257,9 +263,9 @@ test('静态页面无外部资源请求，所有站内链接、资源和锚点�
 				const raw = attr(el, name);
 				if (!raw || raw.startsWith('data:image/') || el.tagName === 'use') continue;
 				if (el.tagName === 'link' && attr(el, 'rel') === 'canonical') {
-					const canonical = file.replace(/index\.html$/, '')
-						.replace(/^skills\/builtin\/(install-diary-plugins|diary-month-ledger)\/$/, 'skills/$1/')
-						.replace(/^developers\/\d[\w.-]+\/$/, 'developers/');
+					const canonical = file.replace('user-guide.en.html', 'user-guide.html').replace(/index\.html$/, '')
+						.replace(/skills\/builtin\/(install-diary-plugins|diary-month-ledger)\/$/, 'skills/$1/')
+						.replace(/developers\/2\.0\.0\/$/, 'developers/');
 					assert.equal(raw, 'https://golddream-y.github.io' + base + canonical);
 					continue;
 				}
@@ -278,4 +284,66 @@ test('静态页面无外部资源请求，所有站内链接、资源和锚点�
 					broken.push([file, raw]);
 			}
 	assert.deepEqual(broken, []);
+});
+
+test('双语页面 - 首次访问英文 - 中文切换指向同一页且不复制下载资源', () => {
+	for (const path of list().filter(p => p.endsWith('.html') && !p.startsWith('zh/') && !read(p).includes('http-equiv="refresh"'))) {
+		const en = elements(path);
+		const alt = en.find(el => attr(el, 'hreflang') === 'zh-CN' && el.tagName === 'a');
+		assert.equal(attr(en.find(el => el.tagName === 'html'), 'lang'), 'en', path);
+		const route = path.replace('user-guide.en.html','user-guide.html').replace(/index\.html$/, '')
+			.replace(/^skills\/builtin\/(install-diary-plugins|diary-month-ledger)\/$/, 'skills/$1/')
+			.replace(/^developers\/2\.0\.0\/$/, 'developers/');
+		assert.equal(attr(alt,'href'), base+'zh/'+route, path);
+		const zh = elements('zh/'+(route.endsWith('/') || !route ? route+'index.html' : route));
+		assert.equal(attr(zh.find(el => el.tagName === 'html'), 'lang'), 'zh-CN', path);
+		assert.equal(attr(zh.find(el => attr(el, 'hreflang') === 'en' && el.tagName === 'a'),'href'), base+route);
+	}
+	assert.ok(!list().some(p => p.startsWith('zh/') && /\.(zip|json)$/.test(p)));
+});
+
+test('站点偏好 - 访问英文地址且已选中文 - 保留查询和章节并阻止重复跳转', async () => {
+	const { runInNewContext } = await import('node:vm');
+	const run = (preference, lang = 'en', blocked = false, hash = '#vector-analysis') => {
+		let next;
+		const href = 'https://example.org/obsidian-ratel/zh/' + (hash === '#0100' ? 'changelog/' : 'developers/');
+		runInNewContext(read('assets/theme.js'), {
+			URL,
+			document: {
+				documentElement: { classList: { toggle() {} } },
+				querySelector: () => ({ href, hreflang: lang === 'en' ? 'zh-CN' : 'en' }),
+			},
+			location: {
+				search: '?from=app', hash, pathname: '/obsidian-ratel/developers/',
+				replace: url => { next = url; },
+			},
+			localStorage: { getItem: key => {
+				if (blocked) throw Error('no storage');
+				return key === 'ratel-language' ? preference : null;
+			} },
+		});
+		return next;
+	};
+	assert.equal(run(null), undefined);
+	assert.equal(run(null, 'en', true, '#0100'), 'https://example.org/obsidian-ratel/zh/changelog/?from=app#0100');
+	assert.equal(run('zh-CN'), 'https://example.org/obsidian-ratel/zh/developers/?from=app#vector-analysis');
+	assert.equal(run('zh-CN', 'zh-CN'), undefined);
+	assert.equal(run('en'), undefined);
+	assert.equal(run('zh-CN', 'en', true), undefined);
+});
+
+test('英文站点 - 主要栏目与开发指南 - 文案与工具参考可完整使用', () => {
+	for (const path of ['index.html','developers/index.html','skills/index.html','changelog/index.html','skills/knowledge-mining/index.html','skills/install-diary-plugins/index.html','skills/diary-month-ledger/index.html','skills/builtin/ratel-config/index.html']) {
+		const els = elements(path);
+		const body = visible(els.find(e => e.tagName === 'main'));
+		assert.doesNotMatch(body, /\p{Script=Han}/u, path);
+		for (const e of els) for (const key of ['content', 'title', 'alt', 'placeholder', 'aria-label'])
+			assert.doesNotMatch(attr(e,key) ?? '', /\p{Script=Han}/u, path);
+	}
+	const dev = elements('developers/index.html');
+	const link = dev.find(e => attr(e,'class') === 'guide-url');
+	assert.equal(attr(link, 'href'), base+'api/authoring.en.md');
+	const guide = read('api/authoring.en.md');
+	for (const { name } of JSON.parse(read('api/vector/tools.json')).tools) assert.ok(guide.includes(name), name);
+	assert.ok(dev.some(e => attr(e,'class') === 'skill-flow'));
 });

@@ -190,7 +190,7 @@ function install(item) {
 		${
 			item.status === 'deprecated'
 				? '<p>建议优先选择仍在维护的替代技能。</p>'
-				: `<p>安装前请核对插件兼容性。打开侧栏中的「技能 → 商店」，找到 <strong>${item.name}</strong>，核对作者与内容后选择「安装」。</p>`
+				: `<p>安装前请核对插件兼容性。打开侧栏中的「技能 · 连接器 → 技能商店」，找到 <strong>${item.name}</strong>，核对作者与内容后选择「安装」。</p>`
 		}
 		${notice ? `<p class="store-warning">${notice}</p>` : ''}
 		<p>插件会联网读取商店清单，并从 npm 下载技能包。安装前按清单核对 SHA-512 校验值。</p>`;
@@ -201,7 +201,7 @@ function download(item, base) {
 		${item.package ? '<p>两种方式任选其一。已从商店安装的技能无需重复下载。</p>' : ''}
 		<p><a class="btn primary" download href="${base}skills/downloads/${item.name}.zip">下载技能 ZIP ${icon('arr')}</a></p>
 		<p>解压后，将整个 <code>${item.name}</code> 文件夹放入当前库的 <code>.ratel/skills/</code>。如果已有同名目录，请先保留自己的修改。</p>
-		<p>在 Ratel 的「技能」中点「重新扫描」，确认已启用。回到对话，输入 <code>/${item.name}</code> 选择技能并发送。</p>
+		<p>在 Ratel 的「我的技能」中点「重新扫描」，确认已启用。回到对话，输入 <code>/${item.name}</code> 选择技能并发送。</p>
 		<blockquote>${escape(item.prompt)}</blockquote><p>${escape(item.note)}</p>`;
 }
 

@@ -20,6 +20,8 @@ export interface HydrateSessionMessagesOptions {
 	resolveMcpServerLabel?: FormatToolDisplayOptions['resolveMcpServerLabel'];
 	/** 全量压缩标记 — 在对应 raw 下标之后插入 compact 分隔行 */
 	markers?: CompactMarker[];
+	/** 运行中的本轮消息。用已完成用户轮数区分相同问题和未完成的首次保存。 */
+	live?: { priorUsers: number; user: Message; am: Message };
 }
 
 /** 附件解析替身 — AttachmentStore 或同形实现;load 缺文件返回 null(剥除不阻塞) */
@@ -72,6 +74,16 @@ export async function hydrateSessionMessages(
 				if (atts.length > 0) resolvedByMsg.set(i, atts);
 			}),
 		);
+	}
+	// 修复:本轮工具调用在终局才完整写盘。保留前面各轮及压缩标记，当前轮复用事件消费者持有的对象。
+	const live = opts?.live;
+	if (live) {
+		let users = 0;
+		const start = messages.findIndex(m => m.role === 'user' && users++ === live.priorUsers);
+		const history = start < 0 ? messages : messages.slice(0, start);
+		const ui = insertCompactMarkers(buildUiEntries(history, resolvedByMsg, opts), opts?.markers);
+		ui.push(live.user, live.am);
+		return ui;
 	}
 	const entries = buildUiEntries(messages, resolvedByMsg, opts);
 	return insertCompactMarkers(entries, opts?.markers);

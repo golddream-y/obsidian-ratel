@@ -7,7 +7,7 @@ export const icon = (name, cls = '') => `<svg class="${cls}" aria-hidden="true">
 export const repo = 'https://github.com/golddream-y/obsidian-ratel';
 
 export function layout(
-	{ path, title, description, html, active, lang = 'zh-CN', styles = [], scripts = [] },
+	{ path, title, description, html, active, lang = 'en', styles = [], scripts = [] },
 	{ base },
 ) {
 	const links = [
@@ -24,7 +24,10 @@ export function layout(
 		)
 		.join('');
 	const assets = base + 'assets/';
-	const canonical = 'https://golddream-y.github.io' + base + path.replace(/index\.html$/, '');
+	const route = path.replace(/index\.html$/, '');
+	const en = lang === 'en';
+	const alternate = base + (en ? 'zh/' : '') + route;
+	const canonical = 'https://golddream-y.github.io' + base + (en ? '' : 'zh/') + route;
 	const heading = active === 'home' ? title : title + ' · Ratel';
 	return `<!doctype html>
 <html lang="${lang}">
@@ -38,6 +41,7 @@ export function layout(
 <meta property="og:title" content="${esc(heading)}">
 <meta property="og:description" content="${esc(description)}">
 <meta property="og:image" content="https://golddream-y.github.io${assets}ratel.webp">
+<link rel="alternate" hreflang="${en ? 'zh-CN' : 'en'}" href="${esc(alternate)}">
 <script src="${assets}theme.js"></script>
 ${['site', ...styles].map((name) => `<link rel="stylesheet" href="${assets}${name}.css">`).join('\n')}
 ${['main', ...scripts].map((name) => `<script defer src="${assets}${name}.js"></script>`).join('\n')}
@@ -49,6 +53,7 @@ ${icons}
 <a href="${base}" class="brand" aria-label="Ratel 首页">Ratel</a>
 <nav id="nav" aria-label="主导航">${nav}</nav>
 <div class="tools">
+<a class="language" hreflang="${en ? 'zh-CN' : 'en'}" lang="${en ? 'zh-CN' : 'en'}" href="${esc(alternate)}">${en ? '简体中文' : 'English'}</a>
 <button class="mode" aria-label="切换至深色" title="切换明暗风格">${icon('moon', 'moon')}${icon('sun', 'sun')}</button>
 <span class="divider"></span>
 <a href="${repo}" class="gh" aria-label="在 GitHub 查看项目">${icon('github')}<span>GitHub</span>${icon('diag')}</a>

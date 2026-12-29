@@ -40,7 +40,8 @@ async function mountChat(options: {
 	installed?: boolean;
 	blocked?: boolean;
 	legacy?: boolean;
-	replies?: AgentEvent[][];
+	replies?: (AgentEvent[] | AsyncIterable<AgentEvent>)[];
+	history?: Map<string, { id:string; title:string; messages:{role:string;content:string}[] }>;
 } = {}) {
 	const dom = new JSDOM('<body></body>', { runScripts: 'outside-only', pretendToBeVisual: true });
 	const win = dom.window;
@@ -68,7 +69,7 @@ async function mountChat(options: {
 		id: 'prior', title: '历史来源', createdAt: 1, updatedAt: 1, messages: [],
 		atlasLocations: { identity: 'saved', refs: [{ path: 'note.md', line: 12, version: 'v1' }] },
 	} : null;
-	const sessions = { get: async () => saved, upsert: vi.fn() };
+	const sessions = { get: async (id:string) => options.history?.get(id) ?? saved, upsert: vi.fn() };
 	const openLinkText = vi.fn();
 	const open = vi.fn((_id: string, path: string) => path.startsWith('.ratel-reports/'));
 	const revealDiscovery = vi.fn();
@@ -80,14 +81,18 @@ async function mountChat(options: {
 		reportLinks:{open},
 		vault:{revealDiscovery},
 		attachments:{save:async (_id: string, image: {mimeType: string})=>({id:'saved-image', mimeType:image.mimeType})},
-		persistence:{sessions,listSessionIndex:async()=>[],getLastSessionId:async()=>saved?.id,setLastSessionId:vi.fn()},
+		persistence:{sessions,listSessionIndex:async()=>Array.from(options.history?.values() ?? []),getLastSessionId:async()=>options.history?.keys().next().value ?? saved?.id,setLastSessionId:vi.fn()},
 		userStatus:{statusBar$:writable({embedding:'ready',index:'ready'}),contextUsage$:writable({usedTokens:0,maxTokens:8000}),
 			pendingAttachments$,patchContextUsage:vi.fn(),clearAttachments:()=>pendingAttachments$.set([])},
 		goalStore:{list:async()=>[],getSessionGoal:()=>null}, toolSessionGrants:new Set(),
 		skillRegistry:{getAll:()=>skills,get:(name:string)=>skills.find(skill=>skill.manifest.name===name),
 			isEnabled:(name:string)=>options.enabled!==false && skills.some(skill=>skill.manifest.name===name),activate},
 		knowledgeLaunch:{matches, location:async()=>saved?.atlasLocations.refs[0]},
-		createContext:()=>({load:async()=>{},save:async()=>{},tokenCount:()=>0,getTranscript:()=>[],appendSkillInstructions}),
+		createContext:()=>{
+			let current = '';
+			return { load:async(id:string)=>{ current = id; },save:async()=>{},tokenCount:()=>0,
+				getTranscript:()=>options.history?.get(current)?.messages ?? [], appendSkillInstructions };
+		},
 		ask,
 	};
 	const doc = win.document;
@@ -105,7 +110,7 @@ async function mountChat(options: {
 		input.dispatchEvent(new win.KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
 		await flush();
 	};
-	return {doc, input, write, send, flush, ask, matches, activate, appendSkillInstructions, open, openLinkText, revealDiscovery, sessions, pendingAttachments$,
+	return {doc, input, write, send, flush, ask, sessionRuns:plugin.sessionRuns, matches, activate, appendSkillInstructions, open, openLinkText, revealDiscovery, sessions, pendingAttachments$,
 		close:async()=>{await ui.unmount(app);win.close();}};
 }
 
@@ -221,4 +226,58 @@ it('历史会话 - 仅保存来源位置 - 可定位和移除且不发起聊天'
 		expect(chat.doc.querySelector('.ratel-msg-assistant details')).toBeNull();
 		expect(chat.ask).not.toHaveBeenCalled();
 	} finally {await chat.close();}
+});
+
+it('会话切换 - 工具调用跨前后台返回 - 步骤与正文均按序保留且不重发', async () => {
+	const history = new Map(['a','b'].map(id => [id, {
+		id, title: id, updatedAt: 1, createdAt: 1,
+		messages: [{role:'user',content:'问题'+id},{role:'assistant',content:'答案'+id}],
+	}]));
+	let resume!: () => void;
+	async function* events(): AsyncGenerator<AgentEvent> {
+		history.get('a')!.messages.push({role:'user',content:'继续'});
+		yield {type:'message.start',payload:{role:'assistant'}};
+		yield {type:'tool.call',payload:{name:'read_evidence',args:{}}};
+		await new Promise<void>(resolve => { resume = resolve; });
+		yield {type:'tool.result',payload:{name:'read_evidence',result:'ok'}};
+		yield {type:'message.start',payload:{role:'assistant'}};
+		yield {type:'tool.call',payload:{name:'render_report',args:{}}};
+		await new Promise<void>(resolve => { resume = resolve; });
+		yield {type:'tool.result',payload:{name:'render_report',result:'ok'}};
+		yield {type:'message.delta',payload:{text:'报告完成'}};
+	}
+	const chat = await mountChat({history,replies:[events()]});
+	const switchSession = async () => {
+		const chip = chat.doc.querySelector<HTMLButtonElement>('.ratel-session-chip')!;
+		chip.click();
+		await chat.flush();
+		chat.doc.querySelector<HTMLElement>('.ratel-session-row:not(.current)')!.click();
+		await chat.flush();
+		await vi.waitFor(() => expect(chip.disabled).toBe(false));
+	};
+	const tools = () => Array.from(chat.doc.querySelectorAll('.ratel-trace-label'), n=>n.textContent);
+	try {
+		await chat.send('继续');
+		expect(tools()).toEqual(['read_evidence']);
+		await switchSession();
+		expect(tools()).toEqual([]);
+		await switchSession();
+		expect(tools()).toEqual(['read_evidence']);
+		await switchSession();
+		resume();
+		await chat.flush();
+		expect(tools()).toEqual([]);
+		// 在回放启动的同时让后台返回新结果，验证调用和结果不会乱序或重复。
+		const drain = chat.sessionRuns.drainBufferedEvents.bind(chat.sessionRuns);
+		vi.spyOn(chat.sessionRuns, 'drainBufferedEvents').mockImplementationOnce(id => {
+			const buffered = drain(id);
+			resume();
+			return buffered;
+		});
+		await switchSession();
+		expect(tools()).toEqual(['read_evidence','render_report']);
+		await vi.waitFor(() => expect(chat.doc.body.textContent).toContain('报告完成'));
+		expect(chat.doc.body.textContent).toContain('答案a');
+		expect(chat.ask).toHaveBeenCalledOnce();
+	} finally { await chat.close(); }
 });

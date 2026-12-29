@@ -1491,3 +1491,34 @@ button[hidden],
 		gap: 6px;
 	}
 }
+
+/* 导航保持相同布局，英文标题允许按可用宽度换行。 */
+.language {
+	font-size: 14px;
+	white-space: nowrap;
+	margin-right: 12px;
+	color: var(--dim);
+}
+.language:hover { color: var(--link); }
+.anchor-alias { display: block; scroll-margin-top: 110px; }
+:lang(en) .hero h1,
+:lang(en) .demo-title { white-space: normal; text-wrap: balance; }
+:lang(en) .lead span { display: inline; }
+:lang(en) .buttons, :lang(en) .eyebrow { flex-wrap: wrap; }
+@media (min-width: 761px) and (max-width: 1080px) {
+	nav { gap: 14px; margin: 0; font-size: 14px; }
+	.gh span, .gh svg:last-child { display: none; }
+	.top { gap: 10px; }
+	.language { margin-right: 4px; }
+}
+@media (max-width: 760px) {
+	:lang(en) .buttons, :lang(en) .eyebrow { justify-content: center; }
+}
+@media (max-width: 420px) {
+	.top { gap: 4px; }
+	.language { margin-right: 2px; font-size: 13px; }
+	.menubtn { margin-left: 0; }
+	.divider { margin: 0 3px; }
+	:lang(en) .btn { padding: 0 10px; font-size: 14px; gap: 5px; }
+	:lang(en) .tab svg { display: none; }
+}

@@ -1,14 +1,18 @@
 /**
  * @file src/ui/skills/SkillManageModal.ts
- * @description 技能安装与管理 Modal — v2 单列 + Tab + 同一 Modal 内详情(S-SKILL-UX / S-SKILL-STORE §10)
+ * @description 扩展管理 — 技能、商店和 MCP 服务(S-SKILL-UX / S-SKILL-STORE §10)
  * @module ui/skills/SkillManageModal
  * @depends obsidian, node:fs/promises, node:path, ../../main, ../../i18n, ../../logging/dev-logger, ../../skills/store/*
  */
 
-import { App, ButtonComponent, Modal, Notice, TFile, ToggleComponent } from 'obsidian';
+import { App, setIcon, ButtonComponent, Modal, Notice, TFile, ToggleComponent } from 'obsidian';
 import { readdir, readFile, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { get } from 'svelte/store';
+import { McpManagePanel } from '../mcp/McpManagePanel';
+import { mcpToolPrefix } from '../../ports/mcp';
+import { openRatelVaultSettingsTab } from '../chat/open-ratel-settings-tab';
+import { RATEL_WEBSITE } from '../../website';
 import type RatelVaultPlugin from '../../main';
 import { langStore, tNow } from '../../i18n';
 import { devLogger } from '../../logging/dev-logger';
@@ -29,7 +33,8 @@ import {
 } from './SkillStoreModals';
 
 /** 当前激活的 Tab。 */
-type SkillTab = 'installed' | 'store';
+const TABS = ['installed', 'store', 'mcp'] as const;
+type SkillTab = (typeof TABS)[number];
 
 /** 已安装列表的分区键。 */
 type InstalledGroup = 'personal' | 'official' | 'recommended' | 'builtin';
@@ -70,7 +75,7 @@ export function shouldCreateSkillManageModal(current: SkillManageModal | null): 
 }
 
 /**
- * 技能管理 Modal — v2 单列 + Tab,列表行点击进入同一 Modal 内详情(S-SKILL-STORE)。
+ * 统一扩展面板，列表与详情在同一窗口切换。
  *
  * 设计要点:
  * - 默认「已安装」;按个人 / 官方 / 推荐 / 内置 / 孤儿 / 待清理分区,Tab 只计生效技能
@@ -110,7 +115,14 @@ export class SkillManageModal extends Modal {
 	/** 全局操作错误(修复清单/检查更新等无对应行的动作) */
 	private globalError: unknown = null;
 	/** 当前 Tab,默认已安装 */
-	private activeTab: SkillTab = 'installed';
+	private queries = { installed: '', store: '' };
+	private filter: 'all' | 'update' | 'off' = 'all';
+	private readonly scroll = { installed: 0, store: 0, mcp: 0 };
+	private mcpPanel?: McpManagePanel;
+	private readonly serviceLabels = new Map<string, ButtonComponent>();
+	private mcpTab?: HTMLElement;
+	private returnSkill?: { server: string; name: string; tab: 'installed' | 'store'; scroll?: number };
+	private closed = false;
 	/** 详情中的技能名(null=列表视图) */
 	private detailName: string | null = null;
 	/** 详情文件清单(null=读取中) */
@@ -129,21 +141,16 @@ export class SkillManageModal extends Modal {
 	private previewError: string | null = null;
 	/** 当前展开的 ⋯ 菜单键(null=全部收起) */
 	private menuFor: string | null = null;
-	/** 固定底栏(挂在 modalEl,contentEl 重建不影响) */
-	private footerEl: HTMLElement | null = null;
-	private footerHintEl: HTMLElement | null = null;
-	private checkButton: ButtonComponent | null = null;
-	private rescanButton: ButtonComponent | null = null;
-
 	constructor(
 		app: App,
 		private plugin: RatelVaultPlugin,
+		private activeTab: SkillTab = 'installed',
 	) {
 		super(app);
 	}
 
 	onOpen(): void {
-		// 关键路径:宽度与底栏挂在 modalEl(.modal 外框),与 McpManageModal 同款。
+		// 关键路径:宽度与底栏挂在 modalEl(.modal 外框),避免内容滚动时按钮消失。
 		this.modalEl.addClass('ratel-skill-manage-modal');
 		this.modalEl.classList.remove('is-detail');
 		this.modalEl.addEventListener('keydown', (event) => {
@@ -157,6 +164,8 @@ export class SkillManageModal extends Modal {
 	}
 
 	onClose(): void {
+		this.closed = true;
+		this.serviceLabels.clear();
 		this.contentEl.empty();
 		this.onClosed?.();
 		this.onClosed = null;
@@ -168,13 +177,20 @@ export class SkillManageModal extends Modal {
 	}
 
 	private renderBody(): void {
+		if (this.closed) return;
+		// 商店异步请求返回时，不能重建正在输入的 MCP 表单。
+		if (this.activeTab === 'mcp' && this.modalEl.classList.contains('ratel-in-mcp')) return;
+		this.modalEl.classList.toggle('ratel-in-mcp', this.activeTab === 'mcp');
+		const focused = this.contentEl.ownerDocument?.activeElement;
+		const search = focused?.classList.contains('ratel-extension-search') && this.contentEl.contains(focused)
+			? focused as HTMLInputElement : undefined;
+		this.serviceLabels.clear();
 		this.contentEl.empty();
 		// 关键路径:整栏重建后旧按钮已脱离文档,确认态必须一起重置,
 		// 否则下一次点击会被当成「第二击」直接执行删除。
 		this.confirmDeleteName = null;
 		this.confirmDeleteBtn = null;
-		this.updateTitle();
-		this.ensureFooter();
+		this.titleEl.setText(tNow('status.drawer.extensions'));
 		if (this.detailName && !this.findSkill(this.detailName)) this.detailName = null;
 		const inDetail = this.detailName !== null;
 		this.modalEl.classList.toggle('is-detail', inDetail);
@@ -182,7 +198,9 @@ export class SkillManageModal extends Modal {
 			this.renderDetail(this.contentEl, this.findSkill(this.detailName!)!);
 		} else {
 			this.renderTabs();
-			const panel = this.contentEl.createDiv({
+			const column = this.contentEl.createDiv({ cls: 'ratel-ext-column' });
+			if (this.activeTab !== 'mcp') this.renderHeader(column);
+			const panel = column.createDiv({
 				cls: 'ratel-skill-panel',
 				attr: {
 					id: `ratel-skill-panel-${this.activeTab}`,
@@ -191,17 +209,28 @@ export class SkillManageModal extends Modal {
 				},
 			});
 			if (this.activeTab === 'installed') this.renderInstalledPanel(panel);
-			else this.renderStorePanel(panel);
+			else if (this.activeTab === 'store') this.renderStorePanel(panel);
+			else this.renderMcp(panel);
+			this.renderFooter(column);
+			const tab = this.activeTab;
+			panel.scrollTop = this.scroll[tab];
+			panel.onscroll = () => { this.scroll[tab] = panel.scrollTop; };
 		}
-		this.updateFooter();
 		this.restoreFocus();
+		if (search) {
+			const input = this.contentEl.querySelector<HTMLInputElement>('.ratel-extension-search');
+			input?.focus({ preventScroll: true });
+			input?.setSelectionRange(search.selectionStart, search.selectionEnd);
+		}
 		// 关键路径:首次渲染后再拉索引,避免 onOpen 阻塞;loadingStore 防重复触发。
-		if (!this.storeLoaded && !this.loadingStore) void this.loadStore();
+		if (this.activeTab !== 'mcp' && !this.storeLoaded && !this.loadingStore) void this.loadStore();
 	}
 
 	/** 标题与副标题随 Tab 切换(计数只来自生效技能)。 */
-	private updateTitle(): void {
-		this.titleEl.setText(tNow('modal.skillManage.title'));
+	private renderHeader(column: HTMLElement): void {
+		const head = column.createDiv({ cls: 'ratel-ext-head' });
+		const title = head.createDiv();
+		title.createEl('h2', { text: tNow(this.activeTab === 'installed' ? 'skillStore.tab.installed' : 'skillStore.tab.store') });
 		let subtitle: string;
 		if (this.activeTab === 'installed') {
 			const skills = this.plugin.skillRegistry.getAll();
@@ -216,36 +245,37 @@ export class SkillManageModal extends Modal {
 		} else {
 			subtitle = tNow('skillStore.store.subtitle', { count: this.indexResult.index.skills.length });
 		}
-		this.titleEl.createEl('p', { cls: 'ratel-skill-sub', text: subtitle });
+		title.createEl('p', { cls: 'ratel-skill-sub', text: subtitle });
+		const check = this.createButton(head, tNow('skillStore.store.checkUpdates'));
+		this.icon(check.buttonEl, 'refresh-cw');
+		check.setDisabled(this.busy || this.loadingStore).onClick(() => void this.checkUpdates());
 	}
 
-	/** 固定底栏只创建一次,后面只更新按钮状态。 */
-	private ensureFooter(): void {
-		if (this.footerEl) return;
-		this.footerEl = this.modalEl.createDiv({ cls: 'ratel-skill-foot' });
-		this.footerHintEl = this.footerEl.createSpan({
-			cls: 'ratel-skill-foot-hint',
-			text: tNow('skillStore.foot.hintLabel'),
-		});
-		const actions = this.footerEl.createDiv({ cls: 'ratel-skill-foot-actions' });
-		this.checkButton = this.createButton(actions, tNow('skillStore.store.checkUpdates'), 'ghost');
-		this.checkButton.onClick(() => void this.checkUpdates());
-		this.rescanButton = this.createButton(actions, tNow('modal.skillManage.reload'), 'ghost');
-		this.rescanButton.onClick(() => void this.rescanSkills());
+	private renderFooter(column: HTMLElement): void {
+		const foot = column.createDiv({ cls: 'ratel-skill-foot' });
+		if (this.activeTab === 'mcp') {
+			foot.createSpan({ text: tNow('skillStore.ext.onlyEnabled') });
+			foot.createEl('a', {
+				text: tNow('skillStore.ext.help') + ' ↗',
+				attr: { href: RATEL_WEBSITE + 'user-guide.html#connect-mcp', target: '_blank', rel: 'noopener noreferrer' },
+			});
+			return;
+		}
+		const index = this.indexResult;
+		const status = this.loadingStore ? tNow('skillStore.store.subtitleLoading')
+			: !index?.index ? tNow('skillStore.store.subtitleOffline')
+			: index.source === 'cache' && index.fetchedAt ? tNow('skillStore.store.cachedNote', { date: formatDate(index.fetchedAt) })
+			: tNow('skillStore.ext.checked');
+		foot.createSpan({ cls: 'ratel-skill-foot-hint', text: status });
+		const actions = foot.createDiv({ cls: 'ratel-skill-foot-actions' });
+		const folder = actions.createSpan({ text: tNow('skillStore.foot.hintLabel'), attr: { title: tNow('skillStore.foot.hint') } });
+		this.icon(folder, 'folder');
+		this.createButton(actions, tNow('modal.skillManage.reload'), 'ghost')
+			.setDisabled(this.busy).onClick(() => void this.rescanSkills());
 	}
 
-	private updateFooter(): void {
-		// 底栏文案随语言设置刷新,不只初始化一次。
-		this.footerHintEl?.setText(tNow('skillStore.foot.hintLabel'));
-		// 关键路径:目录路径只做 tooltip,不常驻底栏。
-		const hint = tNow('skillStore.foot.hint');
-		this.footerHintEl?.setAttribute('title', hint);
-		this.footerHintEl?.setAttribute('aria-label', hint);
-		this.checkButton?.setButtonText(tNow('skillStore.store.checkUpdates'));
-		this.rescanButton?.setButtonText(tNow('modal.skillManage.reload'));
-		// 关键路径:检查更新失败时仍保持可点,避免离线状态无法重试。
-		this.checkButton?.setDisabled(this.busy || this.loadingStore);
-		this.rescanButton?.setDisabled(this.busy);
+	private icon(el: HTMLElement, name: string): void {
+		setIcon(el.createSpan({ cls: 'ratel-ext-icon', attr: { 'aria-hidden': 'true' } }), name);
 	}
 
 	/** 创建统一 30px 按钮(primary / secondary / ghost)。 */
@@ -266,16 +296,77 @@ export class SkillManageModal extends Modal {
 	// ==================== Tab ====================
 
 	private renderTabs(): void {
-		const tabs = this.contentEl.createDiv({
+		const rail = this.contentEl.createDiv({ cls: 'ratel-extension-rail' });
+		const brand = rail.createDiv({ cls: 'ratel-ext-brand', text: tNow('status.drawer.extensions') });
+		this.icon(brand, 'puzzle');
+		const tabs = rail.createDiv({
 			cls: 'ratel-skill-tabs',
 			attr: { role: 'tablist', 'aria-label': tNow('skillStore.tab.listLabel') },
 		});
-		this.createTab(tabs, 'installed', tNow('skillStore.tab.installed'), this.plugin.skillRegistry.getAll().length);
+		tabs.createSpan({ cls: 'ratel-ext-label', text: tNow('modal.skillManage.title') });
+		const updates = this.storeViews.filter(view => this.hasUpdate(view)).length;
+		this.createTab(tabs, 'installed', tNow('skillStore.tab.installed'), updates || null);
 		this.createTab(tabs, 'store', tNow('skillStore.tab.store'), null);
+		tabs.createSpan({ cls: 'ratel-ext-label', text: tNow('skillStore.ext.connections') });
+		this.mcpTab = this.createTab(tabs, 'mcp', tNow('skillStore.ext.servers'), null);
+		this.refreshMcpStatus();
+		if (this.activeTab === 'mcp') this.mcpTab.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+		const links = rail.createDiv({ cls: 'ratel-extension-links' });
+		const website = links.createEl('a', {
+			text: tNow('status.drawer.website') + ' ↗',
+			attr: { href: RATEL_WEBSITE, target: '_blank', rel: 'noopener noreferrer' },
+		});
+		this.icon(website, 'globe');
+		const settings = this.createButton(links, tNow('skillStore.ext.settings'), 'ghost');
+		this.icon(settings.buttonEl, 'settings');
+		settings.onClick(() => {
+			this.close();
+			openRatelVaultSettingsTab(this.app);
+		});
+	}
+
+	private relatedServices(skill: Skill) {
+		const references = new Set(skill.instructions.match(/\bmcp__[a-z0-9-]+__(?=[\w-])/g));
+		return this.plugin.settings.mcpServers.filter(server => references.has(mcpToolPrefix(server.id)));
+	}
+
+	private serviceLabel(server: RatelVaultPlugin['settings']['mcpServers'][number]): string {
+		const online = server.enabled && this.plugin.mcpHost?.getStatus(server.id) === 'online';
+		return tNow(online ? 'skillStore.ext.online' : 'skillStore.ext.offline', { name: server.label });
+	}
+
+	private refreshMcpStatus(): void {
+		if (this.closed) return;
+		// 重连可能晚于用户返回，原位更新按钮，保留详情滚动和焦点。
+		for (const server of this.plugin.settings.mcpServers) {
+			this.serviceLabels.get(server.id)?.setButtonText(this.serviceLabel(server));
+		}
+		const issue = this.plugin.settings.mcpServers.some(server =>
+			server.enabled && ['offline', 'error'].includes(this.plugin.mcpHost?.getStatus(server.id) ?? 'offline'),
+		);
+		this.mcpTab?.classList.toggle('ratel-service-issue', issue);
+		this.mcpTab?.setAttribute('aria-label', tNow('skillStore.ext.servers') + (issue ? ' · ' + tNow('skillStore.ext.issues') : ''));
+	}
+
+	private renderMcp(panel: HTMLElement): void {
+		const target = this.returnSkill;
+		if (target) {
+			this.createButton(panel, tNow('skillStore.ext.back', { name: target.scroll === undefined ? tNow('skillStore.tab.installed') : target.name }), 'ghost').onClick(() => {
+				this.returnSkill = undefined;
+				this.switchTab(target.tab);
+				if (target.scroll !== undefined) this.openDetail(target.name, target.scroll);
+				else this.contentEl.ownerDocument?.getElementById('ratel-skill-row-' + target.name)?.focus({ preventScroll: true });
+			});
+		}
+		const host = panel.createDiv({ cls: 'ratel-mcp-panel' });
+		// 从技能直达服务时独立显示列表，常规 MCP 页保留正在编辑的草稿。
+		const createPanel = () => new McpManagePanel(this.app, this.plugin, host, () => this.refreshMcpStatus());
+		const services = target ? createPanel() : (this.mcpPanel ??= createPanel());
+		services.mount(host, target?.server);
 	}
 
 	/** 创建单个 Tab;未选中项 tabindex=-1,支持左右方向键与 Home/End。 */
-	private createTab(container: HTMLElement, tab: SkillTab, label: string, count: number | null): void {
+	private createTab(container: HTMLElement, tab: SkillTab, label: string, count: number | null): HTMLElement {
 		const active = this.activeTab === tab;
 		const tabEl = container.createEl('button', {
 			cls: `ratel-skill-tab${active ? ' is-active' : ''}`,
@@ -288,13 +379,21 @@ export class SkillManageModal extends Modal {
 				tabindex: active ? '0' : '-1',
 			},
 		});
+		this.icon(tabEl, { installed: 'package', store: 'store', mcp: 'plug' }[tab]);
 		if (count !== null) tabEl.createSpan({ cls: 'ratel-skill-tab-count', text: String(count) });
 		tabEl.onclick = () => this.switchTab(tab);
 		tabEl.onkeydown = (event: KeyboardEvent) => this.onTabKeydown(event, tab);
+		return tabEl;
+	}
+
+	/** 复用已打开的扩展窗口，允许设置页直接定位到 MCP。 */
+	showTab(tab: SkillTab): void {
+		this.switchTab(tab);
 	}
 
 	private switchTab(tab: SkillTab): void {
-		if (this.activeTab === tab) return;
+		if (this.activeTab === tab && !this.detailName) return;
+		if (tab !== 'mcp') this.returnSkill = undefined;
 		this.activeTab = tab;
 		this.detailName = null;
 		this.menuFor = null;
@@ -303,7 +402,7 @@ export class SkillManageModal extends Modal {
 	}
 
 	private onTabKeydown(event: KeyboardEvent, tab: SkillTab): void {
-		const order: SkillTab[] = ['installed', 'store'];
+		const order = TABS;
 		const index = order.indexOf(tab);
 		let next: SkillTab | null = null;
 		if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
@@ -340,13 +439,13 @@ export class SkillManageModal extends Modal {
 	// ==================== 详情(同一 Modal 内) ====================
 
 	/** 行点击进入详情:不新建 Modal,Tab 与底栏由 is-detail 隐藏。 */
-	private openDetail(name: string): void {
+	private openDetail(name: string, scroll = 0): void {
 		if (this.detailName === name || !this.findSkill(name)) return;
 		this.detailName = name;
 		this.menuFor = null;
 		this.detailFiles = null;
 		this.detailFilesFor = null;
-		this.detailScrollTop = 0;
+		this.detailScrollTop = scroll;
 		this.previewRel = null;
 		this.previewText = null;
 		this.loadingPreviewRel = null;
@@ -395,7 +494,7 @@ export class SkillManageModal extends Modal {
 		});
 		back.onclick = () => this.closeDetail();
 
-		this.renderSourceTags(head, skill, view, entry, true);
+		this.renderSourceTags(head, skill, view, entry);
 		const titleBlock = head.createDiv({ cls: 'ratel-skill-detail-title-block' });
 		titleBlock.createDiv({ cls: 'ratel-skill-detail-title', text: name });
 		titleBlock.createDiv({
@@ -427,6 +526,19 @@ export class SkillManageModal extends Modal {
 		body.onscroll = () => {
 			this.detailScrollTop = body.scrollTop;
 		};
+		// 只关联明确提到已配置服务工具名的技能，不从描述推断依赖或自动授权。
+		const tab = this.activeTab;
+		if (tab !== 'mcp') {
+			for (const server of this.relatedServices(skill)) {
+				const button = this.createButton(body, this.serviceLabel(server));
+				this.serviceLabels.set(server.id, button);
+				button.onClick(() => {
+					this.returnSkill = { server: server.id, name, tab, scroll: body.scrollTop };
+					this.scroll.mcp = 0;
+					this.switchTab('mcp');
+				});
+			}
+		}
 		this.renderInstructions(body, skill);
 		this.renderFiles(body, skill);
 		this.renderMetadata(body, skill, view, entry, pending);
@@ -867,20 +979,76 @@ export class SkillManageModal extends Modal {
 	// ==================== 已安装 Tab ====================
 
 	private renderInstalledPanel(container: HTMLElement): void {
-		const skills = [...this.plugin.skillRegistry.getAll()].sort((a, b) =>
-			a.manifest.name.localeCompare(b.manifest.name),
-		);
+		const controls = container.createDiv({ cls: 'ratel-extension-controls' });
+		const results = container.createDiv();
+		const refresh = () => {
+			results.empty();
+			this.renderInstalledResults(results);
+		};
+		this.renderSearch(controls, 'installed', refresh);
+		const count = this.storeViews.filter(view => this.hasUpdate(view)).length;
+		for (const key of ['all', 'update', 'off'] as const) {
+			if (key === 'update' && count === 0 && this.filter !== 'update') continue;
+			const button = controls.createEl('button', {
+				cls: 'ratel-filter-' + key,
+				text: tNow(`skillStore.ext.${key}`, { count }),
+				attr: { id: 'ratel-skill-filter-' + key, 'aria-pressed': String(this.filter === key) },
+			});
+			button.onclick = () => {
+				this.focusAfterRender = button.id;
+				this.filter = key;
+				this.scroll.installed = 0;
+				this.renderBody();
+			};
+		}
+		refresh();
+	}
+
+	private hasUpdate(view: InstalledStoreView | undefined): boolean {
+		return !!view?.dirExists && !!view.entry && view.update === 'update' &&
+			this.plugin.skillRegistry.get(view.name)?.source === 'global';
+	}
+
+	private renderSearch(container: HTMLElement, tab: 'installed' | 'store', refresh: () => void): void {
+		const label = tNow('skillStore.ext.search');
+		const search = container.createDiv({ cls: 'ratel-ext-search' });
+		this.icon(search, 'search');
+		const input = search.createEl('input', {
+			cls: 'ratel-extension-search',
+			attr: { type: 'search', placeholder: label, 'aria-label': label },
+		});
+		input.value = this.queries[tab];
+		input.oninput = () => {
+			this.queries[tab] = input.value;
+			refresh();
+		};
+	}
+
+	private renderInstalledResults(container: HTMLElement): void {
+		const query = this.queries.installed.trim().toLowerCase();
 		const viewsByName = new Map(this.storeViews.map((view) => [view.name, view]));
+		const skills = this.plugin.skillRegistry.getAll().filter(skill => {
+			const { name, description, i18nDescription } = skill.manifest;
+			if (this.filter === 'off' && this.plugin.skillRegistry.isEnabled(name)) return false;
+			if (this.filter === 'update' && !this.hasUpdate(viewsByName.get(name))) return false;
+			const view = viewsByName.get(name);
+			const official = skill.source === 'builtin' || (skill.source === 'global' && !!view?.dirExists && view.record.channel === 'official');
+			return [name, this.identity(name, official)?.[1], description, ...Object.values(i18nDescription ?? {})].join(' ').toLowerCase().includes(query);
+		}).sort((a, b) => {
+			const priority = Number(this.hasUpdate(viewsByName.get(b.manifest.name))) -
+				Number(this.hasUpdate(viewsByName.get(a.manifest.name)));
+			return priority || a.manifest.name.localeCompare(b.manifest.name);
+		});
 		const entriesByName = new Map(
 			(this.indexResult?.index?.skills ?? []).map((entry) => [entry.name, entry]),
 		);
 		const orphanViews = this.storeViews.filter(
-			(view) => !this.plugin.skillRegistry.get(view.name),
+			(view) => this.filter === 'all' && view.name.includes(query) && !this.plugin.skillRegistry.get(view.name),
 		);
 		const allPending = this.plugin.builtinRetirement.retained;
 		const pendingByName = new Map(allPending.map((item) => [item.name, item]));
 		// 关键路径:内置技能仍生效时,待清理标记合并到该行,不再重复出第二个同名区。
-		const pendingOnly = allPending.filter((item) => !this.plugin.skillRegistry.get(item.name));
+		const pendingOnly = allPending.filter((item) => this.filter === 'all' && item.name.includes(query) && !this.plugin.skillRegistry.get(item.name));
 		const visibleNames = new Set<string>([
 			...skills.map((skill) => skill.manifest.name),
 			...orphanViews.map((view) => view.name),
@@ -888,11 +1056,12 @@ export class SkillManageModal extends Modal {
 		]);
 
 		this.renderGlobalBanners(container, visibleNames);
-		this.renderUpdateBanner(container);
+
 
 		// 空态只在「生效技能 + 孤儿 + 待清理」全为空时出现,避免与分区并存。
 		if (skills.length === 0 && orphanViews.length === 0 && pendingOnly.length === 0) {
-			this.renderInstalledEmpty(container);
+			if (query || this.filter !== 'all') container.createEl('p', { text: tNow('skillStore.ext.none') });
+			else this.renderInstalledEmpty(container);
 		}
 
 		const grouped: Record<InstalledGroup, Skill[]> = {
@@ -906,14 +1075,9 @@ export class SkillManageModal extends Modal {
 			const entry = entriesByName.get(skill.manifest.name);
 			grouped[this.installedGroup(skill, view, entry)].push(skill);
 		}
-		for (const group of ['personal', 'official', 'recommended', 'builtin'] as const) {
+		for (const group of ['official', 'personal', 'recommended', 'builtin'] as const) {
 			const items = grouped[group];
 			if (items.length === 0) continue;
-			this.renderSectionHead(
-				container,
-				tNow(`skillStore.badge.${group}`),
-				group === 'builtin' ? tNow('skillStore.installed.builtinBadge') : undefined,
-			);
 			for (const skill of items) {
 				this.renderSkillRow(
 					container,
@@ -925,7 +1089,7 @@ export class SkillManageModal extends Modal {
 			}
 		}
 
-		// 关键路径:孤儿与待清理不计入 Tab 数字,单独分区。
+		// 关键路径:孤儿与待清理不计入可更新数,单独分区。
 		if (orphanViews.length > 0) {
 			this.renderSectionHead(
 				container,
@@ -1004,26 +1168,6 @@ export class SkillManageModal extends Modal {
 		}
 	}
 
-	/** 可更新提示:只提示,不自动安装。 */
-	private renderUpdateBanner(container: HTMLElement): void {
-		const updates = this.storeViews.filter(
-			(view) =>
-				view.update === 'update' &&
-				view.entry &&
-				this.plugin.skillRegistry.get(view.name)?.source !== 'vault',
-		);
-		if (updates.length === 0) return;
-		const list = updates
-			.map((view) => `${view.name} ${view.record.version} → ${view.entry?.version ?? ''}`)
-			.join(' · ');
-		this.renderBanner(
-			container,
-			'accent',
-			tNow('skillStore.store.updateBannerTitle', { count: updates.length }),
-			tNow('skillStore.store.updateBannerDesc', { list }),
-		);
-	}
-
 	private renderInstalledEmpty(container: HTMLElement): void {
 		const empty = container.createDiv({ cls: 'ratel-skill-empty' });
 		empty.createDiv({ cls: 'ratel-skill-empty-title', text: tNow('skillStore.installed.emptyTitle') });
@@ -1072,35 +1216,59 @@ export class SkillManageModal extends Modal {
 			this.openDetail(name);
 		};
 
+		const symbol = row.createDiv({ cls: 'ratel-ext-symbol' });
 		const main = row.createDiv({ cls: 'ratel-skill-row-main' });
 		const top = main.createDiv({ cls: 'ratel-skill-row-top' });
-		// 关键路径:内置来源只在分区头出现一次,行内不再重复「内置」徽标。
-		top.createSpan({ cls: 'ratel-skill-name', text: name });
-		if (source !== 'builtin') this.renderSourceTags(top, skill, view, entry, false);
+		this.renderIdentity(symbol, top, name, source === 'builtin' || (isStoreManaged && view.record.channel === 'official'));
+		this.renderSourceTags(top, skill, view, entry);
 		if (view?.update === 'removed') this.addTag(top, tNow('skillStore.status.removed'), 'is-muted');
 		if (view?.update === 'deprecated') this.addTag(top, tNow('skillStore.status.deprecated'), 'is-muted');
 		if (builtinOld) this.addTag(top, tNow('skillStore.badge.builtinOld'), 'is-legacy');
-		if (view?.update === 'update' && entry && !coveredByVault) {
-			this.addTag(top, tNow('skillStore.badge.update', { version: entry.version }), 'is-update');
-		}
 		if (view?.drift && isStoreManaged) this.addTag(top, tNow('skillStore.badge.drift'), 'is-warn');
 		if (coveredByVault) this.addTag(top, tNow('skillStore.badge.shadowed'), 'is-warn');
 		if (pending) this.addTag(top, tNow('skillStore.badge.pendingCleanup'), 'is-muted');
 
-		top.createDiv({ cls: 'ratel-skill-row-spacer' });
+		const controls = row.createDiv({ cls: 'ratel-ext-actions' });
+		if (entry && this.hasUpdate(view) && !coveredByVault) {
+			const action = view?.drift ? tNow('skillStore.action.reinstall') : tNow('skillStore.action.update', { version: entry.version });
+			const button = this.createButton(controls, action, 'primary').setDisabled(this.busy);
+			button.buttonEl.addEventListener('click', event => event.stopPropagation());
+			button.buttonEl.addEventListener('keydown', event => event.stopPropagation());
+			button.onClick(() => void this.installEntry(entry));
+		}
+		if (!coveredByVault) this.renderToggle(controls, name);
+		const actions = this.buildActions(skill, view, entry, pending);
+		if (!actions.length) actions.push({
+			text: tNow('skillStore.row.openLabel', { name }),
+			onClick: () => this.openDetail(name),
+		});
 		this.renderRowMenu(
-			top,
+			controls,
 			`row:${name}`,
 			`ratel-skill-row-menu-${name}`,
-			this.buildActions(skill, view, entry, pending),
+			actions,
 			tNow('skillStore.menu.label'),
 		);
-		// 关键路径:被 vault 同名覆盖时该行不生效,开关隐藏,避免误以为能启停。
-		if (!coveredByVault) this.renderToggle(top, name);
 
-		main.createDiv({ cls: 'ratel-skill-desc', text: skill.manifest.description });
 
-		const meta = main.createDiv({ cls: 'ratel-skill-meta' });
+		const description = skill.manifest.i18nDescription?.[get(langStore)] ?? skill.manifest.description;
+		main.createDiv({ cls: 'ratel-skill-desc', text: description, attr: { title: description } });
+
+		for (const server of this.relatedServices(skill)) {
+			if (server.enabled && this.plugin.mcpHost?.getStatus(server.id) !== 'online') {
+				const warning = main.createEl('button', { cls: 'ratel-ext-issue', text: this.serviceLabel(server) });
+				warning.onkeydown = event => event.stopPropagation();
+				this.icon(warning, 'plug');
+				warning.onclick = event => {
+					event?.stopPropagation();
+					this.returnSkill = { server: server.id, name, tab: 'installed' };
+					this.scroll.mcp = 0;
+					this.switchTab('mcp');
+				};
+			}
+		}
+
+		const meta = top.createDiv({ cls: 'ratel-skill-meta' });
 		const parts = [
 			version ? `v${version}` : '',
 			skill.manifest.activation === 'manual'
@@ -1133,13 +1301,30 @@ export class SkillManageModal extends Modal {
 		}
 	}
 
-	/** 来源徽章:官方/推荐+未审核/个人/内置(详情才显示内置)。 */
+	private identity(name: string, official: boolean): [string, string] | undefined {
+		if (!official) return;
+		switch (name) {
+			case 'knowledge-mining': return ['network', tNow('skillStore.ext.mining')];
+			case 'diary-month-ledger': return ['calendar-check', tNow('skillStore.ext.diary')];
+			case 'install-diary-plugins': return ['calendar-plus', tNow('skillStore.ext.setup')];
+			case 'ratel-config': return ['sliders-horizontal', tNow('skillStore.ext.config')];
+			default: return undefined;
+		}
+	}
+
+	private renderIdentity(symbol: HTMLElement, top: HTMLElement, name: string, official: boolean): void {
+		const item = this.identity(name, official);
+		const icon = item?.[0] ?? 'file-text';
+		symbol.addClass('ratel-ext-' + icon);
+		setIcon(symbol, icon);
+		top.createSpan({ cls: 'ratel-skill-name', text: item?.[1] ?? name, attr: { title: '/' + name } });
+	}
+
 	private renderSourceTags(
 		head: HTMLElement,
 		skill: Skill,
 		view: InstalledStoreView | undefined,
 		entry: SkillIndexEntry | undefined,
-		includeBuiltin: boolean,
 	): void {
 		const source = skill.source;
 		const isStoreManaged = source === 'global' && view !== undefined && view.dirExists;
@@ -1155,10 +1340,10 @@ export class SkillManageModal extends Modal {
 			return;
 		}
 		if (source === 'vault' || source === 'global') {
-			this.addTag(head, tNow('skillStore.badge.personal'), 'is-personal');
+			this.addTag(head, tNow(source === 'vault' ? 'skillStore.ext.vault' : 'skillStore.badge.personal'), 'is-personal');
 			return;
 		}
-		if (includeBuiltin) this.addTag(head, tNow('skillStore.badge.builtin'), 'is-builtin');
+		this.addTag(head, tNow('skillStore.badge.builtin'), 'is-builtin');
 	}
 
 	/** 按来源组装 ⋯ 菜单动作;空数组时不渲染菜单。 */
@@ -1306,6 +1491,7 @@ export class SkillManageModal extends Modal {
 				'aria-expanded': open ? 'true' : 'false',
 			},
 		});
+		more.onkeydown = event => event.stopPropagation();
 		more.onclick = (event) => {
 			event.stopPropagation();
 			this.menuFor = open ? null : key;
@@ -1346,6 +1532,7 @@ export class SkillManageModal extends Modal {
 			this.plugin.settings.skillEnabled[name] = value;
 			this.plugin.skillRegistry.setEnabled(name, value);
 			await this.plugin.saveSettings();
+			if (this.activeTab === 'installed' && !this.detailName) this.renderBody();
 		});
 	}
 
@@ -1390,6 +1577,7 @@ export class SkillManageModal extends Modal {
 	/** 渲染「清单有条目但不在 registry」的行。 */
 	private renderOrphanRow(container: HTMLElement, view: InstalledStoreView): void {
 		const row = container.createDiv({ cls: 'ratel-skill-row' });
+		const symbol = row.createDiv({ cls: 'ratel-ext-symbol' });
 		const main = row.createDiv({ cls: 'ratel-skill-row-main' });
 		const top = main.createDiv({ cls: 'ratel-skill-row-top' });
 		top.createSpan({ cls: 'ratel-skill-name', text: view.name });
@@ -1398,8 +1586,9 @@ export class SkillManageModal extends Modal {
 			view.dirExists ? tNow('skillStore.notInList') : tNow('skillStore.notOnDisk'),
 			'is-muted',
 		);
-		top.createDiv({ cls: 'ratel-skill-row-spacer' });
-		this.renderRowMenu(top, `row:${view.name}`, `ratel-skill-orphan-menu-${view.name}`, [
+		const controls = row.createDiv({ cls: 'ratel-ext-actions' });
+		setIcon(symbol, 'file-warning');
+		this.renderRowMenu(controls, `row:${view.name}`, `ratel-skill-orphan-menu-${view.name}`, [
 			...(view.dirExists
 				? [
 						{
@@ -1430,12 +1619,14 @@ export class SkillManageModal extends Modal {
 				? tNow('skillStore.pending.reason.modified')
 				: tNow('skillStore.pending.reason.deleteFailed');
 		const row = container.createDiv({ cls: 'ratel-skill-row' });
+		const symbol = row.createDiv({ cls: 'ratel-ext-symbol' });
 		const main = row.createDiv({ cls: 'ratel-skill-row-main' });
 		const top = main.createDiv({ cls: 'ratel-skill-row-top' });
 		top.createSpan({ cls: 'ratel-skill-name', text: item.name });
 		this.addTag(top, tNow('skillStore.badge.pendingCleanup'), 'is-muted');
-		top.createDiv({ cls: 'ratel-skill-row-spacer' });
-		this.renderRowMenu(top, `row:${item.name}`, `ratel-skill-pending-menu-${item.name}`, [
+		const controls = row.createDiv({ cls: 'ratel-ext-actions' });
+		setIcon(symbol, 'file-warning');
+		this.renderRowMenu(controls, `row:${item.name}`, `ratel-skill-pending-menu-${item.name}`, [
 			{
 				text: tNow('skillStore.action.openDir'),
 				onClick: () => {
@@ -1450,7 +1641,20 @@ export class SkillManageModal extends Modal {
 	// ==================== 商店 Tab ====================
 
 	private renderStorePanel(container: HTMLElement): void {
-		const visibleEntries = this.indexResult?.index?.skills ?? [];
+		const controls = container.createDiv({ cls: 'ratel-extension-controls' });
+		const results = container.createDiv();
+		const refresh = () => {
+			results.empty();
+			this.renderStoreResults(results);
+		};
+		this.renderSearch(controls, 'store', refresh);
+		refresh();
+	}
+
+	private renderStoreResults(container: HTMLElement): void {
+		const query = this.queries.store.trim().toLowerCase();
+		const visibleEntries = (this.indexResult?.index?.skills ?? []).filter(entry =>
+			[entry.name, this.identity(entry.name, entry.channel === 'official')?.[1], entry.description, this.localizedDescription(entry)].join(' ').toLowerCase().includes(query));
 		this.renderGlobalBanners(container, new Set(visibleEntries.map((entry) => entry.name)));
 		if (this.loadingStore) {
 			container.createEl('p', { cls: 'ratel-skill-store-loading', text: tNow('skillStore.store.loading') });
@@ -1469,9 +1673,10 @@ export class SkillManageModal extends Modal {
 				'',
 			);
 		}
-		const entries = result.index.skills;
+		const entries = visibleEntries;
 		if (entries.length === 0) {
-			this.renderStoreEmpty(container);
+			if (query) container.createEl('p', { text: tNow('skillStore.ext.none') });
+			else this.renderStoreEmpty(container);
 			return;
 		}
 		this.renderOfficialLink(container);
@@ -1518,7 +1723,7 @@ export class SkillManageModal extends Modal {
 		container.createEl('a', {
 			cls: 'ratel-official-skills-link',
 			text: tNow('skillStore.store.downloads'),
-			attr: { href: 'https://golddream-y.github.io/obsidian-ratel/skills/', target: '_blank', rel: 'noopener noreferrer' },
+			attr: { href: `${RATEL_WEBSITE}skills/`, target: '_blank', rel: 'noopener noreferrer' },
 		});
 	}
 
@@ -1553,9 +1758,10 @@ export class SkillManageModal extends Modal {
 			this.activateStoreRow(entry, canDetail);
 		};
 
+		const symbol = row.createDiv({ cls: 'ratel-ext-symbol' });
 		const main = row.createDiv({ cls: 'ratel-skill-row-main' });
 		const top = main.createDiv({ cls: 'ratel-skill-row-top' });
-		top.createSpan({ cls: 'ratel-skill-name', text: entry.name });
+		this.renderIdentity(symbol, top, entry.name, entry.channel === 'official');
 		if (entry.channel === 'official') {
 			this.addTag(top, tNow('skillStore.badge.official'), 'is-official');
 		} else {
@@ -1573,22 +1779,20 @@ export class SkillManageModal extends Modal {
 		if (coveredByVault) {
 			this.addTag(top, tNow('skillStore.badge.shadowed'), 'is-warn');
 		} else if (view?.dirExists) {
-			if (view.update === 'update') {
-				this.addTag(top, tNow('skillStore.badge.update', { version: entry.version }), 'is-update');
-			} else if (view.drift) {
+			if (view.drift) {
 				this.addTag(top, tNow('skillStore.badge.drift'), 'is-warn');
 			} else if (view.update === 'localNewer') {
 				this.addTag(top, tNow('skillStore.store.localNewer'), 'is-muted');
-			} else {
+			} else if (view.update !== 'update') {
 				this.addTag(top, tNow('skillStore.action.installed'), 'is-muted');
 			}
 		} else if (entry.status === 'active') {
 			this.addTag(top, tNow('skillStore.status.notInstalled'), 'is-muted');
 		}
 
-		top.createDiv({ cls: 'ratel-skill-row-spacer' });
+		const controls = row.createDiv({ cls: 'ratel-ext-actions' });
 		if (!canDetail) {
-			const button = this.createButton(top, '', 'primary');
+			const button = this.createButton(controls, '', 'primary');
 			button.setDisabled(this.busy);
 			if (this.busyName === entry.name) {
 				button.setButtonText(tNow('skillStore.action.busy')).setDisabled(true);
@@ -1607,16 +1811,17 @@ export class SkillManageModal extends Modal {
 			button.buttonEl.addEventListener('keydown', (event) => event.stopPropagation());
 			button.onClick(() => void this.installEntry(entry));
 		} else if (view.update === 'update' && !coveredByVault) {
-			const update = this.createButton(top, tNow('skillStore.action.update', { version: entry.version }), 'primary');
+			const update = this.createButton(controls, tNow('skillStore.action.update', { version: entry.version }), 'primary');
 			update.setDisabled(this.busy);
 			update.buttonEl.addEventListener('click', (event) => event.stopPropagation());
 			update.buttonEl.addEventListener('keydown', (event) => event.stopPropagation());
 			update.onClick(() => void this.installEntry(entry));
 		}
 
-		main.createDiv({ cls: 'ratel-skill-desc', text: this.localizedDescription(entry) });
+		const description = this.localizedDescription(entry);
+		main.createDiv({ cls: 'ratel-skill-desc', text: description, attr: { title: description } });
 
-		const meta = main.createDiv({ cls: 'ratel-skill-meta' });
+		const meta = top.createDiv({ cls: 'ratel-skill-meta' });
 		const parts = [
 			`v${entry.version}`,
 			entry.author?.name ? tNow('skillStore.store.author', { name: entry.author.name }) : '',
