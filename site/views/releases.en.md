@@ -2,7 +2,7 @@
 
 [Full release notes and earlier releases in Chinese](https://github.com/golddream-y/obsidian-ratel/blob/main/CHANGELOG.md)
 
-## [Unreleased]
+## [2.1.3] - 2027-01-01
 
 ### Added
 

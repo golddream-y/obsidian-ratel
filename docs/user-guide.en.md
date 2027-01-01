@@ -22,7 +22,7 @@ Follow this sequence: install → configure a chat model → review permissions 
 
 1. In Obsidian, open **Settings → Community plugins → Browse**, search for [**Ratel**](https://community.obsidian.md/plugins/ratel-vault), install, and enable it.
    The main file is about 9.2 MiB, above Obsidian Sync Standard's 5 MB per-file limit, so `main.js` is not synced; install or update through the community catalog, BRAT, or a manual copy.
-2. Open **Settings → Ratel → Chat model** and click the row marked **active** under **Saved profiles**. Choose a provider, then a model. Ollama is under On this machine; search Common providers for Volcengine or DeepSeek. For a custom endpoint, enter its API Base and model name. Use a model available from your provider or installed locally.
+2. Open **Settings → Ratel → Chat model** and click the row marked **active** under **Saved profiles**. Choose a provider, then a model. Find Ollama under **On this computer** or look for Volcengine or DeepSeek under **Common**. For a custom endpoint, enter its API Base and model name. Use a model available from your provider or installed locally.
 3. For a remote service, enter the API key in that setup's API key field. It is automatically synced to Obsidian Keychain for encrypted storage; no separate manual entry is needed. Local Ollama usually uses `http://localhost:11434/v1` without a key; start Ollama and prepare the model first.
 4. Check the key status in Ratel settings. Your chosen provider charges for model usage.
 
