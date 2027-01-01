@@ -304,8 +304,13 @@ describe('删除确认文案', () => {
 });
 
 describe('行尾菜单项', () => {
-	it('菜单项 - 可删除 - 可见只写删除、读屏名带配置名且为危险色', () => {
+	it('菜单项 - 可删除 - 先复制后删除且只有删除用危险色', () => {
 		expect(buildChatProfileMenuItems(true, '甲')).toEqual([
+			{
+				title: '复制配置',
+				ariaLabel: '复制配置「甲」',
+				action: 'copy',
+			},
 			{
 				title: '删除',
 				ariaLabel: '删除「甲」',
@@ -315,8 +320,13 @@ describe('行尾菜单项', () => {
 		]);
 	});
 
-	it('菜单项 - 只剩一套 - 删除置灰并补说明项', () => {
+	it('菜单项 - 只剩一套 - 复制仍可用、删除置灰并补说明项', () => {
 		expect(buildChatProfileMenuItems(false, '甲')).toEqual([
+			{
+				title: '复制配置',
+				ariaLabel: '复制配置「甲」',
+				action: 'copy',
+			},
 			{
 				title: '删除',
 				ariaLabel: '删除「甲」',
@@ -328,10 +338,12 @@ describe('行尾菜单项', () => {
 		]);
 	});
 
-	it('菜单项 - 可见文字不含配置名 - 长名字不撑宽菜单', () => {
-		const [item] = buildChatProfileMenuItems(true, '一个很长的配置名字');
-		expect(item!.title).toBe('删除');
-		expect(item!.title).not.toContain('一个很长的配置名字');
-		expect(item!.ariaLabel).toBe('删除「一个很长的配置名字」');
+	it('菜单项 - 配置名很长 - 仅在读屏名中包含配置名', () => {
+		const items = buildChatProfileMenuItems(true, '一个很长的配置名字');
+		expect(items.map((item) => item.title)).toEqual(['复制配置', '删除']);
+		expect(items.map((item) => item.ariaLabel)).toEqual([
+			'复制配置「一个很长的配置名字」',
+			'删除「一个很长的配置名字」',
+		]);
 	});
 });

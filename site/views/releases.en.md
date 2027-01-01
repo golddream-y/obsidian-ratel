@@ -2,6 +2,17 @@
 
 [Full release notes and earlier releases in Chinese](https://github.com/golddream-y/obsidian-ratel/blob/main/CHANGELOG.md)
 
+## [Unreleased]
+
+### Added
+
+- **Copy a model profile directly from the list.** Choose **⋯ → Copy setup** on a profile and name the copy. You can still copy a profile from its details page.
+
+### Fixed
+
+- **New and copied model profiles now appear when you return to the list.**
+- **Fixed an issue that prevented other profiles from opening after you deleted a model profile.**
+
 ## [2.1.2] - 2026-12-29
 
 ### Added

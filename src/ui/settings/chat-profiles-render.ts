@@ -27,6 +27,7 @@ import {
 	projectProfileToSettings,
 	createChatProfile,
 	copyChatProfile,
+	deleteChatProfile,
 	readProfileWindow,
 	syncChatWindow,
 	writeStoredProfileModel,
@@ -57,6 +58,7 @@ import {
 } from "../../settings/model-catalog";
 import { applySettingValue } from "../../settings/settings-apply";
 import {
+	deleteChatProfileSecret,
 	readChatProfileSecret,
 	requiresChatApiKey,
 	resolveChatApiKey,
@@ -95,11 +97,13 @@ class TextPromptModal extends Modal {
 		contentEl.empty();
 		this.setTitle(this.title);
 		let value = this.initial;
+		let submitted = false;
 
 		// 修复: 输入框回车应等同点「确定」;中文输入法组词时的回车(isComposing)不能误提交。
 		const submit = (): void => {
 			const trimmed = value.trim();
-			if (!trimmed) return;
+			if (!trimmed || submitted) return;
+			submitted = true;
 			void this.onSubmit(trimmed);
 			this.close();
 		};
@@ -186,12 +190,67 @@ async function commitProfileModel(
 	await persistProfileEdit(plugin);
 }
 
+/** 详情和行菜单共用复制流程。确认时按来源 id 重读，不能借用当前激活配置的密钥。 */
+function requestChatProfileCopy(
+	app: App,
+	plugin: RatelVaultPlugin,
+	profile: ChatProfile,
+	onCopied?: () => void,
+): void {
+	new TextPromptModal(
+		app,
+		tNow("settings.chatProfiles.copyPromptTitle"),
+		tNow("settings.chatProfiles.createPromptPlaceholder"),
+		tNow("settings.chatProfiles.copyName", { name: profile.name }),
+		async (name) => {
+			const source = plugin.settings.chatProfiles.find((item) => item.id === profile.id);
+			if (!source) {
+				new Notice(tNow("settings.chatProfiles.sourceMissing"), 3000);
+				return;
+			}
+			let copied: ChatProfile | undefined;
+			let keyWritten = false;
+			try {
+				const key = resolveChatApiKey(app, {
+					chatApiBase: source.apiBase,
+					chatProfiles: plugin.settings.chatProfiles,
+					activeChatProfileId: source.id,
+				});
+				copied = copyChatProfile(plugin.settings, source.id, name);
+				if (!copied) return;
+				if (key) {
+					setChatProfileSecret(app, copied, key);
+					keyWritten = true;
+				}
+				await persistProfileEdit(plugin);
+			} catch {
+				// 只回滚本次新增的副本。已分配的密钥序号不再复用。
+				if (copied) {
+					deleteChatProfile(plugin.settings, copied.id);
+					if (keyWritten) {
+						try {
+							deleteChatProfileSecret(app, copied.id, copied);
+						} catch {
+							// 宿主可能不支持清理钥匙串，仍应提示保存失败。
+						}
+					}
+				}
+				new Notice(tNow("settings.chatProfiles.copyFailed"), 5000);
+				return;
+			}
+			// 宿主返回时复用上次生成的 items。详情仍在栈上时刷新定义，不能等 hide 再刷新。
+			plugin.settingTab?.update();
+			onCopied?.();
+			new Notice(tNow("settings.chatProfiles.copyDone", { name }), 3000);
+		},
+	).open();
+}
+
 /**
- * 已保存配置列表。点行进入这一套的二级页。加号新建空配置，复制入口放在具体配置页。
+ * 已保存配置列表。点行进入详情，加号新建空配置，行菜单提供复制和删除。
  *
  * 关键路径(S-CHAT-PROFILE-DELETE):不再用框架的 `onDelete` —— 它在每行放常驻删除按钮,
- * 还绑 Delete/Backspace 直达删除,既不符合「低频、要确认」的交互,也绕过了撤销。
- * 行改为 render:名称仍是进详情的入口,行尾「⋯」菜单里才是删除。
+ * 还绑 Delete/Backspace 直达删除，绕过了二次确认。
  */
 export function buildChatProfileList(
 	app: App,
@@ -214,13 +273,9 @@ export function buildChatProfileList(
 							plugin.settings,
 							name,
 						);
-						// 先静默落库再直接进编辑页:新配置是空套,停在列表还要再点一次。
-						await plugin.saveSettings({
-							refreshSettingsTab: false,
-						});
+						await persistProfileEdit(plugin);
+						plugin.settingTab?.update();
 						if (!openProfilePage(app, plugin, profile.id)) {
-							// 防御:框架导航不可用时退回旧行为(刷新列表 + 提示)。
-							await plugin.saveSettings();
 							new Notice(
 								tNow("settings.chatProfiles.createDone"),
 								3000,
@@ -231,17 +286,22 @@ export function buildChatProfileList(
 			},
 		},
 		items: profiles.map((profile) => ({
+			// 配置名可以重复或修改，宿主复用行时以稳定 id 区分。
+			id: profile.id,
 			name: profile.name,
 			desc: profile.model || tNow("settings.chatProfiles.unconfigured"),
 			render: (setting) =>
 				renderChatProfileRow(plugin, profile, setting, {
 					onOpen: () => {
+						// 删除落盘与列表重绘之间，旧行仍可能收到点击，不能让它打开空详情。
+						if (!plugin.settings.chatProfiles.some((item) => item.id === profile.id)) return;
 						if (openProfilePage(app, plugin, profile.id)) return;
 						new Notice(
 							tNow("settings.chatProfiles.openUnavailable"),
 							5000,
 						);
 					},
+					onCopy: () => requestChatProfileCopy(app, plugin, profile),
 					onDelete: () =>
 						requestChatProfileDelete(app, plugin, profile.id),
 				}),
@@ -255,8 +315,6 @@ export function buildChatProfileList(
 export class ChatProfileSettingPage extends SettingPage {
 	/** 在这一页里再进「选择供应商」，框架的返回仍回到配置列表。 */
 	private pickingProvider = false;
-	/** 进入本页时列表上显示的名称和模型。返回后用来找到那一行。 */
-	private listSnapshot: { name: string; model: string } | null = null;
 
 	constructor(
 		private app: App,
@@ -278,7 +336,6 @@ export class ChatProfileSettingPage extends SettingPage {
 	openProfile(profileId: string): void {
 		this.profileId = profileId;
 		this.pickingProvider = false;
-		this.listSnapshot = null;
 		this.renderPage();
 	}
 
@@ -290,12 +347,9 @@ export class ChatProfileSettingPage extends SettingPage {
 			(item) => item.id === this.profileId,
 		);
 		if (!profile) {
-			// 关键路径:这一套已被删除时不再渲染一页空白,关掉再打开设置让框架回到列表。
+			// 当前配置在详情重绘前已被删除，交给宿主退回列表。
 			returnToSettingsList(this.app);
 			return;
-		}
-		if (!this.listSnapshot) {
-			this.listSnapshot = { name: profile.name, model: profile.model };
 		}
 		// 与高级里声明式二级页相同：setting-group > setting-items，内边距交给框架。
 		const body = containerEl
@@ -347,103 +401,16 @@ export class ChatProfileSettingPage extends SettingPage {
 				this.renderPage();
 			},
 			() => {
-				const root = this.plugin.settingTab?.containerEl;
-				if (root) this.writeListRow(root);
+				this.plugin.settingTab?.update();
+				returnToSettingsList(this.app, this);
 			},
-			// 删除成功后这一套已经不存在：请求框架回到列表，而不是只 hide 内容。
-			() => returnToSettingsList(this.app),
 		);
 	}
 
-	/**
-	 * 框架在返回、切 Tab、关设置时调用。这里只做清理与列表行同步，不再触发重绘。
-	 *
-	 * 关键路径(hide 不是导航命令):之前在这里 setTimeout 里调 `tab.update()`，
-	 * 返回时重绘会把刚出栈的页面又画回来，表现为「返回要按两次」。
-	 */
+	/** 返回时由宿主根据最新列表定义重画。这里仅释放导航引用。 */
 	override hide(): void {
 		releaseChatProfilePage(this);
-		this.syncListRow();
 		super.hide();
-	}
-
-	/** 把列表里这一行同步成当前名称与模型；配置已被删除时移除该行。 */
-	private syncListRow(): void {
-		const tab = this.plugin.settingTab;
-		const root = tab?.containerEl;
-		if (!root) return;
-		const scope = root.closest(".modal") ?? root.parentElement ?? root;
-		this.writeListRow(scope);
-	}
-
-	/**
-	 * 把配置列表里这一行的名称和模型换成当前值。
-	 *
-	 * @returns 是否找到并写上了列表行
-	 */
-	private writeListRow(root: ParentNode): boolean {
-		const snapshot = this.listSnapshot;
-		if (!snapshot) return false;
-		const profile = this.plugin.settings.chatProfiles.find(
-			(item) => item.id === this.profileId,
-		);
-		if (!profile) {
-			// 删除后返回列表：目标行已不存在，直接把这一行摘掉，不整页重绘。
-			return this.removeListRow(root, snapshot.name);
-		}
-		if (snapshot.name === profile.name && snapshot.model === profile.model)
-			return true;
-		let wrote = false;
-		const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-		const nameNodes: Text[] = [];
-		let current = walker.nextNode();
-		while (current) {
-			if (current.textContent?.trim() === snapshot.name)
-				nameNodes.push(current as Text);
-			current = walker.nextNode();
-		}
-		for (const node of nameNodes) {
-			const item = node.parentElement?.closest(".setting-item");
-			// 一个格子里有多行名字时，说明拿到的是整张列表，不能改里面的模型小字。
-			if (
-				!item ||
-				item.querySelectorAll(".setting-item-name").length !== 1
-			)
-				continue;
-			node.textContent = profile.name;
-			wrote = true;
-			const desc = item.querySelector(".setting-item-description");
-			if (!desc) continue;
-			for (const child of Array.from(desc.childNodes)) {
-				if (
-					child.nodeType === Node.TEXT_NODE &&
-					child.textContent?.trim() === snapshot.model
-				) {
-					child.textContent = profile.model;
-				}
-			}
-		}
-		if (!wrote) return false;
-		snapshot.name = profile.name;
-		snapshot.model = profile.model;
-		return true;
-	}
-
-	/** 按进入时记下的名称找到列表行并移除。 */
-	private removeListRow(root: ParentNode, name: string): boolean {
-		const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-		let current = walker.nextNode();
-		while (current) {
-			if (current.textContent?.trim() === name) {
-				const item = current.parentElement?.closest(".setting-item");
-				if (item && item.querySelectorAll(".setting-item-name").length === 1) {
-					item.remove();
-					return true;
-				}
-			}
-			current = walker.nextNode();
-		}
-		return false;
 	}
 }
 
@@ -458,7 +425,6 @@ function renderProfileDetail(
 	root: HTMLElement,
 	profile: ChatProfile,
 	onChooseProvider: () => void,
-	onLabelsChanged?: () => void,
 	onDeleted?: () => void,
 ): void {
 	const detail = root.createDiv({ cls: "ratel-chat-profile-detail" });
@@ -475,7 +441,7 @@ function renderProfileDetail(
 					if (!trimmed || trimmed === profile.name) return;
 					profile.name = trimmed;
 					await persistProfileEdit(plugin);
-					onLabelsChanged?.();
+					plugin.settingTab?.update();
 				})();
 			});
 		});
@@ -566,51 +532,10 @@ function renderProfileDetail(
 		.setDesc(tNow("settings.chatProfiles.copyDesc"))
 		.addButton((btn) => {
 			btn.setButtonText(tNow("settings.chatProfiles.copyAction"));
-			btn.onClick(() => {
-				new TextPromptModal(
-					app,
-					tNow("settings.chatProfiles.copyPromptTitle"),
-					tNow("settings.chatProfiles.createPromptPlaceholder"),
-					tNow("settings.chatProfiles.copyName", {
-						name: profile.name,
-					}),
-					async (name) => {
-						// 关键路径:读取正在编辑的来源配置，不能借用当前激活配置的字段或密钥。
-						const source = plugin.settings.chatProfiles.find(
-							(item) => item.id === profile.id,
-						);
-						if (!source) {
-							new Notice(
-								tNow("settings.chatProfiles.sourceMissing"),
-								3000,
-							);
-							return;
-						}
-						const key = resolveChatApiKey(app, {
-							chatApiBase: source.apiBase,
-							chatProfiles: plugin.settings.chatProfiles,
-							activeChatProfileId: source.id,
-						});
-						const copied = copyChatProfile(
-							plugin.settings,
-							source.id,
-							name,
-						);
-						if (!copied) return;
-						if (key) setChatProfileSecret(app, copied, key);
-						await plugin.saveSettings({
-							refreshSettingsTab: false,
-						});
-						new Notice(
-							tNow("settings.chatProfiles.copyDone"),
-							3000,
-						);
-					},
-				).open();
-			});
+			btn.onClick(() => requestChatProfileCopy(app, plugin, profile, refreshDeletion));
 		});
 
-	renderDangerZone(app, plugin, detail, profile, onDeleted);
+	const refreshDeletion = renderDangerZone(app, plugin, detail, profile, onDeleted);
 }
 
 /**
@@ -626,37 +551,39 @@ function renderDangerZone(
 	detail: HTMLElement,
 	profile: ChatProfile,
 	onDeleted?: () => void,
-): void {
-	const plan = planChatProfileDeletion(plugin.settings, profile.id);
+): () => void {
 	const heading = new Setting(detail).setName(
 		tNow("settings.chatProfiles.danger.heading"),
 	);
 	heading.setHeading();
 	heading.settingEl.addClass("ratel-chat-profile-danger-heading");
 
-	// 入口是文字按钮,不是常驻的大按钮;危险动作确认后才真正执行。
+	// 危险动作确认后才真正执行。
 	const actionRow = new Setting(detail);
 	actionRow.settingEl.addClass("ratel-chat-profile-danger");
+	const noteRow = new Setting(detail);
+	noteRow.settingEl.addClass("ratel-chat-profile-danger-note");
+	let deleteButton: ButtonComponent;
 	actionRow.addButton((btn) => {
+		deleteButton = btn;
 		btn.setButtonText(tNow("settings.chatProfiles.danger.delete"));
 		btn.buttonEl.addClass("ratel-chat-profile-danger-link");
-		if (!plan.ok) {
-			btn.setDisabled(true);
-			return;
-		}
 		btn.setDestructive();
 		btn.onClick(() =>
 			requestChatProfileDelete(app, plugin, profile.id, { onDeleted }),
 		);
 	});
 
-	// 说明另起一行,11px 小字写在入口下方。
-	const noteRow = new Setting(detail).setDesc(
-		plan.ok
-			? tNow("settings.chatProfiles.danger.keyResidue")
-			: tNow("settings.chatProfiles.danger.onlyOne"),
-	);
-	noteRow.settingEl.addClass("ratel-chat-profile-danger-note");
+	// 从唯一一套复制后允许删除，避免为更新按钮重建整页、打断输入。
+	const refresh = (): void => {
+		const { ok } = planChatProfileDeletion(plugin.settings, profile.id);
+		deleteButton.setDisabled(!ok);
+		noteRow.setDesc(tNow(ok
+			? "settings.chatProfiles.danger.keyResidue"
+			: "settings.chatProfiles.danger.onlyOne"));
+	};
+	refresh();
+	return refresh;
 }
 
 /**

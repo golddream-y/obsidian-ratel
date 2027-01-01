@@ -81,7 +81,7 @@ describe('配置详情页导航', () => {
 		}
 	});
 
-	it('删除回列表 - 关掉再打开设置 - 页面引用清空', () => {
+	it('宿主缺少 closePage - 回退到重开设置 - 页面引用清空', () => {
 		vi.useFakeTimers();
 		const { app, modal } = makeApp();
 		openChatProfilePageOnce(app, 'p1', () => makePage());
@@ -106,6 +106,26 @@ describe('配置详情页导航', () => {
 		expect(openChatProfilePageOnce(app, 'p2', () => next)).toBe(true);
 
 		expect(modal.openPage).toHaveBeenCalledTimes(2);
+		expect(hasOpenChatProfilePage()).toBe(true);
+	});
+
+	it('页面已脱离设置窗口时，点击其余配置重新入栈', () => {
+		const { app, modal } = makeApp();
+		const first = { ...makePage(), containerEl: { isConnected: false } };
+		openChatProfilePageOnce(app, 'p1', () => first);
+		openChatProfilePageOnce(app, 'p2', makePage);
+		expect(first.openProfile).not.toHaveBeenCalled();
+		expect(modal.openPage).toHaveBeenCalledTimes(2);
+	});
+
+	it('删除保存期间已返回并打开另一页时，晚到的回调不能关闭新页面', () => {
+		const { app, modal } = makeApp();
+		const first = makePage();
+		openChatProfilePageOnce(app, 'p1', () => first);
+		releaseChatProfilePage(first);
+		openChatProfilePageOnce(app, 'p2', makePage);
+		returnToSettingsList(app, first);
+		expect(modal.close).not.toHaveBeenCalled();
 		expect(hasOpenChatProfilePage()).toBe(true);
 	});
 });

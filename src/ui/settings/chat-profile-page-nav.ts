@@ -9,6 +9,8 @@ import type { App } from "obsidian";
 
 /** 详情页暴露给导航层的最小接口。 */
 export interface ChatProfilePageLike {
+	/** 脱离窗口后不能再复用旧页面。 */
+	readonly containerEl?: { readonly isConnected: boolean };
 	/** 复用已打开的页面，切换成另一套配置的内容。 */
 	openProfile(profileId: string): void;
 }
@@ -16,6 +18,7 @@ export interface ChatProfilePageLike {
 /** 设置 Modal 上用到的导航方法；`openPage` 未写进公开 d.ts。 */
 export interface SettingsModalNav {
 	openPage?: (page: unknown) => void;
+	closePage?: () => void;
 	close?: () => void;
 	open?: (...args: unknown[]) => unknown;
 }
@@ -45,7 +48,7 @@ export function openChatProfilePageOnce(
 ): boolean {
 	const modal = getSettingsModalNav(app);
 	if (typeof modal?.openPage !== "function") return false;
-	if (openedPage) {
+	if (openedPage && openedPage.containerEl?.isConnected !== false) {
 		openedPage.openProfile(profileId);
 		return true;
 	}
@@ -65,15 +68,17 @@ export function releaseChatProfilePage(page: ChatProfilePageLike): void {
 }
 
 /**
- * 删除后回到配置列表。
- *
- * 关键路径:`SettingPage.hide()` 的语义是「隐藏页面内容」的清理回调，不是导航命令；
- * 在详情页里调它只会留下一个空页。这里关掉设置 Modal 再打开，让框架重建根列表
- * （`settings.ts` 在 Modal 打开时会 `update()`，列表因此读到最新的配置数组）。
+ * 删除后只退出发起删除的详情页。保存期间用户可能已返回或打开另一套。
+ * closePage 与 openPage 都是宿主运行时方法，旧版本缺少前者时再重开设置。
  */
-export function returnToSettingsList(app: App): void {
+export function returnToSettingsList(app: App, expected?: ChatProfilePageLike): void {
+	if (expected && openedPage !== expected) return;
 	const modal = getSettingsModalNav(app);
 	openedPage = null;
+	if (typeof modal?.closePage === "function") {
+		modal.closePage();
+		return;
+	}
 	if (typeof modal?.close !== "function") return;
 	modal.close();
 	if (typeof modal.open !== "function") return;

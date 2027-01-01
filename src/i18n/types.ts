@@ -82,10 +82,12 @@ export interface SettingsStrings {
   'settings.chatProfiles.createPromptPlaceholder': string;
   'settings.chatProfiles.createDone': string;
   'settings.chatProfiles.copyAction': string;
+  'settings.chatProfiles.copyA11y': string;
   'settings.chatProfiles.copyDesc': string;
   'settings.chatProfiles.copyPromptTitle': string;
   'settings.chatProfiles.copyName': string;
   'settings.chatProfiles.copyDone': string;
+  'settings.chatProfiles.copyFailed': string;
   'settings.chatProfiles.sourceMissing': string;
   'settings.chatProfiles.unconfigured': string;
   'settings.chatProfiles.provider.empty': string;

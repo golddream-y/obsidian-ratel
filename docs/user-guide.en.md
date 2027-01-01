@@ -22,11 +22,17 @@ Follow this sequence: install → configure a chat model → review permissions 
 
 1. In Obsidian, open **Settings → Community plugins → Browse**, search for [**Ratel**](https://community.obsidian.md/plugins/ratel-vault), install, and enable it.
    The main file is about 9.2 MiB, above Obsidian Sync Standard's 5 MB per-file limit, so `main.js` is not synced; install or update through the community catalog, BRAT, or a manual copy.
-2. Open **Settings → Ratel → Chat model** and click the row marked Current under Saved setups. Choose a provider, then a model. Ollama is under On this machine; search Common providers for Volcengine or DeepSeek. For a custom endpoint, enter its API Base and model name. Use a model available from your provider or installed locally.
+2. Open **Settings → Ratel → Chat model** and click the row marked **active** under **Saved profiles**. Choose a provider, then a model. Ollama is under On this machine; search Common providers for Volcengine or DeepSeek. For a custom endpoint, enter its API Base and model name. Use a model available from your provider or installed locally.
 3. For a remote service, enter the API key in that setup's API key field. It is automatically synced to Obsidian Keychain for encrypted storage; no separate manual entry is needed. Local Ollama usually uses `http://localhost:11434/v1` without a key; start Ollama and prepare the model first.
 4. Check the key status in Ratel settings. Your chosen provider charges for model usage.
 
-In Saved setups, choose New setup; after naming it, the setup page opens directly so you can choose a provider and model and enter its key. Nothing is inherited from the previous setup. To reuse an existing setup, open it and choose Copy setup; its model, endpoint, window, and key are copied to an independent setup. Neither action switches the active setup automatically. After configuring it, choose Set as current or switch from the chat top bar.
+Under **Saved profiles**, you can create, copy, or delete a profile.
+
+- **Create** a profile with the **+** button. Enter a name, then choose a provider and model and enter your API key.
+- **Copy** a profile from **⋯ → Copy setup** at the end of its row or choose **Copy setup** on its details page. Name the copy and confirm. It appears in the list with its own model, endpoint, context window, and key settings.
+- **Delete** a profile with **⋯ → Delete** and confirm. If you delete the active profile, the confirmation shows which profile will become active. You can copy the last profile, but you cannot delete it.
+
+Creating or copying a profile leaves the active model unchanged. To switch, choose **Use this profile** on its details page or switch from the chat header.
 
 You can also configure without a network: a new setup defaults to Custom, so you can fill in the endpoint, key, model name, and context window right away; for an existing setup opened offline, provider choice is locked and shown as offline, while the other fields stay editable and save normally. Once back online, choose the provider or model once more to realign with the provider list. Test connection on the setup page sends one minimal request to verify the endpoint, key, and model; on failure it states the reason (invalid key, unknown model, network failure, or timeout) with a troubleshooting hint. A few compatible endpoints also require an extra request header (for example `x-opencode-session` on OpenCode Go); add one "name: value" per line under Custom headers at the bottom of that setup. Official addresses are filled in automatically.
 
@@ -378,7 +384,7 @@ The first five are fixed commands. The other three come from enabled skills. Sel
 
 | Settings tab | Purpose |
 |---|---|
-| Chat model | Language, saved setups (provider, model, address, API key, context length, and custom headers), automatic compression. |
+| Chat model | Language, saved profiles (provider, model, address, API key, context length, and custom headers), automatic compression. |
 | Note index | Embeddings, token-based chunk size presets, automatic indexing, and reranking source and toggle. |
 | Memory & permissions | Memory, diary conventions, goals, tool permissions, host access. |
 | Appearance | Colors, accent, message navigation, motion, and mascot. |
@@ -388,7 +394,7 @@ Language can be automatic, Chinese, or English. Restart to refresh command-palet
 
 ### Secret storage names (troubleshooting reference)
 
-Enter chat keys in the corresponding Saved setups row. They are automatically synced to Keychain for encrypted storage. Each setup has its own key; the storage name shown on the page is for inspection, not an entry to create again.
+Open a profile under **Saved profiles** to enter its API key. Ratel saves each profile’s key separately in Obsidian Keychain. The storage name shown on the page is for reference. You do not need to create a matching entry.
 
 Embedding, reranking, and MCP keys still need to be added in Obsidian **Settings → Keychain**, using these names:
 

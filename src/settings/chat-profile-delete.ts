@@ -228,22 +228,19 @@ export function buildChatProfileDeleteConfirmText(
 
 /** 行尾「⋯」菜单的一项。 */
 export interface ChatProfileMenuItemSpec {
-	/** 可见文字；删除项只写「删除」，不带配置名 */
+	/** 可见文字不带配置名，避免长名字撑宽菜单 */
 	title: string;
-	/** 读屏用名称；删除项为「删除「X」」，可见文字保持简短 */
+	/** 读屏名称带配置名，便于识别操作对象 */
 	ariaLabel?: string;
 	/** 菜单项动作；说明项没有动作 */
-	action?: 'delete';
+	action?: 'copy' | 'delete';
 	/** 危险色 */
 	warning?: boolean;
 	disabled?: boolean;
 }
 
 /**
- * 行尾菜单项。只剩一套时「删除」置灰，并补一条不可点的说明。
- *
- * 关键路径(S-CHAT-PROFILE-DELETE):可见文字只写「删除」，配置名只进读屏名称，
- * 避免菜单项被长名字撑开；确认弹窗仍带配置名。
+ * 行尾菜单项。只剩一套时仍可复制，「删除」置灰并补一条不可点的说明。
  *
  * @param canDelete - 计划是否允许删除
  * @param profileName - 这一行的配置名，仅用于读屏名称
@@ -253,14 +250,20 @@ export function buildChatProfileMenuItems(
 	canDelete: boolean,
 	profileName: string,
 ): ChatProfileMenuItemSpec[] {
+	const copyItem: ChatProfileMenuItemSpec = {
+		title: tNow('settings.chatProfiles.copyAction'),
+		ariaLabel: tNow('settings.chatProfiles.copyA11y', { name: profileName }),
+		action: 'copy',
+	};
 	const deleteItem: ChatProfileMenuItemSpec = {
 		title: tNow('settings.chatProfiles.delete'),
 		ariaLabel: tNow('settings.chatProfiles.deleteA11y', { name: profileName }),
 		action: 'delete',
 		warning: true,
 	};
-	if (canDelete) return [deleteItem];
+	if (canDelete) return [copyItem, deleteItem];
 	return [
+		copyItem,
 		{ ...deleteItem, disabled: true },
 		{ title: tNow('settings.chatProfiles.deleteOnlyOneHint'), disabled: true },
 	];
